@@ -335,6 +335,7 @@ New in aether:
 | `AETHER_NET_DENY_REAL` | unset | `1` makes any outbound request to a host other than this machine panic. Set in CI so no test reaches the network. |
 | `AETHER_TRANSCODE_CACHE_MB` | `2048` | Size cap of the transcode cache under `AETHER_DATA_DIR`, in MB. |
 | `AETHER_ARTWORK_CACHE_MB` | `512` | Size cap of the cover-art cache under `AETHER_DATA_DIR/artwork`, in MB. The oldest albums are dropped first. `0` means nothing is kept, so every request rebuilds. |
+| `AETHER_SLSKD_COMPLETED_DIR` | unset | Absolute directory where slskd completes downloads (`<dir>/<batch id>/<file>`). Unset: no download worker is registered. Must exist and not overlap the music root. |
 | `AETHER_VIBE_ASSET_DIR` | unset | Directory with the private vibe assets `feel_probe.json` and `mood_heads.json` (see [Vibe engine](#vibe-engine-m5)). Unset, missing or unpinned files turn off only the vibe capabilities. |
 | `TZ` | unset (UTC) | Server time zone (standard C library variable). The day of the daily mixes follows it; set `TZ=Europe/Warsaw` so mixes roll over at local midnight (M5b, owner Q11 = A). |
 | `AETHER_VIBE_EXACT_MAX` | `200000` | Vibe text search scans exactly up to this many eligible tracks and uses the HNSW index above it (D-184). A whole number; `0` always uses the index; anything else stops startup. |

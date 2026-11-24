@@ -66,6 +66,9 @@ pub struct Config {
     /// `AETHER_VIBE_EXACT_MAX`: text search scans exactly up to this many eligible tracks, then uses the HNSW
     /// index; 0 always uses the index. Default [`DEFAULT_VIBE_EXACT_MAX`].
     pub vibe_exact_max: u64,
+    /// `AETHER_SLSKD_COMPLETED_DIR`: absolute directory where slskd completes downloads, laid out as
+    /// `<dir>/<batch uuid>/<file>`. Unset: no download worker is registered (never inferred from `MUSIC_PATH`).
+    pub slskd_completed_dir: Option<PathBuf>,
     /// `ACOUSTID_DISABLED=true` (any case): no AcoustID rung, `fpcalc: false` (upstream's name).
     pub acoustid_disabled: bool,
     /// `ACOUSTID_CLIENT_KEY`: the AcoustID client key after the stored setting (spec §8.4). A
@@ -239,6 +242,7 @@ impl std::fmt::Debug for Config {
             .field("snapshot_max_concurrent", &self.snapshot_max_concurrent)
             .field("vibe_asset_dir", &self.vibe_asset_dir)
             .field("vibe_exact_max", &self.vibe_exact_max)
+            .field("slskd_completed_dir", &self.slskd_completed_dir)
             .field("acoustid_disabled", &self.acoustid_disabled)
             .field("acoustid_client_key", &hidden(&self.acoustid_client_key))
             .field("fanart_api_key", &hidden(&self.fanart_api_key))
@@ -581,6 +585,17 @@ impl Config {
             snapshot_max_concurrent,
             vibe_asset_dir: value("AETHER_VIBE_ASSET_DIR").map(PathBuf::from),
             vibe_exact_max,
+            slskd_completed_dir: match value("AETHER_SLSKD_COMPLETED_DIR") {
+                None => None,
+                Some(raw) if std::path::Path::new(&raw).is_absolute() => Some(raw.into()),
+                Some(raw) => {
+                    return Err(ConfigError::OutOfRange {
+                        name: "AETHER_SLSKD_COMPLETED_DIR",
+                        value: raw,
+                        allowed: "an absolute directory".into(),
+                    });
+                }
+            },
             acoustid_disabled,
             acoustid_client_key: value("ACOUSTID_CLIENT_KEY"),
             fanart_api_key: value("FANART_API_KEY"),
@@ -1160,6 +1175,31 @@ mod tests {
         assert_eq!(config.data_dir, PathBuf::from("/srv/aether"));
         assert_eq!(config.frontend_dir, Some(PathBuf::from("/srv/web")));
         assert_eq!(config.session_secret.as_deref(), Some("s3cret"));
+    }
+
+    #[test]
+    fn slskd_completed_dir_is_optional_and_absolute() {
+        let base = ("DATABASE_URL", "postgres://x");
+        let config = Config::from_lookup(lookup(&[base])).unwrap();
+        assert_eq!(config.slskd_completed_dir, None);
+        let config = Config::from_lookup(lookup(&[
+            base,
+            ("AETHER_SLSKD_COMPLETED_DIR", "/srv/slskd/done"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            config.slskd_completed_dir,
+            Some(PathBuf::from("/srv/slskd/done"))
+        );
+        let err = Config::from_lookup(lookup(&[base, ("AETHER_SLSKD_COMPLETED_DIR", "done")]))
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::OutOfRange {
+                name: "AETHER_SLSKD_COMPLETED_DIR",
+                ..
+            }
+        ));
     }
 
     #[test]

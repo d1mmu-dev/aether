@@ -87,6 +87,20 @@ impl Registry {
     pub fn register_podcast_cache(&mut self, ctx: aether_podcast::ctx::PodcastCtx) {
         self.register(aether_podcast::cache::QUEUE, 2, podcast_cache_handler(ctx));
     }
+    /// Registers the `slskd_download` queue (transfer, then publication). Concurrency 2; the
+    /// worker's heartbeat keeps each job's lease through the transfer and publication.
+    /// Call only with an explicit completed-downloads directory: no handler, no queue.
+    pub fn register_slskd_downloads(
+        &mut self,
+        ctx: aether_library::slskd::transfer::Context,
+        config: aether_library::slskd::consumer::Config,
+    ) {
+        self.register(
+            aether_library::slskd::QUEUE,
+            2,
+            aether_library::slskd::consumer::handler(ctx, config),
+        );
+    }
 }
 
 fn podcast_refresh_handler(ctx: aether_podcast::ctx::PodcastCtx) -> Handler {
@@ -346,6 +360,27 @@ mod tests {
                 .concurrency,
             2
         );
+    }
+
+    #[tokio::test]
+    async fn register_slskd_downloads_adds_its_queue_with_two_workers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (completed, music) = (dir.path().join("done"), dir.path().join("music"));
+        std::fs::create_dir(&completed).unwrap();
+        std::fs::create_dir(&music).unwrap();
+        let mut registry = Registry::new();
+        registry.register_slskd_downloads(
+            aether_library::slskd::transfer::Context {
+                pool: unreachable_pool(),
+                cipher: std::sync::Arc::new(aether_core::cipher::Cipher::random()),
+                net: std::sync::Arc::new(aether_net::Net::disabled()),
+            },
+            aether_library::slskd::consumer::Config::new(&completed, &music).unwrap(),
+        );
+        assert_eq!(registry.queues(), vec!["slskd_download"]);
+        let config = registry.config("slskd_download").unwrap();
+        assert_eq!(config.concurrency, 2);
+        assert!(config.heartbeat < config.lease);
     }
 
     #[test]

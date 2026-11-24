@@ -303,6 +303,26 @@ async fn main() -> anyhow::Result<()> {
     info!(capabilities = ?vibe.report.capabilities, "vibe asset status");
     let mut registry = aether_server::jobs::Registry::new();
     registry.register_library(library_ctx.clone());
+    // The download worker exists only with an explicit completed-downloads directory that is
+    // valid next to the music root; otherwise no handler is registered (enqueue stays unexposed).
+    match config.slskd_completed_dir.as_deref() {
+        None => {}
+        Some(completed) => {
+            match aether_library::slskd::consumer::Config::new(completed, &snapshot_root) {
+                Ok(roots) => registry.register_slskd_downloads(
+                    aether_library::slskd::transfer::Context {
+                        pool: pool.clone(),
+                        cipher: state.cipher.clone(),
+                        net: state.net.clone(),
+                    },
+                    roots,
+                ),
+                Err(error) => {
+                    warn!(%error, "AETHER_SLSKD_COMPLETED_DIR is invalid: slskd downloads stay off")
+                }
+            }
+        }
+    }
     let state = state.with_ident(ident_ctx.clone());
     // A moods change drops the cached mixes that depend on the moods (upstream `dropCachedMixes(moodsOnly)`). No
     // receiver while the mood heads are unavailable: then the moods never change. Stopped by the shutdown token.
