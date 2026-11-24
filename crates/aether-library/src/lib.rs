@@ -9,6 +9,7 @@ pub mod names;
 pub mod organize;
 pub mod resolve;
 pub mod scan;
+pub mod slskd;
 pub mod tags;
 pub mod tagwrite;
 pub mod transcode;

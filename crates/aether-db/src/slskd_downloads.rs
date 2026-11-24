@@ -339,6 +339,23 @@ const ACTIVE: &str = "state NOT IN ('published', 'failed', 'cancelled')";
 /// per remote file and per destination (partial unique indexes). Enqueues no job: the Task 4C
 /// handler binds `job_id` in the same transaction as its job.
 pub async fn create(pool: &PgPool, new: &NewDownload) -> Result<CreateOutcome, CreateError> {
+    let mut conn = pool.acquire().await?;
+    create_connection(&mut conn, new).await
+}
+
+/// Caller-owned transaction: create/deduplicate a request together with its queue job.
+/// Does not commit or acquire a second connection.
+pub async fn create_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    new: &NewDownload,
+) -> Result<CreateOutcome, CreateError> {
+    create_connection(tx, new).await
+}
+
+async fn create_connection(
+    conn: &mut sqlx::PgConnection,
+    new: &NewDownload,
+) -> Result<CreateOutcome, CreateError> {
     // A conflicting row can finish between the insert and the lookup; then insert again.
     for _ in 0..3 {
         let id = Uuid::now_v7();
@@ -359,7 +376,7 @@ pub async fn create(pool: &PgPool, new: &NewDownload) -> Result<CreateOutcome, C
         .bind(new.expected_size)
         .bind(new.max_bytes)
         .bind(new.dest.as_str())
-        .execute(pool)
+        .execute(&mut *conn)
         .await;
         match inserted {
             Ok(done) if done.rows_affected() == 1 => return Ok(CreateOutcome::Created(id)),
@@ -381,7 +398,7 @@ pub async fn create(pool: &PgPool, new: &NewDownload) -> Result<CreateOutcome, C
         .bind(&new.username)
         .bind(&new.filename)
         .bind(new.dest.as_str())
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await?;
         match rows.as_slice() {
             [] => continue,
@@ -513,6 +530,7 @@ pub async fn load(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<Download>> {
 pub struct Fence {
     id: Uuid,
     attempt: i32,
+    job: Option<(Uuid, i32)>,
 }
 
 impl Fence {
@@ -539,6 +557,14 @@ pub struct Claimed {
 /// earlier attempt left in flight becomes `needs_reconcile` (never retried automatically).
 /// `None` for a missing, finished or `needs_reconcile` row (manual resolution only).
 pub async fn claim(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<Claimed>> {
+    claim_with_job(pool, id, None).await
+}
+
+async fn claim_with_job(
+    pool: &PgPool,
+    id: Uuid,
+    job: Option<(Uuid, i32)>,
+) -> sqlx::Result<Option<Claimed>> {
     let row = sqlx::query(
         "UPDATE slskd_downloads
             SET attempt = attempt + 1,
@@ -550,9 +576,16 @@ pub async fn claim(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<Claimed>> {
           WHERE id = $1
             AND state IN ('requested', 'enqueue_sent', 'remote_active', 'remote_succeeded',
                           'publishing', 'published_not_durable')
+            AND (($2::uuid IS NULL AND job_id IS NULL) OR (job_id = $2 AND EXISTS (
+                SELECT 1 FROM jobs j WHERE j.id = $2 AND j.attempts = $3
+                  AND j.queue = 'slskd_download' AND j.payload->>'kind' = 'slskd_download'
+                  AND j.payload->>'downloadId' = $1::text
+                  AND j.state = 'running' AND j.locked_until > clock_timestamp())))
           RETURNING attempt, state, cancel_requested, profile_id IS NULL AS owner_gone",
     )
     .bind(id)
+    .bind(job.map(|j| j.0))
+    .bind(job.map(|j| j.1))
     .fetch_optional(pool)
     .await?;
     row.map(|row| {
@@ -561,6 +594,7 @@ pub async fn claim(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<Claimed>> {
             fence: Fence {
                 id,
                 attempt: row.try_get("attempt")?,
+                job,
             },
             state: State::parse(&state)
                 .ok_or_else(|| sqlx::Error::Decode("unknown state".into()))?,
@@ -571,13 +605,28 @@ pub async fn claim(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<Claimed>> {
     .transpose()
 }
 
+/// Claims only work authorized by the current job lease (Task 4C2).
+pub async fn claim_for_job(
+    pool: &PgPool,
+    id: Uuid,
+    job: Uuid,
+    attempt: i32,
+) -> sqlx::Result<Option<Claimed>> {
+    claim_with_job(pool, id, Some((job, attempt))).await
+}
+
 /// Runs one fenced step: `UPDATE ... SET <set> WHERE id AND attempt AND state = ANY(from)
-/// <guard>`. `$1` id, `$2` attempt, `$3` from-states; extra binds start at `$4`.
+/// <guard>`. `$1` id, `$2` attempt, `$3` from-states; `$4`/`$5` job lease; extra binds start at `$6`.
 macro_rules! run_step {
     ($pool:expr, $fence:expr, $set:expr, $from:expr, $guard:expr $(, $bind:expr)*) => {{
         let sql = format!(
             "UPDATE slskd_downloads SET {}
-              WHERE id = $1 AND attempt = $2 AND state = ANY($3){}",
+              WHERE id = $1 AND attempt = $2 AND state = ANY($3)
+                AND (($4::uuid IS NULL AND job_id IS NULL) OR (job_id = $4 AND EXISTS (
+                    SELECT 1 FROM jobs j WHERE j.id = $4 AND j.attempts = $5
+                      AND j.queue = 'slskd_download' AND j.payload->>'kind' = 'slskd_download'
+                      AND j.payload->>'downloadId' = $1::text
+                      AND j.state = 'running' AND j.locked_until > clock_timestamp()))){}",
             $set, $guard
         );
         let from: Vec<&'static str> = $from.iter().map(|s: &State| s.as_str()).collect();
@@ -585,6 +634,8 @@ macro_rules! run_step {
             .bind($fence.id)
             .bind($fence.attempt)
             .bind(from)
+            .bind($fence.job.map(|j| j.0))
+            .bind($fence.job.map(|j| j.1))
             $(.bind($bind))*
             .execute($pool)
             .await?;
@@ -610,7 +661,7 @@ pub async fn mark_remote_active(pool: &PgPool, fence: Fence, transfer: Uuid) -> 
     run_step!(
         pool,
         fence,
-        "state = 'remote_active', remote_transfer_id = $4",
+        "state = 'remote_active', remote_transfer_id = $6",
         &[State::EnqueueSent],
         "",
         transfer
@@ -660,9 +711,9 @@ pub async fn finish_publish(
 ) -> sqlx::Result<bool> {
     let bytes = i64::try_from(receipt.bytes).map_err(|e| sqlx::Error::Encode(e.into()))?;
     let set = if durable {
-        "state = 'published', receipt_bytes = $4, receipt_sha256 = $5, finished_at = now()"
+        "state = 'published', receipt_bytes = $6, receipt_sha256 = $7, finished_at = now()"
     } else {
-        "state = 'published_not_durable', receipt_bytes = $4, receipt_sha256 = $5"
+        "state = 'published_not_durable', receipt_bytes = $6, receipt_sha256 = $7"
     };
     run_step!(
         pool,
@@ -691,7 +742,7 @@ pub async fn mark_failed(pool: &PgPool, fence: Fence, reason: FailureReason) -> 
     run_step!(
         pool,
         fence,
-        "state = 'failed', failure_reason = $4, finished_at = now()",
+        "state = 'failed', failure_reason = $6, finished_at = now()",
         &[
             State::Requested,
             State::EnqueueSent,
@@ -729,7 +780,7 @@ pub async fn mark_needs_reconcile(
     run_step!(
         pool,
         fence,
-        "state = 'needs_reconcile', reconcile_reason = $4",
+        "state = 'needs_reconcile', reconcile_reason = $6",
         &[
             State::EnqueueSent,
             State::RemoteActive,

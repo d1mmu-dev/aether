@@ -6,7 +6,7 @@
 
 ## Current execution order (owner decision, 2026-11-24)
 
-Finish the working M7 flow (search → download → library), then **M10 visual layer and remaining screens → M12 remote ML → M8 security hardening → M11 Chromecast/AirPlay → M6b audiobooks last**. This supersedes older scheduling/dependency-order notes in the historical table below; milestone identifiers and unfinished acceptance gates remain unchanged. Screens for capabilities not yet implemented receive their actual functionality with that later milestone, not fake working controls. Essential security prerequisites (including short-lived casting/remote-ML stream tokens) and fixes for discovered vulnerabilities stay with the feature that needs them; deferring the dedicated hardening milestone does not waive those protections.
+Finish the working M7 flow (search → download → library), without making native Soulseek/Lidarr completion a prerequisite for visual work, then **M10 visual layer and remaining screens → M12 remote ML → M8 security hardening → M11 Chromecast/AirPlay → M6b audiobooks last**. This supersedes older scheduling/dependency-order notes in the historical table below; milestone identifiers and unfinished acceptance gates remain unchanged. Screens for capabilities not yet implemented receive their actual functionality with that later milestone, not fake working controls. Essential security prerequisites (including short-lived casting/remote-ML stream tokens) and fixes for discovered vulnerabilities stay with the feature that needs them; deferring the dedicated hardening milestone does not waive those protections.
 
 ## M8 acceptance gate: GitHub code scanning
 
