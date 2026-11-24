@@ -6,6 +6,7 @@ use aether_db::{
 use uuid::Uuid;
 
 pub mod publication;
+pub mod transfer;
 
 pub const QUEUE: &str = "slskd_download";
 
