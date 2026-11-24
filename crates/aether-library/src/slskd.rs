@@ -5,6 +5,7 @@ use aether_db::{
 };
 use uuid::Uuid;
 
+pub mod consumer;
 pub mod publication;
 pub mod transfer;
 

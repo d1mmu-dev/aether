@@ -639,3 +639,109 @@ async fn one_post_and_identified_poll_reach_remote_succeeded(pool: PgPool) {
         )
     );
 }
+
+type ConsumerDirs = (
+    aether_library::slskd::consumer::Config,
+    std::path::PathBuf,
+    std::path::PathBuf,
+);
+fn consumer_config(dir: &std::path::Path) -> ConsumerDirs {
+    let (completed, music) = (dir.join("completed"), dir.join("music"));
+    std::fs::create_dir_all(&completed).unwrap();
+    std::fs::create_dir_all(&music).unwrap();
+    (
+        aether_library::slskd::consumer::Config::new(&completed, &music).unwrap(),
+        completed,
+        music,
+    )
+}
+async fn run_handler(
+    ctx: Context,
+    config: aether_library::slskd::consumer::Config,
+    job: Job,
+) -> Result<(), aether_jobs::worker::JobError> {
+    let handler = aether_library::slskd::consumer::handler(ctx, config);
+    handler(
+        job,
+        aether_jobs::worker::JobCtx {
+            cancel: CancellationToken::new(),
+        },
+    )
+    .await
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn consumer_joins_transfer_to_publication_and_scanner_job(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, completed, music) = consumer_config(dir.path());
+    let server = stub().await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    let batch = dl::load(&pool, id).await.unwrap().unwrap().batch_id;
+    let folder = completed.join(batch.hyphenated().to_string());
+    std::fs::create_dir(&folder).unwrap();
+    let bytes = vec![7u8; 1000];
+    std::fs::write(folder.join("track.flac"), &bytes).unwrap();
+    run_handler(ctx, config, job).await.unwrap();
+    let row = dl::load(&pool, id).await.unwrap().unwrap();
+    assert_eq!(row.state, dl::State::Published);
+    assert_eq!(
+        std::fs::read(music.join("Artist/Album/track.flac")).unwrap(),
+        bytes
+    );
+    let scans: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM jobs WHERE queue='library' AND payload->>'path'='Artist/Album/track.flac'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(scans, 1);
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn consumer_missing_completed_file_fails_the_request_not_the_queue(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, _completed, music) = consumer_config(dir.path());
+    let server = stub().await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    run_handler(ctx, config, job).await.unwrap();
+    let row = dl::load(&pool, id).await.unwrap().unwrap();
+    assert_eq!(row.state, dl::State::Failed);
+    assert_eq!(row.failure_reason.as_deref(), Some("source_missing"));
+    assert!(!music.join("Artist").exists());
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn consumer_settled_request_is_a_successful_noop(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, _c, _m) = consumer_config(dir.path());
+    let server = stub().await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    let fence = dl::claim_for_job(&pool, id, job.id, job.attempts)
+        .await
+        .unwrap()
+        .unwrap()
+        .fence;
+    assert!(
+        dl::mark_failed(&pool, fence, dl::FailureReason::RemoteFailed)
+            .await
+            .unwrap()
+    );
+    run_handler(ctx, config, job).await.unwrap();
+    assert!(server.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn consumer_roots_must_be_distinct_existing_absolute_directories() {
+    use aether_library::slskd::consumer::Config;
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("music");
+    std::fs::create_dir_all(music.join("incoming")).unwrap();
+    let other = dir.path().join("completed");
+    std::fs::create_dir(&other).unwrap();
+    assert!(Config::new(&other, &music).is_ok());
+    assert!(Config::new(&music.join("incoming"), &music).is_err());
+    assert!(Config::new(dir.path(), &music).is_err());
+    assert!(Config::new(&music, &music).is_err());
+    assert!(Config::new(&dir.path().join("missing"), &music).is_err());
+    assert!(Config::new(std::path::Path::new("relative"), &music).is_err());
+}
