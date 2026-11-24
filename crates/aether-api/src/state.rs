@@ -83,6 +83,9 @@ pub struct AppState {
     pub net: Arc<Net>,
     /// slskd search sessions and bounds (M7, D-292); in memory only.
     pub soulseek: crate::soulseek::SlskdSearches,
+    /// The process registered the `slskd_download` worker (an explicit completed directory was
+    /// configured). Without it the download routes refuse and `canAcquire` stays false.
+    pub slskd_downloads: bool,
     pub podcast_catalog: aether_podcast::catalog::Catalog,
     /// `PREVIEW_RSS_TIMEOUT_MS` (Task 14): how long a podcast preview's feed read may take.
     /// Tests shrink it so a feed host that never answers does not stall the suite.
@@ -138,6 +141,7 @@ impl AppState {
             identify: IdentifySwitch::new(false, true),
             net,
             soulseek: crate::soulseek::SlskdSearches::default(),
+            slskd_downloads: false,
             pool,
             jwt: Arc::new(JwtKeys::new(session_secret)),
             progress_events: ProgressEvents::new(events.clone()),
@@ -187,6 +191,12 @@ impl AppState {
         self.podcast_catalog =
             aether_podcast::catalog::Catalog::new(net.clone(), self.pool.clone());
         self.net = net;
+        self
+    }
+
+    /// Marks that this process registered the `slskd_download` worker (see `slskd_downloads`).
+    pub fn with_slskd_downloads(mut self, registered: bool) -> Self {
+        self.slskd_downloads = registered;
         self
     }
 

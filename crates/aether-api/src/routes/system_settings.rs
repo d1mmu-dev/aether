@@ -26,11 +26,23 @@ pub fn routes() -> Router<AppState> {
         .route("/system-settings/test-soulseek", post(test_soulseek))
 }
 
-/// The key-value state. The frontend's `getPublicConfig()` reads `canAcquire`, which aether
-/// currently answers `false` (the acquisition path is M7 work). `AETHER_PUBLIC_URL`, empty when unset
-/// (D-096).
-async fn public_config(State(state): State<AppState>, _user: AuthUser) -> Json<Value> {
-    Json(json!({ "publicUrl": state.public_url.as_deref().unwrap_or(""), "canAcquire": false }))
+/// The key-value state. The frontend's `getPublicConfig()` reads `canAcquire`: true only for the
+/// admin, while this process runs the download worker and slskd is enabled with an address (M7
+/// Task 4D); everyone else, and every process without a worker, gets `false`.
+/// `AETHER_PUBLIC_URL`, empty when unset (D-096).
+async fn public_config(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, ApiError> {
+    let can_acquire = if state.slskd_downloads && user.is_admin() {
+        let live = aether_db::settings_kv::slskd_connection(&state.pool, &state.cipher).await?;
+        live.enabled && live.url.is_some()
+    } else {
+        false
+    };
+    Ok(Json(
+        json!({ "publicUrl": state.public_url.as_deref().unwrap_or(""), "canAcquire": can_acquire }),
+    ))
 }
 
 fn body(settings: SystemSettings) -> Json<Value> {

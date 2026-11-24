@@ -304,25 +304,31 @@ async fn main() -> anyhow::Result<()> {
     let mut registry = aether_server::jobs::Registry::new();
     registry.register_library(library_ctx.clone());
     // The download worker exists only with an explicit completed-downloads directory that is
-    // valid next to the music root; otherwise no handler is registered (enqueue stays unexposed).
+    // valid next to the music root; otherwise no handler is registered, the routes refuse and
+    // `canAcquire` stays false.
+    let mut downloads_registered = false;
     match config.slskd_completed_dir.as_deref() {
         None => {}
         Some(completed) => {
             match aether_library::slskd::consumer::Config::new(completed, &snapshot_root) {
-                Ok(roots) => registry.register_slskd_downloads(
-                    aether_library::slskd::transfer::Context {
-                        pool: pool.clone(),
-                        cipher: state.cipher.clone(),
-                        net: state.net.clone(),
-                    },
-                    roots,
-                ),
+                Ok(roots) => {
+                    registry.register_slskd_downloads(
+                        aether_library::slskd::transfer::Context {
+                            pool: pool.clone(),
+                            cipher: state.cipher.clone(),
+                            net: state.net.clone(),
+                        },
+                        roots,
+                    );
+                    downloads_registered = true;
+                }
                 Err(error) => {
                     warn!(%error, "AETHER_SLSKD_COMPLETED_DIR is invalid: slskd downloads stay off")
                 }
             }
         }
     }
+    let state = state.with_slskd_downloads(downloads_registered);
     let state = state.with_ident(ident_ctx.clone());
     // A moods change drops the cached mixes that depend on the moods (upstream `dropCachedMixes(moodsOnly)`). No
     // receiver while the mood heads are unavailable: then the moods never change. Stopped by the shutdown token.
