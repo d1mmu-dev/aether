@@ -615,6 +615,26 @@ pub async fn claim_for_job(
     claim_with_job(pool, id, Some((job, attempt))).await
 }
 
+/// Whether a publication is still authorized during a blocking copy.
+pub async fn publication_allowed(pool: &PgPool, fence: Fence) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM slskd_downloads d
+        WHERE d.id=$1 AND d.attempt=$2 AND d.state='publishing'
+          AND NOT d.cancel_requested AND d.profile_id IS NOT NULL
+          AND (($3::uuid IS NULL AND d.job_id IS NULL) OR (d.job_id=$3 AND EXISTS(
+              SELECT 1 FROM jobs j WHERE j.id=$3 AND j.attempts=$4
+                AND j.queue='slskd_download' AND j.payload->>'kind'='slskd_download'
+                AND j.payload->>'downloadId'=$1::text
+                AND j.state='running' AND j.locked_until>clock_timestamp()))))",
+    )
+    .bind(fence.id)
+    .bind(fence.attempt)
+    .bind(fence.job.map(|j| j.0))
+    .bind(fence.job.map(|j| j.1))
+    .fetch_one(pool)
+    .await
+}
+
 /// Runs one fenced step: `UPDATE ... SET <set> WHERE id AND attempt AND state = ANY(from)
 /// <guard>`. `$1` id, `$2` attempt, `$3` from-states; `$4`/`$5` job lease; extra binds start at `$6`.
 macro_rules! run_step {
@@ -693,6 +713,18 @@ pub async fn begin_publish(pool: &PgPool, fence: Fence) -> sqlx::Result<bool> {
     )
 }
 
+/// Confirms cancellation only while publication has not begun. Unlike `mark_cancelled`, this
+/// cannot settle another invocation's in-flight copy.
+pub async fn cancel_before_publish(pool: &PgPool, fence: Fence) -> sqlx::Result<bool> {
+    run_step!(
+        pool,
+        fence,
+        "state = 'cancelled', finished_at = now()",
+        &[State::RemoteSucceeded],
+        " AND cancel_requested"
+    )
+}
+
 /// The publication's receipt (`aether_library::ingest::Ingested` bytes and SHA-256).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Receipt {
@@ -705,6 +737,25 @@ pub struct Receipt {
 /// after publication nothing is rolled back.
 pub async fn finish_publish(
     pool: &PgPool,
+    fence: Fence,
+    receipt: Receipt,
+    durable: bool,
+) -> sqlx::Result<bool> {
+    finish_publish_with(pool, fence, receipt, durable).await
+}
+
+/// Records the receipt in the caller's scanner-handoff transaction.
+pub async fn finish_publish_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    fence: Fence,
+    receipt: Receipt,
+    durable: bool,
+) -> sqlx::Result<bool> {
+    finish_publish_with(&mut **tx, fence, receipt, durable).await
+}
+
+async fn finish_publish_with<'e>(
+    pool: impl sqlx::PgExecutor<'e>,
     fence: Fence,
     receipt: Receipt,
     durable: bool,

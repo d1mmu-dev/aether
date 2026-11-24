@@ -5,6 +5,8 @@ use aether_db::{
 };
 use uuid::Uuid;
 
+pub mod publication;
+
 pub const QUEUE: &str = "slskd_download";
 
 /// One transaction stores/deduplicates the request and attaches exactly one queue job.
