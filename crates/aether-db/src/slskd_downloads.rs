@@ -948,7 +948,8 @@ pub async fn resolve(pool: &PgPool, id: Uuid, resolution: Resolution) -> sqlx::R
 }
 
 /// Settles rows whose queue job ended `failed` (retries exhausted or lease expired on the last
-/// attempt): nothing drives them any more, so they would hold the dedup indexes forever.
+/// attempt) or `done` while the row never reached a terminal state (a handler that returned Ok
+/// after losing its lease): nothing drives them any more, so they would hold the dedup indexes forever.
 /// Rows that may have reached slskd go to a person (`needs_reconcile`, never retried or
 /// cancelled blindly); a row that never sent anything fails. The attempt is advanced so no
 /// stale worker can write afterwards. Returns the number of rows settled.
@@ -967,7 +968,7 @@ pub async fn settle_abandoned(pool: &PgPool) -> sqlx::Result<u64> {
                     ELSE 'remote_unknown' END
           WHERE d.state IN ('requested', 'enqueue_sent', 'remote_active', 'remote_succeeded',
                             'publishing', 'published_not_durable')
-            AND EXISTS (SELECT 1 FROM jobs j WHERE j.id = d.job_id AND j.state = 'failed'
+            AND EXISTS (SELECT 1 FROM jobs j WHERE j.id = d.job_id AND j.state IN ('failed', 'done')
                           AND j.queue = 'slskd_download')",
     )
     .execute(pool)

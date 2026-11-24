@@ -943,8 +943,12 @@ async fn rows_whose_job_died_are_handed_to_a_person_or_failed(pool: PgPool) {
     bind_job(&pool, published, "failed").await;
     let waiting = row_in(&pool, a, State::NeedsReconcile, 204).await;
     bind_job(&pool, waiting, "failed").await;
+    // A handler that returned Ok after losing its lease leaves the job `done`, the row stuck.
+    let stuck = row_in(&pool, a, State::RemoteSucceeded, 205).await;
+    bind_job(&pool, stuck, "done").await;
+    dead.push((stuck, State::NeedsReconcile, Some("remote_unknown")));
 
-    assert_eq!(dl::settle_abandoned(&pool).await.unwrap(), 6);
+    assert_eq!(dl::settle_abandoned(&pool).await.unwrap(), 7);
     for (id, to, reason) in dead {
         let row = dl::load(&pool, id).await.unwrap().unwrap();
         assert_eq!(row.state, to);
