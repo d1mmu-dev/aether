@@ -7,6 +7,8 @@
 //! one fixed path, GET, no redirects, no proxy, key only in a header to the configured origin).
 //! The network guard (`AETHER_NET_DENY_REAL=1`) still applies: a refused host is not contacted.
 
+pub mod transfers;
+
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
