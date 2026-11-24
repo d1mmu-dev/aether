@@ -5,6 +5,7 @@ use super::{
     transfer::{self, Context},
 };
 use crate::ingest::{IngestError, RelPath, remote_file_name};
+use crate::scan::LibraryRoot;
 use aether_db::slskd_downloads::{self as dl, Download, FailureReason};
 use aether_jobs::worker::{self, Handler, JobError};
 use std::{
@@ -25,28 +26,50 @@ pub enum RootsError {
 #[derive(Debug, Clone)]
 pub struct Config {
     completed: PathBuf,
-    music: PathBuf,
+    music: LibraryRoot,
+}
+
+/// Both must be absolute existing directories, neither inside the other (after resolving
+/// links); returns the resolved pair.
+fn validate(completed: &Path, music: &Path) -> Result<(PathBuf, PathBuf), RootsError> {
+    let resolve = |p: &Path, what| {
+        if !p.is_absolute() {
+            return Err(RootsError::Invalid(what));
+        }
+        std::fs::canonicalize(p)
+            .ok()
+            .filter(|c| c.is_dir())
+            .ok_or(RootsError::Invalid(what))
+    };
+    let completed = resolve(completed, "completed-downloads")?;
+    let music = resolve(music, "music")?;
+    if completed.starts_with(&music) || music.starts_with(&completed) {
+        return Err(RootsError::Overlap);
+    }
+    Ok((completed, music))
 }
 
 impl Config {
-    /// Both must be absolute existing directories, neither inside the other (after resolving
-    /// links). Nothing is inferred from `MUSIC_PATH` or from the batch destination.
+    /// A fixed music root. Nothing is inferred from `MUSIC_PATH` or from the batch destination.
     pub fn new(completed: &Path, music: &Path) -> Result<Self, RootsError> {
-        let resolve = |p: &Path, what| {
-            if !p.is_absolute() {
-                return Err(RootsError::Invalid(what));
-            }
-            std::fs::canonicalize(p)
-                .ok()
-                .filter(|c| c.is_dir())
-                .ok_or(RootsError::Invalid(what))
-        };
-        let completed = resolve(completed, "completed-downloads")?;
-        let music = resolve(music, "music")?;
-        if completed.starts_with(&music) || music.starts_with(&completed) {
-            return Err(RootsError::Overlap);
-        }
+        let (completed, music) = validate(completed, music)?;
+        Ok(Self {
+            completed,
+            music: LibraryRoot::new(music),
+        })
+    }
+
+    /// Follows the shared library root, so a later switch of the library (organized copy)
+    /// moves publication with the scanner. Validated now and again for every job.
+    pub fn with_root(completed: &Path, music: LibraryRoot) -> Result<Self, RootsError> {
+        let (completed, _) = validate(completed, &music.get())?;
         Ok(Self { completed, music })
+    }
+
+    /// The roots as they are for this job.
+    fn roots(&self) -> Result<Roots, RootsError> {
+        let (completed, music) = validate(&self.completed, &self.music.get())?;
+        Ok(Roots { completed, music })
     }
 }
 
@@ -92,10 +115,11 @@ pub fn handler(ctx: Context, config: Config) -> Handler {
                     .map_err(|_| JobError::Retry("download state unavailable".into()))?;
                 return Ok(());
             };
-            let roots = Roots {
-                completed: config.completed.clone(),
-                music: config.music.clone(),
-            };
+            // The library root can be switched while the server runs: publish where the
+            // scanner reads now, and retry (never publish elsewhere) while it is unusable.
+            let roots = config
+                .roots()
+                .map_err(|e| JobError::Retry(format!("download roots unusable: {e}")))?;
             outcome(
                 publication::publish(&ctx.pool, ready.fence, roots, source, &job_ctx.cancel)
                     .await?,

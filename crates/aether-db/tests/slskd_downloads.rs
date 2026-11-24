@@ -871,3 +871,97 @@ async fn connection_generation_rolls_back_with_a_failed_save(pool: PgPool) {
     let conn = settings_kv::slskd_connection(&pool, &cipher).await.unwrap();
     assert_eq!((conn.url.as_deref(), conn.generation), (Some(ORIGIN), 1));
 }
+
+/// Binds `id` to a new queue job in `state` (what the worker's enqueue does in one step).
+async fn bind_job(pool: &PgPool, id: Uuid, state: &str) -> Uuid {
+    let job = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO jobs (id, queue, payload, state, attempts, max_attempts, finished_at)
+         VALUES ($1, 'slskd_download', jsonb_build_object('kind', 'slskd_download',
+                 'downloadId', $2::text), $3, 5, 5,
+                 CASE WHEN $3 IN ('done', 'failed') THEN now() END)",
+    )
+    .bind(job)
+    .bind(id.to_string())
+    .bind(state)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE slskd_downloads SET job_id = $2 WHERE id = $1")
+        .bind(id)
+        .bind(job)
+        .execute(pool)
+        .await
+        .unwrap();
+    job
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn rows_whose_job_died_are_handed_to_a_person_or_failed(pool: PgPool) {
+    let (_, a, _) = fixture(&pool).await;
+    let cases = [
+        (State::Requested, State::Failed, None),
+        (
+            State::EnqueueSent,
+            State::NeedsReconcile,
+            Some("enqueue_unknown"),
+        ),
+        (
+            State::RemoteActive,
+            State::NeedsReconcile,
+            Some("remote_unknown"),
+        ),
+        (
+            State::RemoteSucceeded,
+            State::NeedsReconcile,
+            Some("remote_unknown"),
+        ),
+        (
+            State::Publishing,
+            State::NeedsReconcile,
+            Some("publish_interrupted"),
+        ),
+        (
+            State::PublishedNotDurable,
+            State::NeedsReconcile,
+            Some("not_durable"),
+        ),
+    ];
+    let mut dead = Vec::new();
+    for (n, (from, to, reason)) in cases.into_iter().enumerate() {
+        let id = row_in(&pool, a, from, 100 + n).await;
+        bind_job(&pool, id, "failed").await;
+        dead.push((id, to, reason));
+    }
+    // Rows that must stay as they are: live job, finished job, no job, finished row.
+    let running = row_in(&pool, a, State::RemoteActive, 200).await;
+    bind_job(&pool, running, "running").await;
+    let queued = row_in(&pool, a, State::EnqueueSent, 201).await;
+    bind_job(&pool, queued, "queued").await;
+    let unbound = row_in(&pool, a, State::RemoteActive, 202).await;
+    let published = row_in(&pool, a, State::Published, 203).await;
+    bind_job(&pool, published, "failed").await;
+    let waiting = row_in(&pool, a, State::NeedsReconcile, 204).await;
+    bind_job(&pool, waiting, "failed").await;
+
+    assert_eq!(dl::settle_abandoned(&pool).await.unwrap(), 6);
+    for (id, to, reason) in dead {
+        let row = dl::load(&pool, id).await.unwrap().unwrap();
+        assert_eq!(row.state, to);
+        assert_eq!(row.reconcile_reason.as_deref(), reason);
+        if to == State::Failed {
+            assert_eq!(row.failure_reason.as_deref(), Some("timed_out"));
+        }
+    }
+    for (id, want) in [
+        (running, State::RemoteActive),
+        (queued, State::EnqueueSent),
+        (unbound, State::RemoteActive),
+        (published, State::Published),
+        (waiting, State::NeedsReconcile),
+    ] {
+        assert_eq!(state(&pool, id).await, Some(want));
+    }
+    // Settled rows are not touched twice, and a cancel request stays honoured by the person.
+    assert_eq!(dl::settle_abandoned(&pool).await.unwrap(), 0);
+}

@@ -103,6 +103,34 @@ impl Registry {
     }
 }
 
+/// How often rows whose queue job already failed are settled.
+const SLSKD_SETTLE_EVERY: Duration = Duration::from_secs(60);
+
+/// Settles download rows whose queue job ended `failed` (nothing drives them any more), once
+/// now and then every minute, until the token is cancelled. Start only when the download
+/// worker is registered.
+pub fn spawn_slskd_settler(pool: PgPool, stop: CancellationToken) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let settled = tokio::select! {
+                () = stop.cancelled() => return,
+                settled = aether_db::slskd_downloads::settle_abandoned(&pool) => settled,
+            };
+            match settled {
+                Ok(0) => {}
+                Ok(settled) => {
+                    tracing::info!(settled, "settled slskd downloads whose job failed")
+                }
+                Err(error) => warn!(%error, "settling abandoned slskd downloads failed"),
+            }
+            tokio::select! {
+                () = stop.cancelled() => return,
+                () = tokio::time::sleep(SLSKD_SETTLE_EVERY) => {}
+            }
+        }
+    })
+}
+
 fn podcast_refresh_handler(ctx: aether_podcast::ctx::PodcastCtx) -> Handler {
     let catalog = aether_podcast::catalog::Catalog::new(ctx.net.clone(), ctx.pool.clone());
     aether_jobs::worker::handler_ctx(move |job, job_ctx| {
@@ -381,6 +409,17 @@ mod tests {
         let config = registry.config("slskd_download").unwrap();
         assert_eq!(config.concurrency, 2);
         assert!(config.heartbeat < config.lease);
+    }
+
+    #[tokio::test]
+    async fn slskd_settler_stops_when_cancelled_even_if_the_database_is_down() {
+        let stop = CancellationToken::new();
+        let task = spawn_slskd_settler(unreachable_pool(), stop.clone());
+        stop.cancel();
+        tokio::time::timeout(Duration::from_secs(30), task)
+            .await
+            .expect("the settler must stop")
+            .unwrap();
     }
 
     #[test]

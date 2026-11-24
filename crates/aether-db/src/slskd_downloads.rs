@@ -946,3 +946,31 @@ pub async fn resolve(pool: &PgPool, id: Uuid, resolution: Resolution) -> sqlx::R
     };
     Ok(query.rows_affected() == 1)
 }
+
+/// Settles rows whose queue job ended `failed` (retries exhausted or lease expired on the last
+/// attempt): nothing drives them any more, so they would hold the dedup indexes forever.
+/// Rows that may have reached slskd go to a person (`needs_reconcile`, never retried or
+/// cancelled blindly); a row that never sent anything fails. The attempt is advanced so no
+/// stale worker can write afterwards. Returns the number of rows settled.
+pub async fn settle_abandoned(pool: &PgPool) -> sqlx::Result<u64> {
+    let done = sqlx::query(
+        "UPDATE slskd_downloads d
+            SET attempt = d.attempt + 1,
+                state = CASE WHEN d.state = 'requested' THEN 'failed' ELSE 'needs_reconcile' END,
+                failure_reason = CASE WHEN d.state = 'requested' THEN 'timed_out' END,
+                finished_at = CASE WHEN d.state = 'requested' THEN now() END,
+                reconcile_reason = CASE d.state
+                    WHEN 'enqueue_sent' THEN 'enqueue_unknown'
+                    WHEN 'publishing' THEN 'publish_interrupted'
+                    WHEN 'published_not_durable' THEN 'not_durable'
+                    WHEN 'requested' THEN NULL
+                    ELSE 'remote_unknown' END
+          WHERE d.state IN ('requested', 'enqueue_sent', 'remote_active', 'remote_succeeded',
+                            'publishing', 'published_not_durable')
+            AND EXISTS (SELECT 1 FROM jobs j WHERE j.id = d.job_id AND j.state = 'failed'
+                          AND j.queue = 'slskd_download')",
+    )
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}

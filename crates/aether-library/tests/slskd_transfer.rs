@@ -698,6 +698,51 @@ async fn consumer_joins_transfer_to_publication_and_scanner_job(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn consumer_publishes_under_the_library_root_in_effect_for_the_job(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_unused, completed, old_music) = consumer_config(dir.path());
+    let new_music = dir.path().join("organized");
+    std::fs::create_dir_all(&new_music).unwrap();
+    let root = aether_library::scan::LibraryRoot::new(old_music.clone());
+    let config =
+        aether_library::slskd::consumer::Config::with_root(&completed, root.clone()).unwrap();
+    // The library is switched after the worker was configured, before the job runs.
+    root.set(new_music.clone());
+    let server = stub().await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    let batch = dl::load(&pool, id).await.unwrap().unwrap().batch_id;
+    let folder = completed.join(batch.hyphenated().to_string());
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("track.flac"), vec![7u8; 1000]).unwrap();
+    run_handler(ctx, config, job).await.unwrap();
+    assert!(new_music.join("Artist/Album/track.flac").is_file());
+    assert!(!old_music.join("Artist").exists());
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn consumer_retries_and_publishes_nothing_when_the_switched_root_overlaps(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (_unused, completed, music) = consumer_config(dir.path());
+    let root = aether_library::scan::LibraryRoot::new(music.clone());
+    let config =
+        aether_library::slskd::consumer::Config::with_root(&completed, root.clone()).unwrap();
+    root.set(dir.path().to_path_buf()); // contains the completed directory
+    let server = stub().await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    let batch = dl::load(&pool, id).await.unwrap().unwrap().batch_id;
+    let folder = completed.join(batch.hyphenated().to_string());
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("track.flac"), vec![7u8; 1000]).unwrap();
+    let result = run_handler(ctx, config, job).await;
+    assert!(
+        matches!(result, Err(aether_jobs::worker::JobError::Retry(_))),
+        "{result:?}"
+    );
+    assert!(!music.join("Artist").exists());
+    assert!(!dir.path().join("Artist").exists());
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn consumer_missing_completed_file_fails_the_request_not_the_queue(pool: PgPool) {
     let dir = tempfile::tempdir().unwrap();
     let (config, _completed, music) = consumer_config(dir.path());

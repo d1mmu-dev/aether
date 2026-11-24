@@ -310,7 +310,10 @@ async fn main() -> anyhow::Result<()> {
     match config.slskd_completed_dir.as_deref() {
         None => {}
         Some(completed) => {
-            match aether_library::slskd::consumer::Config::new(completed, &snapshot_root) {
+            match aether_library::slskd::consumer::Config::with_root(
+                completed,
+                library_ctx.root.clone(),
+            ) {
                 Ok(roots) => {
                     registry.register_slskd_downloads(
                         aether_library::slskd::transfer::Context {
@@ -329,6 +332,10 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     let state = state.with_slskd_downloads(downloads_registered);
+    if downloads_registered {
+        // Stopped by the shutdown token.
+        aether_server::jobs::spawn_slskd_settler(pool.clone(), shutdown.clone());
+    }
     let state = state.with_ident(ident_ctx.clone());
     // A moods change drops the cached mixes that depend on the moods (upstream `dropCachedMixes(moodsOnly)`). No
     // receiver while the mood heads are unavailable: then the moods never change. Stopped by the shutdown token.
