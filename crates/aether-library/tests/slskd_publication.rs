@@ -1,4 +1,5 @@
 //! Real queue/DB + real local files; no slskd or peer network.
+use aether_core::events::EventBus;
 use aether_core::profile::ProfileId;
 use aether_db::{
     PgPool,
@@ -12,6 +13,9 @@ use aether_library::{
         publication::{self, Outcome, Roots},
     },
 };
+use aether_library::{jobs as library_jobs, scan::LibraryCtx};
+use aether_test_support::{Tags, make_audio, require_ffmpeg};
+use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -20,6 +24,9 @@ async fn ready(pool: &PgPool) -> (Uuid, dl::Fence) {
     ready_at(pool, "Artist/Album/track.flac").await
 }
 async fn ready_at(pool: &PgPool, destination: &str) -> (Uuid, dl::Fence) {
+    ready_sized(pool, destination, 1000).await
+}
+async fn ready_sized(pool: &PgPool, destination: &str, bytes: u64) -> (Uuid, dl::Fence) {
     let user = Uuid::now_v7();
     sqlx::query("INSERT INTO users(id,username,password_hash) VALUES($1,'publisher','x')")
         .bind(user)
@@ -38,8 +45,8 @@ async fn ready_at(pool: &PgPool, destination: &str) -> (Uuid, dl::Fence) {
         0,
         "peer",
         "remote\\track.flac",
-        1000,
-        1000,
+        bytes,
+        bytes,
         DestRel::parse(destination).unwrap(),
     )
     .unwrap();
@@ -74,6 +81,124 @@ fn roots() -> (tempfile::TempDir, Roots) {
     std::fs::create_dir(&roots.music).unwrap();
     std::fs::write(roots.completed.join("ready.flac"), vec![7; 1000]).unwrap();
     (dir, roots)
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn valid_media_survives_scanner_redelivery_without_duplicate_track(pool: PgPool) {
+    assert!(
+        require_ffmpeg(),
+        "real media acceptance requires ffmpeg; do not silently skip"
+    );
+    let (dir, roots) = roots();
+    make_audio(
+        &roots.completed,
+        "ready.flac",
+        Tags {
+            album_artist: Some("Transfer Artist".into()),
+            artist: Some("Transfer Artist".into()),
+            album: Some("Transfer Album".into()),
+            title: Some("Transfer Track".into()),
+            ..Tags::default()
+        },
+    );
+    let original = std::fs::read(roots.completed.join("ready.flac")).unwrap();
+    let (id, fence) = ready_sized(&pool, "Artist/Album/track.flac", original.len() as u64).await;
+    let music = roots.music.clone();
+    let token = CancellationToken::new();
+    assert_eq!(
+        publication::publish(
+            &pool,
+            fence,
+            roots,
+            RelPath::parse("ready.flac").unwrap(),
+            &token
+        )
+        .await
+        .unwrap(),
+        Outcome::Published
+    );
+    let published = std::fs::read(music.join("Artist/Album/track.flac")).unwrap();
+    assert_eq!(published, original);
+    let row = dl::load(&pool, id).await.unwrap().unwrap();
+    let receipt = row.receipt.unwrap();
+    assert_eq!(receipt.bytes, original.len() as u64);
+    let expected_hash: [u8; 32] = Sha256::digest(&original).into();
+    assert_eq!(receipt.sha256, expected_hash);
+    let decode = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(music.join("Artist/Album/track.flac"))
+        .args(["-f", "null", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        decode.status.success(),
+        "decode: {}",
+        String::from_utf8_lossy(&decode.stderr)
+    );
+
+    let first = queue::claim(&pool, library_jobs::QUEUE, 10, Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert_eq!(first.len(), 1);
+    // Crash window before the scanner starts: only the durable job/path survive.
+    sqlx::query("UPDATE jobs SET locked_until=clock_timestamp()-interval '1 second' WHERE id=$1")
+        .bind(first[0].id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let second = queue::claim(&pool, library_jobs::QUEUE, 1, Duration::from_secs(60))
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(second.id, first[0].id);
+    assert_eq!(second.attempts, first[0].attempts + 1);
+    assert!(!queue::complete(&pool, &first[0]).await.unwrap());
+    let ctx = LibraryCtx {
+        pool: pool.clone(),
+        root: music.into(),
+        events: EventBus::new(64),
+        data_dir: dir.path().join("data"),
+        ignore: Default::default(),
+    };
+    assert!(
+        library_jobs::run(&ctx, &second.payload, &token)
+            .await
+            .unwrap()
+    );
+    let track:(Uuid,String,String,String)=sqlx::query_as("SELECT t.id,t.title,b.title,a.name FROM tracks t JOIN albums b ON b.id=t.album_id JOIN artists a ON a.id=b.artist_id WHERE t.path='Artist/Album/track.flac'")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        (&*track.1, &*track.2, &*track.3),
+        ("Transfer Track", "Transfer Album", "Transfer Artist")
+    );
+    // Crash after import but before job acknowledgement: replay must preserve track identity.
+    sqlx::query("UPDATE jobs SET locked_until=clock_timestamp()-interval '1 second' WHERE id=$1")
+        .bind(second.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let third = queue::claim(&pool, library_jobs::QUEUE, 1, Duration::from_secs(60))
+        .await
+        .unwrap()
+        .remove(0);
+    assert!(!queue::complete(&pool, &second).await.unwrap());
+    assert!(
+        !library_jobs::run(&ctx, &third.payload, &token)
+            .await
+            .unwrap()
+    );
+    let rows: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM tracks")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, vec![track.0]);
+    assert!(queue::complete(&pool, &third).await.unwrap());
+    assert!(
+        queue::claim(&pool, library_jobs::QUEUE, 1, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
