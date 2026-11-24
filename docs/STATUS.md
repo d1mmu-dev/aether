@@ -34,7 +34,7 @@ Wierny port upstreamu **kima-hub v1.12.3** (pin `c7527577`) do Rusta; jedyny fro
 
 **Szacunek do pełnej aplikacji wg planu: 2,5–3,5 miesiąca** (orientacyjnie, zależy od limitów modeli i decyzji).
 
-Kolejność: **M5b (w toku)** → M7 → M6b → M8 → M10 (reszta stron) → M11/M12.
+Kolejność zatwierdzona przez właściciela (2026-11-24): Domknięcie działającego przepływu M7 (wyszukaj → pobierz → biblioteka) → **M10: pozostałe ekrany i dopracowanie UI** → **M12: zdalny ML** → **M8: utwardzenie bezpieczeństwa** → **M11: Chromecast/AirPlay** → **M6b: audiobooki (na końcu)**. Zmiana kolejności nie odracza napraw wykrytych luk bezpieczeństwa w aktualnie tworzonym kodzie.
 
 ## Po merge M5 — wdrożenie i pomiary (2026-11-18/19)
 

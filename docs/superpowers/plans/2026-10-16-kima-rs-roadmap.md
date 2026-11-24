@@ -4,6 +4,10 @@
 **Divergence log:** `docs/DIVERGENCES.md` (every difference from upstream goes here, in the same commit)
 **Upstream pin:** kima-hub @ `c7527577d925b20f5adf410c7fd4e0c8ac250f69` (v1.12.3). Moved from v1.11.0 (old pin) by M-SYNC (owner, 2026-11-05); D-148 "stay on the old pin" is void. Until M-SYNC-C lands, `frontend/` is a v1.11.0 reference (fork commit `93dee5f`). [Superseded 2026-11-18 (owner): the bundled `frontend/` is removed; the reference UI is the latest upstream in an external checkout, pulled before each comparison with its SHA recorded; this pin stays for ported code, model hashes and fixtures (D-180).] M4's ported ML code (`kima-ml`) still cites the old pin as provenance of the algorithm it ports; its rebuild on v1.12.3 is M4 follow-up work, not M-SYNC. kima-web's visual target is the v1.12.3 UI.
 
+## Current execution order (owner decision, 2026-11-24)
+
+Finish the working M7 flow (search → download → library), then **M10 visual layer and remaining screens → M12 remote ML → M8 security hardening → M11 Chromecast/AirPlay → M6b audiobooks last**. This supersedes older scheduling/dependency-order notes in the historical table below; milestone identifiers and unfinished acceptance gates remain unchanged. Screens for capabilities not yet implemented receive their actual functionality with that later milestone, not fake working controls. Essential security prerequisites (including short-lived casting/remote-ML stream tokens) and fixes for discovered vulnerabilities stay with the feature that needs them; deferring the dedicated hardening milestone does not waive those protections.
+
 ## M8 acceptance gate: GitHub code scanning
 
 Owner request (2026-11-16): review [Security → Code scanning](https://github.com/d1mmu-dev/kima-rs-hub/security/code-scanning).
