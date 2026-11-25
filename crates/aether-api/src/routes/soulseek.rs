@@ -85,16 +85,20 @@ async fn start(
     tokio::spawn(async move {
         let limits = searches.limits.clone();
         let sink = searches.clone();
-        let search = net.search_slskd(&permit, &url, key.as_ref(), &query, &limits, |resp| {
-            sink.append(id, format_response(resp))
-        });
-        // Shutdown or a discarded session drops the search; its guard still deletes the remote
-        // search.
-        let end = tokio::select! {
-            end = search => Some(end),
-            () = shutdown.cancelled() => None,
-            () = stop.cancelled() => None,
+        // Shutdown or a discarded session (owner delete, expiry, eviction) stops the search, but
+        // never abandons its create in flight: `search_slskd` returns only once the remote search
+        // is deleted (or its bounded deletion is spent), and the slot is held until then.
+        let halt = async {
+            tokio::select! {
+                () = shutdown.cancelled() => {}
+                () = stop.cancelled() => {}
+            }
         };
+        let end = net
+            .search_slskd(&permit, key.as_ref(), &query, &limits, halt, |resp| {
+                sink.append(id, format_response(resp))
+            })
+            .await;
         // Outcome kind only: never the query, address, key or peer text.
         tracing::debug!(?end, "slskd search ended");
         searches.finish(id);

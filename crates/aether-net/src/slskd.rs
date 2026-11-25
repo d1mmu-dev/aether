@@ -10,9 +10,11 @@
 pub mod transfers;
 
 use std::fmt;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::FutureExt;
 use reqwest::header::{ACCEPT, HeaderValue};
 use reqwest::{RequestBuilder, StatusCode, Url};
 use serde::{Deserialize, Deserializer};
@@ -307,9 +309,10 @@ pub struct SearchLimits {
     pub deadline: Duration,
     /// One request.
     pub request_timeout: Duration,
-    /// The pause between polls (upstream 1 s).
+    /// The pause between polls (upstream 1 s); also between deletes of an uncertain create.
     pub poll_interval: Duration,
-    /// The one `DELETE` attempt afterwards.
+    /// The deletion afterwards: one `DELETE` of a confirmed search, or spaced `DELETE`s of an
+    /// uncertain create until one removes it, all within this time.
     pub cleanup_timeout: Duration,
 }
 
@@ -362,6 +365,8 @@ pub enum SearchEnd {
     TimedOut,
     /// The file or response cap was reached.
     Capped,
+    /// The caller stopped it (after its create, if one was sent, was answered and deleted).
+    Stopped,
 }
 
 /// Why a search failed. Carries no URL, key, query or slskd text.
@@ -516,24 +521,52 @@ impl Endpoint {
     }
 }
 
-/// Deletes the remote search once: awaited on every normal end, spawned from `Drop` when the
-/// search future is cancelled (bounded by `cleanup_timeout`, same client and key).
+/// Deletes the remote search: awaited on every end (the caller still holds its search slot),
+/// spawned from `Drop` only when the search future itself is dropped. Bounded by
+/// `cleanup_timeout`, same client and key.
+///
+/// A confirmed search (slskd answered) is deleted once: its answer means the create has been
+/// handled, so a 404 is final. An uncertain create (no answer) may still be handled later, so a
+/// 404 is not proof of absence: `DELETE`s are spaced by `retry` until one removes it or the time
+/// is up. The create itself is never repeated.
 struct Cleanup {
     endpoint: Option<Arc<Endpoint>>,
     url: Url,
     timeout: Duration,
+    /// `Some(pause)` while the create is uncertain.
+    retry: Option<Duration>,
 }
 
 impl Cleanup {
-    async fn request(endpoint: Arc<Endpoint>, url: Url, timeout: Duration) {
+    async fn request(
+        endpoint: Arc<Endpoint>,
+        url: Url,
+        timeout: Duration,
+        retry: Option<Duration>,
+    ) {
         let until = Instant::now() + timeout;
-        let rb = endpoint.http.delete(url);
-        let _ = endpoint.send(rb, MAX_BODY, until).await;
+        loop {
+            let rb = endpoint.http.delete(url.clone());
+            match endpoint.send(rb, MAX_BODY, until).await {
+                Answer::Body(_) | Answer::Rejected => return,
+                Answer::Status | Answer::Silent | Answer::Bad => {}
+            }
+            let Some(pause) = retry else { return };
+            let next = Instant::now() + pause;
+            if next >= until {
+                return;
+            }
+            tokio::time::sleep_until(next).await;
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.endpoint = None;
     }
 
     async fn run(mut self) {
         if let Some(endpoint) = self.endpoint.take() {
-            Cleanup::request(endpoint, self.url.clone(), self.timeout).await;
+            Cleanup::request(endpoint, self.url.clone(), self.timeout, self.retry).await;
         }
     }
 }
@@ -544,20 +577,32 @@ impl Drop for Cleanup {
             return;
         };
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
-            rt.spawn(Cleanup::request(endpoint, self.url.clone(), self.timeout));
+            rt.spawn(Cleanup::request(
+                endpoint,
+                self.url.clone(),
+                self.timeout,
+                self.retry,
+            ));
         }
     }
 }
 
-/// Searches slskd for `query`: create, poll responses and status until complete, the deadline or
-/// a cap, then delete the remote search. `on_response` sees each user's first response as it
-/// arrives. Nothing is logged.
+/// Searches slskd for `query`: create, poll responses and status until complete, the deadline, a
+/// cap or `stop`, then delete the remote search before returning. `on_response` sees each user's
+/// first response as it arrives. Nothing is logged.
+///
+/// The search is named by the caller (slskd 0.26.2 `SearchRequest.Id`), so a create without an
+/// answer can still be deleted. `stop` before the create sends nothing; during the create it
+/// takes effect once the create is answered or times out (a create is never abandoned in
+/// flight); later it ends polling. Deletion is awaited in every case, so a caller holding a
+/// [`SearchPermit`] keeps it until the remote search is settled.
 pub async fn search(
     url: &SlskdUrl,
     key: Option<&SlskdApiKey>,
     query: &str,
     limits: &SearchLimits,
     deny_real: bool,
+    stop: impl Future<Output = ()>,
     mut on_response: impl FnMut(SearchResponse),
 ) -> Result<SearchEnd, SearchError> {
     let base = url.0.clone();
@@ -571,31 +616,68 @@ pub async fn search(
     };
     let key = key_header(key).map_err(|_| SearchError::Unexpected)?;
     let endpoint = Arc::new(Endpoint { http, base, key });
+    let mut stop = pin!(stop.fuse());
+    if stop.as_mut().now_or_never().is_some() {
+        return Ok(SearchEnd::Stopped);
+    }
 
-    let body = serde_json::json!({ "searchText": query, "responseLimit": limits.response_limit });
+    let own = Uuid::new_v4();
+    let path = |id: Uuid| format!("/api/v0/searches/{}", id.hyphenated());
+    let body = serde_json::json!({
+        "id": own.hyphenated().to_string(),
+        "searchText": query,
+        "responseLimit": limits.response_limit,
+    });
     let rb = endpoint
         .http
         .post(endpoint.url("/api/v0/searches"))
         .json(&body);
-    let id = match endpoint
+    // Armed before sending: until slskd answers, the search may exist under `own`.
+    let mut cleanup = Cleanup {
+        endpoint: Some(endpoint.clone()),
+        url: endpoint.url(&path(own)),
+        timeout: limits.cleanup_timeout,
+        retry: Some(limits.poll_interval),
+    };
+    // Not raced against `stop`: dropping an in-flight create would leave its outcome unknown.
+    let created = endpoint
         .send(rb, limits.max_body, budget(Instant::now()))
-        .await
-    {
-        Answer::Body(b) => serde_json::from_slice::<Created>(&b)
+        .await;
+    let (id, failed) = match created {
+        Answer::Body(b) => match serde_json::from_slice::<Created>(&b)
             .ok()
             .and_then(|c| Uuid::parse_str(&c.id).ok())
-            .ok_or(SearchError::Unexpected)?,
-        Answer::Rejected => return Err(SearchError::Rejected),
-        Answer::Silent => return Err(SearchError::NoAnswer),
-        Answer::Status | Answer::Bad => return Err(SearchError::Unexpected),
+        {
+            // The id slskd answers is the one it created (`own` on 0.26.2).
+            Some(id) => (id, None),
+            None => (own, Some(SearchError::Unexpected)),
+        },
+        // Refused before any search is stored.
+        Answer::Rejected => {
+            cleanup.disarm();
+            return Err(SearchError::Rejected);
+        }
+        // Answered, so handled: whatever it stored is under `own`.
+        Answer::Status | Answer::Bad => (own, Some(SearchError::Unexpected)),
+        // Unknown: the create may still be handled; keep retrying the delete.
+        Answer::Silent => {
+            cleanup.run().await;
+            return Err(SearchError::NoAnswer);
+        }
     };
-    let search_path = format!("/api/v0/searches/{}", id.hyphenated());
-    let cleanup = Cleanup {
-        endpoint: Some(endpoint.clone()),
-        url: endpoint.url(&search_path),
-        timeout: limits.cleanup_timeout,
+    let search_path = path(id);
+    cleanup.url = endpoint.url(&search_path);
+    cleanup.retry = None;
+    if let Some(error) = failed {
+        cleanup.run().await;
+        return Err(error);
+    }
+
+    let end = tokio::select! {
+        biased;
+        () = stop.as_mut() => Ok(SearchEnd::Stopped),
+        end = poll(&endpoint, &search_path, limits, deadline, &mut on_response) => end,
     };
-    let end = poll(&endpoint, &search_path, limits, deadline, &mut on_response).await;
     cleanup.run().await;
     end
 }
@@ -684,8 +766,12 @@ async fn poll(
     }
 }
 
-/// A slot among the [`MAX_SEARCHES`]; the search keeps it until it ends.
-pub struct SearchPermit(#[allow(dead_code)] OwnedSemaphorePermit);
+/// A slot among the [`MAX_SEARCHES`] for one admitted address; the search keeps it until it ends
+/// and runs against that address only.
+pub struct SearchPermit {
+    url: SlskdUrl,
+    _slot: OwnedSemaphorePermit,
+}
 
 impl crate::Net {
     /// [`check_connection`] under this process's network guard; a disabled client sends nothing.
@@ -706,23 +792,37 @@ impl crate::Net {
         live.slskd_searches
             .clone()
             .try_acquire_owned()
-            .map(SearchPermit)
+            .map(|slot| SearchPermit {
+                url: url.clone(),
+                _slot: slot,
+            })
             .map_err(|_| SearchError::Busy)
     }
 
-    /// [`search`] under this process's network guard. Callers hold a [`SearchPermit`].
+    /// [`search`] of the permit's address under this process's network guard. Callers hold the
+    /// [`SearchPermit`] until it returns: the remote search is settled by then, even when `stop`
+    /// ended it.
     pub async fn search_slskd(
         &self,
-        _permit: &SearchPermit,
-        url: &SlskdUrl,
+        permit: &SearchPermit,
         key: Option<&SlskdApiKey>,
         query: &str,
         limits: &SearchLimits,
+        stop: impl Future<Output = ()>,
         on_response: impl FnMut(SearchResponse),
     ) -> Result<SearchEnd, SearchError> {
         let Some(live) = &self.live else {
             return Err(SearchError::Disabled);
         };
-        search(url, key, query, limits, live.cfg.deny_real, on_response).await
+        search(
+            &permit.url,
+            key,
+            query,
+            limits,
+            live.cfg.deny_real,
+            stop,
+            on_response,
+        )
+        .await
     }
 }

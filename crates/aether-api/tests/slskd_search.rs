@@ -303,10 +303,13 @@ async fn a_member_searches_and_reads_upstream_shaped_results(pool: PgPool) {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    let post: Value = serde_json::from_str(&seen[0].body).unwrap();
+    let mut post: Value = serde_json::from_str(&seen[0].body).unwrap();
+    // The caller-named search (slskd 0.26.2 `SearchRequest.Id`); slskd's answered id is used.
+    let sent_id = post["id"].take();
+    assert!(uuid::Uuid::parse_str(sent_id.as_str().unwrap()).is_ok());
     assert_eq!(
         post,
-        json!({ "searchText": "Some Artist Song", "responseLimit": 100 })
+        json!({ "id": null, "searchText": "Some Artist Song", "responseLimit": 100 })
     );
     assert!(seen.iter().all(|s| s.api_key.as_deref() == Some(KEY)));
     let deletes: Vec<_> = seen.iter().filter(|s| s.method == "DELETE").collect();
@@ -517,4 +520,179 @@ async fn deleting_a_search_stops_it_and_frees_its_slot(pool: PgPool) {
     }
     // Only the stopped search: every other one is still running.
     assert_eq!(deletes(), 1, "{:?}", slskd.seen());
+}
+
+/// A stand-in slskd whose creates are held: like slskd 0.26.2 it stores each search (under the
+/// caller's `id`, else its own) as the request arrives, but answers only once `open` is set.
+/// DELETE removes a stored search (204) or answers 404.
+struct Held {
+    seen: Arc<Mutex<Vec<Seen>>>,
+    live: Arc<Mutex<std::collections::HashSet<String>>>,
+    created: Arc<Mutex<Vec<String>>>,
+    open: tokio::sync::watch::Sender<bool>,
+    port: u16,
+}
+
+impl Held {
+    fn url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+    fn count(&self, method: &str) -> usize {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.method == method)
+            .count()
+    }
+}
+
+async fn held() -> Held {
+    let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+    let live: Arc<Mutex<std::collections::HashSet<String>>> = Arc::default();
+    let created: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (open, gate) = tokio::sync::watch::channel(false);
+    let (log, set, made) = (seen.clone(), live.clone(), created.clone());
+    let app = Router::new().fallback(move |method: Method, uri: Uri, body: Bytes| {
+        let (log, set, made, mut gate) = (log.clone(), set.clone(), made.clone(), gate.clone());
+        async move {
+            let text = String::from_utf8_lossy(&body).into_owned();
+            log.lock().unwrap().push(Seen {
+                method: method.to_string(),
+                target: uri.to_string(),
+                api_key: None,
+                body: text.clone(),
+            });
+            let path = uri.path().to_string();
+            match method.as_str() {
+                "POST" => {
+                    let id = serde_json::from_str::<Value>(&text)
+                        .ok()
+                        .and_then(|v| v["id"].as_str().map(str::to_string))
+                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                    set.lock().unwrap().insert(id.clone());
+                    made.lock().unwrap().push(id.clone());
+                    let _ = gate.wait_for(|open| *open).await;
+                    json_answer(json!({ "id": id }))
+                }
+                "DELETE" => {
+                    let id = path.trim_start_matches("/api/v0/searches/");
+                    if set.lock().unwrap().remove(id) {
+                        StatusCode::NO_CONTENT.into_response()
+                    } else {
+                        StatusCode::NOT_FOUND.into_response()
+                    }
+                }
+                _ if path.ends_with("/responses") => json_answer(json!([])),
+                _ => json_answer(json!({ "isComplete": false })),
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    Held {
+        seen,
+        live,
+        created,
+        open,
+        port,
+    }
+}
+
+/// Review (search-cancel-create): discarding a search whose create is still in flight must not
+/// free its slot early or abandon the create. A start/discard loop stays within
+/// `MAX_SEARCHES` creates; once slskd answers, each discarded search is deleted by its exact
+/// id without being polled, and only then is the slot free again.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_search_discarded_during_its_create_keeps_its_slot_until_deleted(pool: PgPool) {
+    let slskd = held().await;
+    let limits = SearchLimits {
+        deadline: Duration::from_secs(60),
+        request_timeout: Duration::from_secs(5),
+        poll_interval: Duration::from_millis(20),
+        cleanup_timeout: Duration::from_secs(2),
+        ..SearchLimits::default()
+    };
+    let (server, admin, user) = setup(pool, true, limits).await;
+    configure(
+        &server,
+        &admin,
+        json!({ "soulseekEnabled": true, "slskdUrl": slskd.url() }),
+    )
+    .await;
+
+    let mut accepted = 0;
+    for _ in 0..6 {
+        let res = start(&server, &user, json!({ "query": "q" })).await;
+        if res.status_code() == StatusCode::TOO_MANY_REQUESTS {
+            continue;
+        }
+        assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
+        accepted += 1;
+        // Its create has reached slskd and is held there.
+        for _ in 0..200 {
+            if slskd.count("POST") >= accepted {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(slskd.count("POST"), accepted);
+        let id = res.json::<Value>()["searchId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            delete(&server, &user, &id).await.status_code(),
+            StatusCode::OK
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        accepted,
+        aether_net::slskd::MAX_SEARCHES,
+        "a discarded search freed its slot while its create was in flight"
+    );
+    assert_eq!(slskd.count("POST"), aether_net::slskd::MAX_SEARCHES);
+
+    // slskd answers: each discarded search is deleted by its exact id, never polled.
+    slskd.open.send_replace(true);
+    for _ in 0..300 {
+        if slskd.live.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        slskd.live.lock().unwrap().is_empty(),
+        "orphaned remote searches: {:?}",
+        slskd.live.lock().unwrap()
+    );
+    let created = slskd.created.lock().unwrap().clone();
+    let mut deleted: Vec<String> = slskd
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| s.method == "DELETE")
+        .map(|s| s.target.trim_start_matches("/api/v0/searches/").to_string())
+        .collect();
+    deleted.sort();
+    let mut want = created.clone();
+    want.sort();
+    assert_eq!(deleted, want, "each created search deleted exactly once");
+    assert_eq!(slskd.count("GET"), 0, "a discarded search is not polled");
+
+    // Only now are the slots free again.
+    let mut again = None;
+    for _ in 0..200 {
+        let res = start(&server, &user, json!({ "query": "again" })).await;
+        if res.status_code() == StatusCode::OK {
+            again = Some(res);
+            break;
+        }
+        assert_eq!(res.status_code(), StatusCode::TOO_MANY_REQUESTS);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(again.is_some(), "the slot never came back");
 }

@@ -143,9 +143,15 @@ async fn run(
 ) -> (Result<SearchEnd, SearchError>, Vec<SearchResponse>) {
     let key = SlskdApiKey::new("sk-synthetic").unwrap();
     let mut got = Vec::new();
-    let end = search(&stub.url(), Some(&key), "artist song", &limits, true, |r| {
-        got.push(r)
-    })
+    let end = search(
+        &stub.url(),
+        Some(&key),
+        "artist song",
+        &limits,
+        true,
+        std::future::pending(),
+        |r| got.push(r),
+    )
     .await;
     (end, got)
 }
@@ -162,12 +168,16 @@ async fn search_uses_the_upstream_wire_and_cleans_up() {
     assert_eq!(end, Ok(SearchEnd::Complete));
 
     let seen = stub.seen();
-    let post: Value = serde_json::from_str(&seen[0].body).unwrap();
+    let mut post: Value = serde_json::from_str(&seen[0].body).unwrap();
     assert_eq!(seen[0].method, "POST");
     assert_eq!(seen[0].target, "/api/v0/searches");
+    // The caller names the search (slskd 0.26.2 `SearchRequest.Id`), so an unanswered create
+    // can still be deleted; the id slskd answers is the one used afterwards.
+    let sent_id = post["id"].take();
+    assert!(uuid::Uuid::parse_str(sent_id.as_str().unwrap()).is_ok());
     assert_eq!(
         post,
-        json!({ "searchText": "artist song", "responseLimit": 100 })
+        json!({ "id": null, "searchText": "artist song", "responseLimit": 100 })
     );
     assert_eq!(seen[1].target, format!("/api/v0/searches/{ID}/responses"));
     assert_eq!(seen[2].target, format!("/api/v0/searches/{ID}"));
@@ -209,12 +219,16 @@ async fn a_search_id_that_is_not_a_uuid_is_never_put_into_a_path() {
     .await;
     let (end, _) = run(&stub, fast()).await;
     assert_eq!(end, Err(SearchError::Unexpected));
+    // slskd answered, so whatever it created is under the id the caller sent: deleted once.
+    let seen = stub.seen();
+    let sent: Value = serde_json::from_str(&seen[0].body).unwrap();
+    let own = format!("/api/v0/searches/{}", sent["id"].as_str().unwrap());
+    assert_eq!(seen.len(), 2, "create and one delete: {seen:?}");
     assert_eq!(
-        stub.seen().len(),
-        1,
-        "only the create request: {:?}",
-        stub.seen()
+        (seen[1].method.as_str(), seen[1].target.as_str()),
+        ("DELETE", own.as_str())
     );
+    assert!(seen.iter().all(|s| !s.target.contains("application")));
 }
 
 #[tokio::test]
@@ -419,13 +433,26 @@ async fn a_redirect_is_not_followed() {
     .await;
     let (end, _) = run(&stub, fast()).await;
     assert_eq!(end, Err(SearchError::Unexpected));
-    assert_eq!(stub.seen().len(), 1);
+    // Not followed; the answered create is deleted once under the caller's own id.
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[1].method, "DELETE");
+    assert!(seen[1].target.starts_with("/api/v0/searches/"));
 }
 
 #[tokio::test]
 async fn the_network_guard_refuses_a_real_host_before_sending() {
     let url = SlskdUrl::parse("http://slskd.example.invalid:5030").unwrap();
-    let end = search(&url, None, "q", &fast(), true, |_| {}).await;
+    let end = search(
+        &url,
+        None,
+        "q",
+        &fast(),
+        true,
+        std::future::pending(),
+        |_| {},
+    )
+    .await;
     assert_eq!(end, Err(SearchError::Refused));
 }
 
@@ -443,7 +470,16 @@ async fn a_cancelled_search_is_still_deleted() {
             deadline: Duration::from_secs(30),
             ..fast()
         };
-        search(&s2.url(), None, "q", &limits, true, |_| {}).await
+        search(
+            &s2.url(),
+            None,
+            "q",
+            &limits,
+            true,
+            std::future::pending(),
+            |_| {},
+        )
+        .await
     });
     // Wait until polling has started, then cancel.
     for _ in 0..100 {
@@ -462,4 +498,280 @@ async fn a_cancelled_search_is_still_deleted() {
     }
     assert_eq!(stub.deletes().len(), 1);
     assert_eq!(stub.deletes()[0].target, format!("/api/v0/searches/{ID}"));
+}
+
+// ---- Uncertain creation (search-cancel-create). A stand-in that, like slskd 0.26.2, creates
+// the search under the caller's `id` (or its own when none is sent) whether or not its answer
+// ever reaches the caller, and deletes only a search it has (204, else 404). ----
+
+/// How the stand-in treats a create request.
+#[derive(Clone, Copy)]
+struct Create {
+    /// When the search exists, after the request arrived (it keeps going if the caller leaves).
+    exists_after: Duration,
+    /// When the answer is sent; `None`: never.
+    answer_after: Option<Duration>,
+    /// The answer's status (2xx answers `{id}`).
+    status: u16,
+}
+
+#[derive(Clone)]
+struct Remote {
+    seen: Arc<Mutex<Vec<Seen>>>,
+    live: Arc<Mutex<std::collections::HashSet<String>>>,
+    port: u16,
+}
+
+impl Remote {
+    fn url(&self) -> SlskdUrl {
+        SlskdUrl::parse(&format!("http://127.0.0.1:{}", self.port)).unwrap()
+    }
+    fn live(&self) -> Vec<String> {
+        self.live.lock().unwrap().iter().cloned().collect()
+    }
+    fn methods(&self, method: &str) -> Vec<Seen> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.method == method)
+            .cloned()
+            .collect()
+    }
+}
+
+async fn remote(create: Create) -> Remote {
+    let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+    let live: Arc<Mutex<std::collections::HashSet<String>>> = Arc::default();
+    let (log, set) = (seen.clone(), live.clone());
+    let app = Router::new().fallback(
+        move |method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {
+            let (log, set) = (log.clone(), set.clone());
+            async move {
+                let text = String::from_utf8_lossy(&body).into_owned();
+                log.lock().unwrap().push(Seen {
+                    method: method.to_string(),
+                    target: uri.to_string(),
+                    api_key: headers
+                        .get("x-api-key")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string),
+                    body: text.clone(),
+                });
+                let path = uri.path().to_string();
+                match method.as_str() {
+                    "POST" => {
+                        let id = serde_json::from_str::<Value>(&text)
+                            .ok()
+                            .and_then(|v| v["id"].as_str().map(str::to_string))
+                            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                        let made = set.clone();
+                        let made_id = id.clone();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(create.exists_after).await;
+                            made.lock().unwrap().insert(made_id);
+                        });
+                        let Some(after) = create.answer_after else {
+                            std::future::pending::<()>().await;
+                            unreachable!()
+                        };
+                        tokio::time::sleep(after).await;
+                        json_answer(create.status, json!({ "id": id }))
+                    }
+                    "DELETE" => {
+                        let id = path.trim_start_matches("/api/v0/searches/");
+                        if set.lock().unwrap().remove(id) {
+                            StatusCode::NO_CONTENT.into_response()
+                        } else {
+                            StatusCode::NOT_FOUND.into_response()
+                        }
+                    }
+                    _ if path.ends_with("/responses") => json_answer(200, json!([])),
+                    _ => json_answer(200, json!({ "isComplete": false })),
+                }
+            }
+        },
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    Remote { seen, live, port }
+}
+
+/// The posted caller id (slskd 0.26.2 `SearchRequest.Id`).
+fn posted_id(remote: &Remote) -> String {
+    let post = &remote.methods("POST")[0];
+    serde_json::from_str::<Value>(&post.body).unwrap()["id"]
+        .as_str()
+        .expect("the create names its search")
+        .to_string()
+}
+
+async fn search_remote(remote: &Remote, limits: SearchLimits) -> Result<SearchEnd, SearchError> {
+    search(
+        &remote.url(),
+        None,
+        "q",
+        &limits,
+        true,
+        std::future::pending(),
+        |_| {},
+    )
+    .await
+}
+
+/// No answer within the request time: the search may exist. It is deleted by the id the caller
+/// sent before `search` returns (the caller's slot is held until then). One create only.
+#[tokio::test]
+async fn an_unanswered_create_is_deleted_by_its_own_id_before_returning() {
+    let remote = remote(Create {
+        exists_after: Duration::ZERO,
+        answer_after: None,
+        status: 200,
+    })
+    .await;
+    let limits = SearchLimits {
+        request_timeout: Duration::from_millis(300),
+        cleanup_timeout: Duration::from_millis(1500),
+        ..fast()
+    };
+    let end = search_remote(&remote, limits).await;
+    assert_eq!(end, Err(SearchError::NoAnswer));
+    assert!(remote.live().is_empty(), "orphaned: {:?}", remote.live());
+    assert_eq!(remote.methods("POST").len(), 1, "never re-created");
+    let own = format!("/api/v0/searches/{}", posted_id(&remote));
+    assert!(remote.methods("DELETE").iter().all(|d| d.target == own));
+    assert!(
+        remote.methods("GET").is_empty(),
+        "an unconfirmed search is not polled"
+    );
+}
+
+/// slskd may process the create after the caller gave up: a 404 then is not proof of absence.
+/// Deletion keeps retrying (spaced, bounded by `cleanup_timeout`) until it removes the search.
+#[tokio::test]
+async fn a_create_processed_after_the_timeout_is_still_deleted() {
+    let remote = remote(Create {
+        exists_after: Duration::from_millis(600),
+        answer_after: None,
+        status: 200,
+    })
+    .await;
+    let limits = SearchLimits {
+        request_timeout: Duration::from_millis(300),
+        poll_interval: Duration::from_millis(50),
+        cleanup_timeout: Duration::from_millis(2000),
+        ..fast()
+    };
+    let started = Instant::now();
+    let end = search_remote(&remote, limits).await;
+    assert_eq!(end, Err(SearchError::NoAnswer));
+    // Past the late creation: nothing may be left behind.
+    tokio::time::sleep_until((started + Duration::from_millis(800)).into()).await;
+    assert!(remote.live().is_empty(), "orphaned: {:?}", remote.live());
+    let deletes = remote.methods("DELETE");
+    assert!(deletes.len() >= 2, "a first 404 did not end the cleanup");
+    // Spaced, not a busy loop, and bounded.
+    assert!(deletes.len() <= 2000 / 50 + 1, "{}", deletes.len());
+    assert!(started.elapsed() < Duration::from_millis(300 + 2000 + 500));
+    assert_eq!(remote.methods("POST").len(), 1, "never re-created");
+}
+
+/// An error answer after slskd stored the search (0.26.2 keeps an `Errored` record when
+/// starting fails, e.g. 409 while disconnected): deleted once by the caller's id.
+#[tokio::test]
+async fn an_answered_create_error_is_deleted_once() {
+    let remote = remote(Create {
+        exists_after: Duration::ZERO,
+        answer_after: Some(Duration::from_millis(50)),
+        status: 409,
+    })
+    .await;
+    let end = search_remote(&remote, fast()).await;
+    assert_eq!(end, Err(SearchError::Unexpected));
+    assert!(remote.live().is_empty(), "orphaned: {:?}", remote.live());
+    let own = format!("/api/v0/searches/{}", posted_id(&remote));
+    let deletes = remote.methods("DELETE");
+    assert_eq!(deletes.len(), 1, "{deletes:?}");
+    assert_eq!(deletes[0].target, own);
+}
+
+// ---- `stop` (owner discard, session expiry/eviction, shutdown). ----
+
+#[tokio::test]
+async fn a_stop_before_the_create_sends_nothing() {
+    let remote = remote(Create {
+        exists_after: Duration::ZERO,
+        answer_after: Some(Duration::ZERO),
+        status: 200,
+    })
+    .await;
+    let end = search(&remote.url(), None, "q", &fast(), true, async {}, |_| {}).await;
+    assert_eq!(end, Ok(SearchEnd::Stopped));
+    assert!(remote.seen.lock().unwrap().is_empty());
+}
+
+/// The review race: a stop while the create is in flight must neither drop the create (its
+/// search would be orphaned) nor return early (the caller would free its slot). The search
+/// returns after slskd answers and its exact search is deleted, without polling.
+#[tokio::test]
+async fn a_stop_during_the_create_waits_for_its_answer_then_deletes_it() {
+    let remote = remote(Create {
+        exists_after: Duration::ZERO,
+        answer_after: Some(Duration::from_millis(400)),
+        status: 200,
+    })
+    .await;
+    let limits = SearchLimits {
+        deadline: Duration::from_secs(30),
+        request_timeout: Duration::from_secs(2),
+        ..fast()
+    };
+    let started = Instant::now();
+    let stop = tokio::time::sleep(Duration::from_millis(50));
+    let end = search(&remote.url(), None, "q", &limits, true, stop, |_| {}).await;
+    assert_eq!(end, Ok(SearchEnd::Stopped));
+    assert!(
+        started.elapsed() >= Duration::from_millis(380),
+        "returned before the answer"
+    );
+    assert!(remote.live().is_empty(), "orphaned: {:?}", remote.live());
+    let deletes = remote.methods("DELETE");
+    assert_eq!(deletes.len(), 1, "{deletes:?}");
+    assert_eq!(
+        deletes[0].target,
+        format!("/api/v0/searches/{}", posted_id(&remote))
+    );
+    assert!(
+        remote.methods("GET").is_empty(),
+        "a stopped search is not polled"
+    );
+    assert_eq!(remote.methods("POST").len(), 1);
+}
+
+#[tokio::test]
+async fn a_stop_while_polling_ends_it_promptly_and_deletes_it() {
+    let remote = remote(Create {
+        exists_after: Duration::ZERO,
+        answer_after: Some(Duration::ZERO),
+        status: 200,
+    })
+    .await;
+    let limits = SearchLimits {
+        deadline: Duration::from_secs(30),
+        ..fast()
+    };
+    let started = Instant::now();
+    let stop = tokio::time::sleep(Duration::from_millis(200));
+    let end = search(&remote.url(), None, "q", &limits, true, stop, |_| {}).await;
+    assert_eq!(end, Ok(SearchEnd::Stopped));
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(!remote.methods("GET").is_empty(), "it was polling");
+    assert!(remote.live().is_empty(), "orphaned: {:?}", remote.live());
+    let deletes = remote.methods("DELETE");
+    assert_eq!(deletes.len(), 1, "{deletes:?}");
+    assert_eq!(
+        deletes[0].target,
+        format!("/api/v0/searches/{}", posted_id(&remote))
+    );
 }
