@@ -1,6 +1,6 @@
 # Aether — stan prac
 
-**M7 — live network status (D-310):** fixed stale Connecting state: the settings card polls network state every2s without repeating commands; timer stops on unmount, in-flight reads are serialized, late replies discarded. Manual test result follows the current state. Six scoped web-network tests and scoped Clippy/WASM passed; delayed connect/disconnect browser regression and preview acceptance pending.
+**M7 — live network status (D-310):** fixed stale Connecting state: the settings card polls network state every2s without repeating commands; timer stops on unmount, in-flight reads are serialized, late replies discarded. Manual test result follows the current state. Six scoped web-network tests and scoped Clippy/WASM passed. Preview updated; delayed connect/disconnect and SPA lifecycle browser15/15, existing feedback/live-state browser18/18. Commands were browser-intercepted, never sent to the real engine; live session/config/DB and main3030 preserved.
 
 **M7 — connection-test feedback (D-309):** owner deferred parity work and asked to resume functionality. The real engine reports connected and logged in. Explicit EN/PL test success/failure added; test still only reads saved network status, not unsaved credentials. Six scoped web-network tests, scoped Clippy and WASM build passed. Preview updated; browser18/18 (real login-state success plus browser-only negative fixtures). Database, music paths, slskd config/session and main3030 unchanged. Native P2P and full source parity remain open.
 
