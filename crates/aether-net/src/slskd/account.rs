@@ -127,16 +127,19 @@ fn bool_at(v: &Value, pointer: &str) -> Option<bool> {
     v.pointer(pointer).and_then(Value::as_bool)
 }
 
-/// A string or null at `pointer`; `Err` for anything else or a missing field.
+/// An optional credential string; slskd omits null properties on a pristine instance.
+/// Non-string values remain invalid.
 fn text_at<'a>(v: &'a Value, pointer: &str) -> Result<Option<&'a str>, ()> {
     match v.pointer(pointer) {
-        Some(Value::Null) => Ok(None),
+        None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s)),
         _ => Err(()),
     }
 }
 
 fn decode_options(v: &Value) -> Option<EngineOptions> {
+    // Only the optional credential fields may be absent, not the account section itself.
+    v.get("soulseek")?.as_object()?;
     let username = text_at(v, "/soulseek/username").ok()?;
     if let Some(name) = username
         && (name.len() > super::network::MAX_USERNAME_BYTES || name.chars().any(char::is_control))

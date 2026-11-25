@@ -54,10 +54,10 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// A refusal: status, fixed code, fixed English text. Never input or remote text.
-struct Refusal(StatusCode, &'static str);
+pub(super) struct Refusal(StatusCode, &'static str);
 
 impl Refusal {
-    fn response(self) -> Response {
+    pub(super) fn response(self) -> Response {
         let Refusal(status, code) = self;
         (
             status,
@@ -105,6 +105,7 @@ fn message(code: &str) -> &'static str {
         }
         "foreignBackup" => "The backup name next to the configuration is taken by another file",
         "passwordRequired" => "A new username needs its password",
+        "accountRequired" => "Save the Soulseek username and password before connecting",
         "invalidUsername" => {
             "The username must be 1-64 bytes without control characters or surrounding spaces"
         }
@@ -227,6 +228,25 @@ fn bind(managed: Option<&SlskdManaged>, live: &SlskdConnection) -> Result<Bound,
         file,
         loaded,
     })
+}
+
+/// Refuse a managed engine's Connect before any remote command when its account is empty.
+/// Already-configured external engines keep their existing connection behavior.
+pub(super) fn require_account_for_connect(
+    state: &AppState,
+    live: &SlskdConnection,
+) -> Result<(), Refusal> {
+    match bind(state.slskd_managed.as_ref(), live) {
+        Ok(bound) => {
+            let account = bound.loaded.account();
+            if account.username.as_deref().is_none_or(str::is_empty) || !account.has_password {
+                return Err(Refusal(StatusCode::CONFLICT, "accountRequired"));
+            }
+            Ok(())
+        }
+        Err(unbound) if !unbound.managed_origin => Ok(()),
+        Err(unbound) => Err(unbound.refusal),
+    }
 }
 
 async fn read(State(state): State<AppState>, _admin: AdminUser) -> Result<Json<Value>, ApiError> {

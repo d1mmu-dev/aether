@@ -135,6 +135,11 @@ async fn run(state: AppState, body: &[u8], command: Command) -> Result<Response,
         )
             .into_response());
     }
+    if command == Command::Connect
+        && let Err(response) = super::soulseek_account::require_account_for_connect(&state, &live)
+    {
+        return Ok(response.response());
+    }
     let outcome = state.net.slskd_command(&url, key.as_ref(), command).await;
     // Nothing changed in the database; this only releases the lock.
     let _ = tx.commit().await;

@@ -96,6 +96,17 @@ pub fn reason_msg(code: &str) -> Option<Msg> {
     })
 }
 
+/// The managed client needs a saved account before Connect; external accounts live in slskd.
+pub fn connection_account_ready(account: &Account) -> bool {
+    match account.mode.as_str() {
+        "managed" => {
+            account.has_password && account.username.as_deref().is_some_and(|s| !s.is_empty())
+        }
+        "external" => true,
+        _ => false,
+    }
+}
+
 /// slskd must be fully disconnected, with nothing retrying, before its account changes.
 pub fn engine_idle(n: Option<&Network>) -> bool {
     n.is_some_and(|n| {
@@ -238,6 +249,29 @@ pub async fn save(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn connecting_requires_a_saved_managed_account() {
+        let mut a = Account {
+            mode: "managed".into(),
+            ..Default::default()
+        };
+        assert!(!connection_account_ready(&a));
+        a.username = Some("listener".into());
+        assert!(!connection_account_ready(&a));
+        a.has_password = true;
+        assert!(connection_account_ready(&a));
+        a.username = Some(String::new());
+        assert!(!connection_account_ready(&a));
+        a.mode = "external".into();
+        assert!(connection_account_ready(&a));
+        a.mode.clear();
+        assert!(!connection_account_ready(&a));
+        assert_eq!(
+            super::super::soulseek_network::problem_msg("accountRequired"),
+            Some(Msg::AccountSaveFirst)
+        );
+    }
 
     fn account(v: Value) -> Account {
         serde_json::from_value(v).unwrap()

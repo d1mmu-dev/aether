@@ -51,12 +51,14 @@ impl AccountCard {
     async fn read(&self) {
         match api::load(&self.ctx.client).await {
             Ok(account) => {
+                self.net.account_loaded(Some(&account));
                 self.username
                     .set(account.username.clone().unwrap_or_default());
                 self.read_error.set(None);
                 self.view.set(Some(account));
             }
             Err(err) => {
+                self.net.account_loaded(None);
                 self.view.set(None);
                 self.read_error.set(Some(err.message));
             }

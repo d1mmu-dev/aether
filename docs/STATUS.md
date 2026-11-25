@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**M7 — first setup repair (D-308):** account save accepts the omitted null fields returned by a pristine slskd. Managed Connect refuses an empty account; the UI disables it until credentials are saved. Test connection is visible in the normal network card and only reads status. Scoped net9/9, account API20/20, network API10/10 and web274/274 passed. Real-network login remains an owner acceptance step.
+
 _Ostatnia aktualizacja: 2026-11-23 · `main` = `7114062` (`v0.2.0`)_
 
 > Podsumowanie stanu projektu (aktualizowane po każdym etapie, publikowane razem z kolejnym merge'em do `main`). Źródłem prawdy jest historia gita; szczegóły różnic od upstreamu są w `docs/DIVERGENCES.md`, plan w `docs/superpowers/plans/2026-10-16-kima-rs-roadmap.md`.

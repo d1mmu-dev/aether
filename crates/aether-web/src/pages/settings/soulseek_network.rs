@@ -21,6 +21,7 @@ pub(super) struct NetCard {
     /// One request at a time: a read or a command.
     busy: Value<bool>,
     done: Value<Option<Msg>>,
+    account_ready: Value<bool>,
     error: Value<Option<UiError>>,
 }
 
@@ -32,6 +33,7 @@ impl NetCard {
             read_error: Value::new(None),
             busy: Value::new(false),
             done: Value::new(None),
+            account_ready: Value::new(false),
             error: Value::new(None),
         };
         if get_driver().is_browser() {
@@ -62,6 +64,11 @@ impl NetCard {
         self.busy.set(true);
         self.read().await;
         self.busy.set(false);
+    }
+
+    pub(super) fn account_loaded(&self, account: Option<&crate::api::soulseek_account::Account>) {
+        self.account_ready
+            .set(account.is_some_and(crate::api::soulseek_account::connection_account_ready));
     }
 
     /// The last status read, for the account card (it may only be saved while disconnected).
@@ -171,6 +178,10 @@ pub(super) fn card(card: &NetCard) -> DomNode {
         let (view, busy) = (card.view.clone(), card.busy.clone());
         Computed::from(move |c| busy.get(c) || !view.get(c).as_ref().is_some_and(test))
     };
+    let network_disabled = allowed(api::can_connect);
+    let account_ready = card.account_ready.clone();
+    let connect_disabled =
+        Computed::from(move |c| network_disabled.get(c) || !account_ready.get(c));
     let connect = bind!(card, |_| card.send(Command::Connect));
     let disconnect = bind!(card, |_| card.send(Command::Disconnect));
     let refresh = bind!(card, |_| {
@@ -198,10 +209,11 @@ pub(super) fn card(card: &NetCard) -> DomNode {
             {hint(ctx, &card.view, |v| v.retrying && !v.search_ready, Msg::NetworkRetrying)}
             {hint(ctx, &card.view, |v| v.pending_reconnect, Msg::NetworkPendingReconnect)}
             <div class="flex flex-wrap gap-2">
-                <button type="button" id="soulseek-connect" class={BUTTON} on_click={connect} disabled={flag(allowed(api::can_connect))}>{ctx.prefs.text(Msg::NetworkConnect)}</button>
+                <button type="button" id="soulseek-connect" class={BUTTON} on_click={connect} disabled={flag(connect_disabled)}>{ctx.prefs.text(Msg::NetworkConnect)}</button>
                 <button type="button" id="soulseek-disconnect" class={BUTTON} on_click={disconnect} disabled={flag(allowed(api::can_disconnect))}>{ctx.prefs.text(Msg::NetworkDisconnect)}</button>
                 <button type="button" class={BUTTON} on_click={refresh} disabled={flag(card.busy.to_computed())}>{ctx.prefs.text(Msg::NetworkRefresh)}</button>
             </div>
+            <p class="text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::NetworkTestHelp)}</p>
             {done}{super::message_view(ctx, card.error.clone())}
             <p id="soulseek-mount-note" class="text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::NetworkMountNote)}</p>
         </div>

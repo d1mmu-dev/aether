@@ -37,6 +37,52 @@ type OnCall<T> = Arc<Mutex<Option<(usize, T)>>>;
 const KEY: &str = "aether-admin-key-0123456789";
 const CANARY: &str = "canary-soulseek-pass-4711";
 
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_managed_engine_without_an_account_never_starts_connecting(pool: PgPool) {
+    let env = setup(pool, true).await;
+    let mut doc = fixture();
+    let fields = doc["soulseek"].as_object_mut().unwrap();
+    fields.remove("username");
+    fields.remove("password");
+    write_file(&env.file, &serde_json::to_vec_pretty(&doc).unwrap(), 0o600);
+    let generation = account_ok(&env).await["generation"].clone();
+    env.engine.clear();
+    let res = env
+        .server
+        .post("/api/soulseek/network/connect")
+        .authorization_bearer(&env.admin)
+        .json(&json!({"generation": generation}))
+        .await;
+    assert_eq!(res.status_code(), StatusCode::CONFLICT, "{}", res.text());
+    assert_eq!(res.json::<Value>()["code"], "accountRequired");
+    assert!(
+        env.engine.seen().is_empty(),
+        "an empty account sent a network command"
+    );
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn the_first_account_save_accepts_omitted_null_engine_options(pool: PgPool) {
+    let env = setup(pool, true).await;
+    let mut doc = fixture();
+    let fields = doc["soulseek"].as_object_mut().unwrap();
+    fields.remove("username");
+    fields.remove("password");
+    write_file(&env.file, &serde_json::to_vec_pretty(&doc).unwrap(), 0o600);
+    env.engine.set_states(vec![state("None", false, false)]);
+    let res = save_new(&env).await;
+    assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
+    let saved = file_doc(&env);
+    assert_eq!(saved["soulseek"]["username"], "new-user");
+    assert_eq!(saved["soulseek"]["password"], CANARY);
+    assert!(
+        env.engine
+            .seen()
+            .iter()
+            .all(|(method, _, _)| method == "GET")
+    );
+}
+
 fn fixture() -> Value {
     json!({
         "debug": false,
@@ -155,15 +201,20 @@ impl Engine {
         } else {
             Value::Null
         };
-        Json(json!({
+        let mut body = json!({
             "debug": self.debug.load(Ordering::SeqCst),
             "remoteConfiguration": false,
             "flags": { "noConnect": self.no_connect.load(Ordering::SeqCst),
                 "noConfigWatch": self.no_watch.load(Ordering::SeqCst) },
             "soulseek": { "address": "vps.slsknet.org", "username": username, "password": password },
             "web": { "authentication": { "apiKeys": { "aether": { "key": "*****" } } } }
-        }))
-        .into_response()
+        });
+        // slskd's real serializer omits null optional fields on first setup.
+        body["soulseek"]
+            .as_object_mut()
+            .unwrap()
+            .retain(|_, v| !v.is_null());
+        Json(body).into_response()
     }
 
     fn application(&self) -> Response {

@@ -119,6 +119,27 @@ async fn effective_options_name_the_account_and_never_need_the_password() {
 }
 
 #[tokio::test]
+async fn pristine_options_omit_unconfigured_credentials_on_the_real_engine() {
+    let mut body = options(Value::Null, Value::Null);
+    let account = body["soulseek"].as_object_mut().unwrap();
+    account.remove("username");
+    account.remove("password");
+    let s = stub(200, body.to_string()).await;
+    for startup in [false, true] {
+        let got = if startup {
+            read_startup_options(&s.url(), Some(&key()), false, T).await
+        } else {
+            read_options(&s.url(), Some(&key()), false, T).await
+        };
+        let OptionsRead::Options(account) = got else {
+            panic!("the real pristine slskd omits null account fields: {got:?}");
+        };
+        assert_eq!(account.username, None);
+        assert!(!account.has_password);
+    }
+}
+
+#[tokio::test]
 async fn options_with_missing_or_mistyped_safety_fields_are_unexpected() {
     let base = options(json!("me"), json!("*****"));
     let mut cases = Vec::new();

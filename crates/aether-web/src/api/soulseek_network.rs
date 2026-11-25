@@ -80,6 +80,7 @@ pub fn problem_msg(code: &str) -> Option<Msg> {
         "outboundOff" => Msg::NetworkOutboundOff,
         "adminKeyRequired" => Msg::NetworkAdminKeyRequired,
         "notConfigured" => Msg::NetworkNotConfigured,
+        "accountRequired" => Msg::AccountSaveFirst,
         _ => return None,
     })
 }
