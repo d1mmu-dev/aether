@@ -165,12 +165,8 @@ fn state_line(ctx: &Ctx, view: Value<Option<Network>>) -> Computed<Option<String
     Computed::from(move |c| {
         let view = view.get(c)?;
         let locale = locale.get(c);
-        if !view.configured {
-            return Some(Msg::NetworkNotConfigured.text(locale).to_owned());
-        }
-        if let Some(problem) = view.problem.as_deref() {
-            let msg = api::problem_msg(problem).unwrap_or(Msg::NetworkUnexpected);
-            return Some(msg.text(locale).to_owned());
+        if !view.configured || !view.reachable || view.problem.is_some() {
+            return Some(Msg::NetworkLoginUnavailable.text(locale).to_owned());
         }
         let state = view.state.as_deref().unwrap_or_default();
         Some(match (state, view.username.as_deref()) {
@@ -203,6 +199,21 @@ pub(super) fn card(card: &NetCard) -> DomNode {
             })),
         }
     }));
+    let engine = {
+        let (view, locale) = (card.view.clone(), ctx.prefs.locale.clone());
+        Computed::from(move |c| {
+            let result = api::engine_test_result(&view.get(c)?);
+            let (msg, available) = match result {
+                Ok(msg) => (msg, true),
+                Err(msg) => (msg, false),
+            };
+            Some((msg.text(locale.get(c)).to_owned(), available))
+        })
+    }.render_value(|state| match state {
+        Some((text, true)) => dom! { <p id="soulseek-engine-state" role="status" class="text-sm text-success">{text}</p> },
+        Some((text, false)) => dom! { <p id="soulseek-engine-state" role="status" class="text-sm text-danger-light">{text}</p> },
+        None => dom! { <span class="hidden" /> },
+    });
     let ready = card
         .view
         .map(|v| v.as_ref().is_some_and(|v| v.search_ready));
@@ -244,7 +255,7 @@ pub(super) fn card(card: &NetCard) -> DomNode {
             if !tested.get(c) {
                 return None;
             }
-            let result = api::connection_test_result(&view.get(c)?);
+            let result = api::engine_test_result(&view.get(c)?);
             let (msg, passed) = match result {
                 Ok(msg) => (msg, true),
                 Err(msg) => (msg, false),
@@ -273,7 +284,8 @@ pub(super) fn card(card: &NetCard) -> DomNode {
                 <span class={dot} aria-hidden="true"></span>
                 <h3 class="text-sm font-semibold text-white">{ctx.prefs.text(Msg::NetworkHeading)}</h3>
             </div>
-    }).child(line)
+    }).child(engine)
+        .child(dom! { <div class="flex flex-wrap gap-1"><span class="text-sm text-[var(--text-muted)]">{"Soulseek:"}</span>{line}</div> })
         .child(hint(ctx, &card.view, |v| v.retrying && !v.search_ready, Msg::NetworkRetrying))
         .child(hint(ctx, &card.view, |v| v.pending_reconnect, Msg::NetworkPendingReconnect))
         .child(dom! { <div class="flex flex-wrap gap-2">

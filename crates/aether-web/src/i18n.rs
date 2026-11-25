@@ -379,9 +379,9 @@ catalogue! {
     NetworkConnect => ("Connect", "Połącz"),
     NetworkDisconnect => ("Disconnect", "Rozłącz"),
     NetworkRefresh => ("Test connection", "Testuj połączenie"),
-    NetworkTestHelp => ("Checks the saved connection and Soulseek login state. It does not save the form or connect.", "Sprawdza zapisane połączenie i stan logowania do Soulseek. Nie zapisuje formularza ani nie łączy z siecią."),
-    NetworkTestPassed => ("Connection confirmed: connected and signed in to Soulseek.", "Połączenie potwierdzone: połączono i zalogowano do Soulseek."),
-    NetworkTestNotSignedIn => ("Connection check: not signed in to Soulseek. Current connection state is shown above.", "Wynik sprawdzenia: brak zalogowania do Soulseek. Aktualny stan połączenia jest widoczny powyżej."),
+    NetworkTestHelp => ("Checks whether slskd is available; no Soulseek username or password is required. Soulseek login status is shown separately. This does not save the form or connect.", "Sprawdza dostępność slskd; login i hasło Soulseek nie są wymagane. Stan logowania do Soulseek jest pokazany osobno. Test nie zapisuje formularza ani nie łączy z siecią."),
+    NetworkEngineAvailable => ("slskd is available.", "Silnik slskd jest dostępny."),
+    NetworkLoginUnavailable => ("Login state unavailable", "Stan logowania niedostępny"),
     AccountSaveFirst => ("Save your Soulseek username and password before connecting.", "Najpierw zapisz login i hasło do Soulseek, potem kliknij Połącz."),
     NetworkConnectRequested => (
         "Connect requested. Status updates automatically.",
