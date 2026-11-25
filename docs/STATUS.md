@@ -1,6 +1,6 @@
 # Aether — stan prac
 
-**M10 — listening statistics first slice (D-313):** authenticated /stats added with existing profile-scoped API, 30d/12mo/all periods, five summary cards and top10 artists/tracks. Explicit estimated time and zero-listen empty state; loading/error/retry and stale-response fences. Independent review found one Important zero-duration display defect; fixed with regression RED/GREEN. Scoped statistics4/4, routing13/13 (one overlapping test), Clippy/CSS/WASM and guarded SSR2/2 passed; preview/browser acceptance pending. Advanced analytics, drill-downs and full source/visual parity remain open.
+**M10 — listening statistics first slice (D-313):** authenticated /stats added with existing profile-scoped API, 30d/12mo/all periods, five summary cards and top10 artists/tracks. Explicit estimated time and zero-listen empty state; loading/error/retry and stale-response fences. Independent review found one Important zero-duration display defect; fixed with regression RED/GREEN. Scoped statistics4/4, routing13/13 (one overlapping test), Clippy/CSS/WASM and guarded SSR2/2 passed; preview/browser19/19 accepted, including delayed-reply race, empty0min, error/Retry, actual profile API comparison and mobile navigation. Latest-artifact real SSR recheck passed. Advanced analytics, drill-downs and full source/visual parity remain open.
 
 **M7 — download status/history (D-312):** Active/History filters added above search; last50 profile requests explicitly labelled, existing automatic stage refresh/error/cancel/reconcile retained. No percentage/speed/ETA claim or unlimited-history claim. Scoped12/12 and Clippy/CSS/WASM passed; preview updated, browser17/17 including live completed-history persistence after page reload. Selected filter visibly highlighted; no in-flight downloads interrupted. One actual completed peer download verified against exact remote batch/transfer/bytes, published-file receipt/hash and indexed library row.
 
@@ -12,7 +12,7 @@
 
 **M7 — first setup repair (D-308):** account save accepts the omitted null fields returned by a pristine slskd. Managed Connect refuses an empty account; the UI disables it until credentials are saved. Test connection is visible in the normal network card and only reads status. Scoped net9/9, account API20/20, network API10/10 and web274/274 passed. Real-network login subsequently confirmed by the engine (connected and logged in); peer download/import remains unverified.
 
-_Ostatnia aktualizacja: 2026-11-23 · `main` = `7114062` (`v0.2.0`)_
+_Ostatnia aktualizacja: 2026-11-25 · `main` = `15b82a0` · bieżąca praca M10 na gałęzi funkcjonalnej, bez merge do `main`_
 
 > Podsumowanie stanu projektu (aktualizowane po każdym etapie, publikowane razem z kolejnym merge'em do `main`). Źródłem prawdy jest historia gita; szczegóły różnic od upstreamu są w `docs/DIVERGENCES.md`, plan w `docs/superpowers/plans/2026-10-16-kima-rs-roadmap.md`.
 
