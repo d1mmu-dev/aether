@@ -211,7 +211,7 @@ fn profile_switcher_data(ctx: &Ctx) -> DomNode {
 }
 
 /// Resolve administrative UI capabilities from both the account role and current profile.
-fn admin_session(ctx: &Ctx) -> Computed<bool> {
+pub(crate) fn admin_session(ctx: &Ctx) -> Computed<bool> {
     load(bind!(ctx, async move {
         ctx.client
             .get::<aether_api_types::auth::MeResponse>("/api/auth/me")
@@ -467,6 +467,19 @@ fn sidebar(ctx: &Ctx, route: Computed<Route>) -> DomNode {
         prefs.text(Msg::NavVibe),
         route.map(|r| is_vibe(&r)),
     );
+    // Administration-only: the Soulseek page (its controls also need the server's capability).
+    let soulseek_nav = admin_session(ctx).render_value(bind!(ctx, route, |admin: bool| {
+        if admin {
+            nav_item(
+                Route::Soulseek.to_string(),
+                "07",
+                ctx.prefs.text(Msg::NavSoulseek),
+                route.map(|r| r == Route::Soulseek),
+            )
+        } else {
+            dom! { <span class="hidden" /> }
+        }
+    }));
     let stack = playlist_stack(ctx, route);
     dom! {
         <aside class="w-64 bg-[var(--bg-primary)] flex flex-col overflow-hidden relative z-(--z-raised) rounded-lg tablet:hidden">
@@ -482,6 +495,7 @@ fn sidebar(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                     {playlists_nav}
                     {podcasts_nav}
                     {vibe_nav}
+                    {soulseek_nav}
                 </div>
                 <div class="mt-4 mb-4 border-t-2 border-white/10"></div>
             </nav>
@@ -769,6 +783,18 @@ fn drawer(ctx: &Ctx) -> DomNode {
                 "flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-[var(--text-secondary)] hover:text-white hover:bg-white/5"
             };
             let radio_current = Value::new(on_radio.then(|| "page".to_owned())).to_computed();
+            let soulseek_link = admin.render_value(bind!(ctx, close, |admin: bool| {
+                if !admin {
+                    return dom! { <span class="hidden" /> };
+                }
+                dom! {
+                    <a class="flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-[var(--text-secondary)] hover:text-white hover:bg-white/5"
+                        href={Route::Soulseek.to_string()} on_click={close.clone()}>
+                        {icon("download", "w-5 h-5")}
+                        <span class="text-sm font-medium">{ctx.prefs.text(Msg::NavSoulseek)}</span>
+                    </a>
+                }
+            }));
             dom! {
                 <div class="min-[1025px]:hidden">
                     <div class="fixed inset-0 bg-black/60 z-(--z-drawer-backdrop) transition-opacity duration-200" on_click={close.clone()}></div>
@@ -790,6 +816,7 @@ fn drawer(ctx: &Ctx) -> DomNode {
                                     {icon("radio", "w-5 h-5")}
                                     <span class="text-sm font-medium">{ctx.prefs.text(Msg::NavRadio)}</span>
                                 </a>
+                                {soulseek_link}
                             </div>
                             <div class="px-3">
                                 <div class="text-xs font-semibold text-[var(--text-muted)] px-3 mb-2">{ctx.prefs.text(Msg::DrawerActions)}</div>

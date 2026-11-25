@@ -341,6 +341,148 @@ catalogue! {
         "Save the key removal before testing",
         "Przed testem zapisz usunięcie klucza",
     ),
+    // Soulseek search and downloads page (admin on the main profile only)
+    NavSoulseek => ("Soulseek", "Soulseek"),
+    SoulseekTitle => ("Soulseek downloads", "Pobieranie z Soulseek"),
+    SoulseekPageIntro => (
+        "Search files other Soulseek users share, through your slskd, and download single audio files into your library.",
+        "Wyszukuj pliki udostępniane przez innych użytkowników Soulseek (przez Twój slskd) i pobieraj pojedyncze pliki audio do biblioteki.",
+    ),
+    SoulseekLimitations => (
+        "One audio file per request, up to 1 GiB. It is saved as artist folder / album folder / the sharer's file name; nothing is renamed or tagged for you, and shared files may be mislabelled.",
+        "Jeden plik audio na zlecenie, do 1 GiB. Zapisywany jest jako folder wykonawcy / folder albumu / nazwa pliku od udostępniającego; nic nie jest za Ciebie zmieniane ani tagowane, a udostępnione pliki mogą być źle opisane.",
+    ),
+    SoulseekAdminOnly => (
+        "Only the administrator's main profile can search and download from Soulseek.",
+        "Tylko główny profil administratora może wyszukiwać i pobierać z Soulseek.",
+    ),
+    SoulseekUnavailable => (
+        "Soulseek downloads are not available on this server right now. They need slskd turned on with an address in Settings, and the server started with its slskd completed-downloads folder configured.",
+        "Pobieranie z Soulseek nie jest teraz dostępne na tym serwerze. Wymaga włączonego slskd z adresem w Ustawieniach oraz serwera uruchomionego ze skonfigurowanym folderem ukończonych pobrań slskd.",
+    ),
+    SoulseekOpenSettings => ("Open slskd settings", "Otwórz ustawienia slskd"),
+    SoulseekQueryLabel => ("Search Soulseek", "Szukaj w Soulseek"),
+    SoulseekQueryPlaceholder => ("Artist, album or song", "Wykonawca, album lub utwór"),
+    SoulseekSearchButton => ("Search", "Szukaj"),
+    SoulseekQueryRequired => ("Type something to search for", "Wpisz, czego szukać"),
+    SoulseekQueryTooLong => (
+        "The search text is too long (200 characters at most)",
+        "Tekst wyszukiwania jest za długi (najwyżej 200 znaków)",
+    ),
+    SoulseekSearching => ("Searching…", "Szukam…"),
+    SoulseekSearchDone => ("Search finished", "Wyszukiwanie zakończone"),
+    SoulseekSearchStopped => (
+        "Stopped following this search; the results shown may be incomplete.",
+        "Przestałem śledzić to wyszukiwanie; pokazane wyniki mogą być niepełne.",
+    ),
+    SoulseekSearchExpired => (
+        "This search is no longer available. Search again.",
+        "To wyszukiwanie nie jest już dostępne. Wyszukaj ponownie.",
+    ),
+    SoulseekNoResults => ("No files found", "Nie znaleziono plików"),
+    SoulseekChoose => ("Choose", "Wybierz"),
+    SoulseekSharedBy => ("Shared by", "Udostępnia"),
+    SoulseekDownloadHeading => ("Download to your library", "Pobierz do biblioteki"),
+    SoulseekArtistLabel => ("Artist folder", "Folder wykonawcy"),
+    SoulseekAlbumLabel => ("Album folder", "Folder albumu"),
+    SoulseekSuggestedNote => (
+        "Filled in from the sharer's folder names only where they were valid. Check them: they become folders in your library.",
+        "Uzupełnione z nazw folderów udostępniającego tylko tam, gdzie były poprawne. Sprawdź je: staną się folderami w Twojej bibliotece.",
+    ),
+    SoulseekDestinationLabel => ("Saved as", "Zapisane jako"),
+    SoulseekDownloadButton => ("Download", "Pobierz"),
+    SoulseekCloseChoice => ("Choose another file", "Wybierz inny plik"),
+    SoulseekNameRequired => ("Enter a folder name", "Podaj nazwę folderu"),
+    SoulseekNameSpaces => (
+        "Remove the spaces at the start or end",
+        "Usuń spacje z początku lub końca",
+    ),
+    SoulseekNameTooLong => (
+        "The name is too long (255 bytes at most)",
+        "Nazwa jest za długa (najwyżej 255 bajtów)",
+    ),
+    SoulseekNameInvalid => (
+        "A folder name cannot contain / or \\ or control characters, cannot be . or .., and cannot start with a drive letter",
+        "Nazwa folderu nie może zawierać / ani \\ ani znaków sterujących, nie może być . ani .. i nie może zaczynać się literą dysku",
+    ),
+    SoulseekEmptyFile => (
+        "This file is empty and cannot be downloaded",
+        "Ten plik jest pusty i nie można go pobrać",
+    ),
+    SoulseekFileTooLarge => (
+        "This file is larger than 1 GiB and cannot be downloaded",
+        "Ten plik jest większy niż 1 GiB i nie można go pobrać",
+    ),
+    SoulseekRemoteNameInvalid => (
+        "This file's name cannot be used in the library",
+        "Nazwy tego pliku nie można użyć w bibliotece",
+    ),
+    SoulseekQueued => ("Download requested", "Zlecono pobranie"),
+    SoulseekEnqueueUnknown => (
+        "No answer from the server: the request may or may not have been stored. Check the list below before trying again.",
+        "Brak odpowiedzi serwera: zlecenie mogło, ale nie musiało zostać zapisane. Sprawdź listę poniżej, zanim spróbujesz ponownie.",
+    ),
+    SoulseekDownloadsHeading => ("Recent downloads", "Ostatnie pobrania"),
+    SoulseekDownloadsNote => (
+        "Your profile's last 20 requests, as stored on the server.",
+        "Ostatnie 20 zleceń Twojego profilu, tak jak zapisał je serwer.",
+    ),
+    SoulseekDownloadsEmpty => ("No downloads yet", "Brak pobrań"),
+    SoulseekRefresh => ("Refresh", "Odśwież"),
+    SoulseekFollowStopped => (
+        "Stopped refreshing on its own; use Refresh to check again.",
+        "Automatyczne odświeżanie zatrzymane; użyj Odśwież, aby sprawdzić ponownie.",
+    ),
+    SoulseekCancel => ("Cancel download", "Anuluj pobieranie"),
+    SoulseekCancelledNow => ("Download cancelled", "Anulowano pobieranie"),
+    SoulseekCancelPending => (
+        "Cancellation requested. It takes effect only if the file has not been added to the library yet.",
+        "Poproszono o anulowanie. Zadziała tylko, jeśli plik nie został jeszcze dodany do biblioteki.",
+    ),
+    SoulseekNeedsPersonHelp => (
+        "The server could not tell whether this transfer or its addition to the library happened, so nothing is retried. Check slskd and your library folder, then settle it here. It is never marked as added by hand.",
+        "Serwer nie mógł ustalić, czy ten transfer lub dodanie do biblioteki się odbyło, więc nic nie jest ponawiane. Sprawdź slskd i folder biblioteki, a potem rozlicz je tutaj. Nigdy nie jest ręcznie oznaczane jako dodane.",
+    ),
+    SoulseekMarkFailed => ("Mark as failed", "Oznacz jako nieudane"),
+    SoulseekMarkCancelled => ("Mark as cancelled", "Oznacz jako anulowane"),
+    SoulseekSettled => ("Download settled", "Rozliczono pobranie"),
+    SoulseekReasonLabel => ("Reason", "Powód"),
+    DlStateRequested => ("Waiting", "Oczekuje"),
+    DlStateEnqueueSent => ("Sent to slskd", "Wysłane do slskd"),
+    DlStateRemoteActive => ("Transferring", "Przesyłanie"),
+    DlStateRemoteSucceeded => (
+        "Transferred, waiting for the file",
+        "Przesłane, czekam na plik",
+    ),
+    DlStatePublishing => ("Adding to the library", "Dodawanie do biblioteki"),
+    DlStatePublished => ("In your library", "W bibliotece"),
+    DlStatePublishedNotDurable => (
+        "Added, not yet confirmed on disk",
+        "Dodane, jeszcze niepotwierdzone na dysku",
+    ),
+    DlStateFailed => ("Failed", "Nieudane"),
+    DlStateCancelled => ("Cancelled", "Anulowane"),
+    DlStateNeedsReconcile => ("Needs your check", "Wymaga sprawdzenia"),
+    DlFailRemoteRejected => ("The sharer refused the transfer", "Udostępniający odrzucił transfer"),
+    DlFailRemoteFailed => ("The transfer failed", "Transfer się nie powiódł"),
+    DlFailTimedOut => ("It took too long", "Trwało to zbyt długo"),
+    DlFailSourceMissing => (
+        "The file slskd finished was not found",
+        "Nie znaleziono pliku ukończonego przez slskd",
+    ),
+    DlFailDestinationExists => (
+        "A file with this name is already in the library",
+        "Plik o tej nazwie już jest w bibliotece",
+    ),
+    DlFailIngestFailed => (
+        "Adding the file to the library failed",
+        "Dodanie pliku do biblioteki nie powiodło się",
+    ),
+    DlFailSettingsChanged => (
+        "The slskd settings changed meanwhile",
+        "W międzyczasie zmieniono ustawienia slskd",
+    ),
+    DlFailManual => ("Settled by hand", "Rozliczone ręcznie"),
     // footer (the product name and year stay outside the catalogue)
     FooterTagline => ("Your music, your way.", "Twoja muzyka, na Twój sposób."),
     // desktop sidebar
@@ -1298,6 +1440,41 @@ pub fn refresh_podcasts_failed(locale: Locale, reason: &str) -> String {
     }
 }
 
+/// A file size for the Soulseek page: whole bytes below 1 KB, else one decimal in KB/MB/GB
+/// (decimal units, the locale's decimal separator).
+pub fn file_size(locale: Locale, bytes: u64) -> String {
+    let (value, unit) = match bytes {
+        b if b < 1_000 => return format!("{b} B"),
+        b if b < 1_000_000 => (b as f64 / 1e3, "KB"),
+        b if b < 1_000_000_000 => (b as f64 / 1e6, "MB"),
+        b => (b as f64 / 1e9, "GB"),
+    };
+    let text = format!("{value:.1}");
+    match locale {
+        Locale::En => format!("{text} {unit}"),
+        Locale::Pl => format!("{} {unit}", text.replace('.', ",")),
+    }
+}
+
+/// A result's bit rate as the peer reported it.
+pub fn bitrate(locale: Locale, kbps: u64) -> String {
+    match locale {
+        Locale::En => format!("{kbps} kbps"),
+        Locale::Pl => format!("{kbps} kb/s"),
+    }
+}
+
+/// How many results the search has and how many are listed.
+pub fn soulseek_results(locale: Locale, total: usize, shown: usize) -> String {
+    let n = total as u64;
+    match locale {
+        Locale::En if shown < total => format!("Showing {shown} of {total} files"),
+        Locale::En => format!("{total} {}", if total == 1 { "file" } else { "files" }),
+        Locale::Pl if shown < total => format!("Pokazano {shown} z {total} plików"),
+        Locale::Pl => pl_count(n, "plik", "pliki", "plików"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1477,6 +1654,26 @@ mod tests {
     }
 
     #[test]
+    fn soulseek_sentences() {
+        assert_eq!(file_size(Locale::En, 999), "999 B");
+        assert_eq!(file_size(Locale::En, 30_000_000), "30.0 MB");
+        assert_eq!(file_size(Locale::Pl, 1_234_567), "1,2 MB");
+        assert_eq!(file_size(Locale::Pl, 1 << 30), "1,1 GB");
+        assert_eq!(bitrate(Locale::Pl, 320), "320 kb/s");
+        assert_eq!(soulseek_results(Locale::En, 1, 1), "1 file");
+        assert_eq!(
+            soulseek_results(Locale::En, 250, 100),
+            "Showing 100 of 250 files"
+        );
+        assert_eq!(soulseek_results(Locale::Pl, 3, 3), "3 pliki");
+        assert_eq!(soulseek_results(Locale::Pl, 12, 12), "12 plików");
+        assert_eq!(
+            soulseek_results(Locale::Pl, 250, 100),
+            "Pokazano 100 z 250 plików"
+        );
+    }
+
+    #[test]
     fn polish_is_translated_except_words_shared_by_both_languages() {
         // Polish must actually be translated: only names that are the same word in both languages may match.
         let same: Vec<Msg> = Msg::ALL
@@ -1491,6 +1688,7 @@ mod tests {
                 Msg::RoleAdministrator,
                 Msg::AvatarPanda,
                 Msg::AvatarRobot,
+                Msg::NavSoulseek,
                 Msg::ColumnAlbum,
                 Msg::PodcastEyebrow,
                 Msg::AiBadge,

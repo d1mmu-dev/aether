@@ -29,6 +29,7 @@ pub const WEB_ROUTES: &[&str] = &[
     "/podcasts",
     "/vibe",
     "/radio",
+    "/soulseek",
     "/mix",
 ];
 
@@ -171,6 +172,7 @@ mod tests {
             "/podcasts/category",
             "/vibe",
             "/radio",
+            "/soulseek",
             "/mix",
         ] {
             assert!(is_web_route(ok), "{ok}");
@@ -184,6 +186,8 @@ mod tests {
             "/podcastsx",
             "/vibes",
             "/radios",
+            "/soulseeks",
+            "/api/soulseek/search",
             "/mixes",
             "/api/mixes",
             "/api/library/radio",

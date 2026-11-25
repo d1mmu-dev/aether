@@ -163,6 +163,7 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/vibe",
         "/vibe?track=0b1c2d3e",
         "/radio",
+        "/soulseek",
         "/mix?id=deep-cuts-2026-11-22",
         ASSETS[0],
         ASSETS[1],
@@ -200,6 +201,7 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/searching",
         "/vibes",
         "/radios",
+        "/soulseeks",
         "/mixes",
         "/collections",
         "/playlist",
@@ -410,6 +412,15 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
         "{radio}"
     );
     assert!(radio.contains(r#"href="/radio""#), "{radio}");
+    // The Soulseek page (M7 Task 5b): its public shell; who may use it is decided in the browser.
+    let soulseek = reqwest::get(format!("{base}/soulseek")).await.unwrap();
+    assert_eq!(soulseek.status(), StatusCode::OK);
+    let soulseek = soulseek.text().await.unwrap();
+    assert!(
+        soulseek.contains(r#"data-testid="soulseek-page""#)
+            && soulseek.contains("Soulseek downloads"),
+        "{soulseek}"
+    );
     // A mix's page (M5b Phase F): its public shell (the mix loads in the browser).
     let mix = reqwest::get(format!("{base}/mix?id=deep-cuts-2026-11-22"))
         .await

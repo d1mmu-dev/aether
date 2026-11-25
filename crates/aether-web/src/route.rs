@@ -2,7 +2,7 @@
 //!
 //! Login, setup (onboarding), the library browse root with its albums / tracks drill-downs, search,
 //! playlists (list and detail), settings and podcasts (home, a followed show or an Apple preview,
-//! a category's chart), the vibe map, radio, and the Home root `/` (the artists collection with the "Made for you"
+//! a category's chart), the vibe map, radio, Soulseek downloads, and the Home root `/` (the artists collection with the "Made for you"
 //! mixes above it) with a mix's page `/mix?id=<mix id>`.
 
 use std::fmt;
@@ -56,6 +56,9 @@ pub enum Route {
     },
     /// `/radio`: every station (upstream `app/radio/page.tsx`).
     Radio,
+    /// `/soulseek`: Soulseek search and downloads through slskd (admin on the main profile; the page
+    /// itself checks, the route is only signed-in).
+    Soulseek,
     /// `/mix?id=<mix id>`: one Home mix (upstream `app/mix/[id]/page.tsx`). Mix ids are generated per day and
     /// profile (`deep-cuts-2026-11-22`, `genre-<uuid>-<day>`, `your-mood-mix-<ms>`), not UUIDs.
     Mix {
@@ -118,6 +121,7 @@ impl Route {
             "/settings" => Route::Settings,
             "/podcasts" => Route::Podcasts,
             "/radio" => Route::Radio,
+            "/soulseek" => Route::Soulseek,
             "/vibe" => param("track").map_or(Route::NotFound, |track| Route::Vibe { track }),
             "/podcasts/show" => match (param("id"), raw(query, "itunesId")) {
                 (Ok(Some(id)), _) => Route::PodcastShow { id },
@@ -190,6 +194,7 @@ impl fmt::Display for Route {
             Route::Vibe { track: None } => f.write_str("/vibe"),
             Route::Vibe { track: Some(id) } => write!(f, "/vibe?track={id}"),
             Route::Radio => f.write_str("/radio"),
+            Route::Soulseek => f.write_str("/soulseek"),
             Route::Mix { id } => write!(f, "/mix?id={id}"),
             Route::NotFound => f.write_str("/404"),
         }
@@ -228,6 +233,7 @@ mod tests {
             ("/settings", Route::Settings),
             ("/podcasts", Route::Podcasts),
             ("/radio", Route::Radio),
+            ("/soulseek", Route::Soulseek),
         ]
     }
 
@@ -407,6 +413,18 @@ mod tests {
         assert_eq!(Route::Radio.page(), Route::Radio);
         assert!(Route::Radio.requires_auth());
         assert_eq!(Route::new("/radio/stations"), Route::NotFound);
+    }
+
+    #[test]
+    fn soulseek_page_is_guarded_and_takes_no_params() {
+        assert_eq!(Route::new("/soulseek/"), Route::Soulseek);
+        assert_eq!(Route::new("/soulseek?q=x"), Route::Soulseek);
+        assert_eq!(Route::Soulseek.to_string(), "/soulseek");
+        assert_eq!(Route::Soulseek.page(), Route::Soulseek);
+        assert!(Route::Soulseek.requires_auth());
+        for url in ["/soulseek/search", "/soulseek/downloads", "/soulseeks"] {
+            assert_eq!(Route::new(url), Route::NotFound, "{url}");
+        }
     }
 
     #[test]

@@ -85,7 +85,21 @@ pub fn render(ctx: &Ctx) -> DomNode {
         )
     }));
 
-    dom! { <div>{watcher}{body}</div> }
+    // The administrator can carry the same text over to a Soulseek search (the page reads the box).
+    let soulseek = crate::shell::admin_session(ctx).render_value(bind!(ctx, |admin: bool| {
+        if !admin {
+            return dom! { <span class="hidden" /> };
+        }
+        dom! {
+            <div class="page-shell pt-6">
+                <a class="text-sm text-brand hover:underline" href={Route::Soulseek.to_string()} data-testid="search-soulseek-link">
+                    {ctx.prefs.text(Msg::SoulseekQueryLabel)}
+                </a>
+            </div>
+        }
+    }));
+
+    dom! { <div>{watcher}{soulseek}{body}</div> }
 }
 
 fn page(heading: Computed<String>, content: DomNode) -> DomNode {
