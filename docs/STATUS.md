@@ -1,6 +1,6 @@
 # Aether — stan prac
 
-**M7 — connection-test feedback (D-309):** owner deferred parity work and asked to resume functionality. The real engine reports connected and logged in. Explicit EN/PL test success/failure added; test still only reads saved network status, not unsaved credentials. Six scoped web-network tests passed; actual browser/deployment acceptance pending. Native P2P and full source parity remain open.
+**M7 — connection-test feedback (D-309):** owner deferred parity work and asked to resume functionality. The real engine reports connected and logged in. Explicit EN/PL test success/failure added; test still only reads saved network status, not unsaved credentials. Six scoped web-network tests, scoped Clippy and WASM build passed. Preview updated; browser18/18 (real login-state success plus browser-only negative fixtures). Database, music paths, slskd config/session and main3030 unchanged. Native P2P and full source parity remain open.
 
 **M7 — first setup repair (D-308):** account save accepts the omitted null fields returned by a pristine slskd. Managed Connect refuses an empty account; the UI disables it until credentials are saved. Test connection is visible in the normal network card and only reads status. Scoped net9/9, account API20/20, network API10/10 and web274/274 passed. Real-network login subsequently confirmed by the engine (connected and logged in); peer download/import remains unverified.
 
