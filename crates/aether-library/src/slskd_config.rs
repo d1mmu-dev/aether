@@ -24,6 +24,13 @@
 //!   writes the file only through `PUT /options/yaml`, which needs `remote_configuration`.
 //! - **After the rename** the file is committed: a failed folder fsync is reported as
 //!   [`Published::durable`] `false`, never as "not saved".
+//! - **Deployment.** slskd must see the configuration through its *folder* (a directory bind
+//!   mount, or the same filesystem). A single-file bind mount pins the old inode inside the
+//!   container: the rename is invisible there and slskd keeps the previous account. This cannot
+//!   be detected from here, so single-file mounts are unsupported (documented in D-307), and a
+//!   password-only change is never reported as loaded.
+//! - **Refused files** (see [`Loaded::safety`]): `debug` on, the config watch off, or
+//!   `flags.no_connect` not explicitly `true`.
 //!
 //! The password never appears in `Debug` output or errors.
 #![cfg(target_os = "linux")]
@@ -126,6 +133,8 @@ pub enum FileError {
     DebugOn,
     /// `flags.no_config_watch` is on: slskd would not notice the change.
     ConfigWatchOff,
+    /// `flags.no_connect` is not explicitly `true`: slskd would log in by itself at its next start.
+    AutoConnect,
     /// A new username needs a fresh password; there is no stored password to keep.
     PasswordRequired,
     /// The backup name is taken by something Aether did not write.
@@ -582,17 +591,27 @@ impl Loaded {
     }
 
     /// Refuses a file whose own settings make an edit unsafe: `debug` (slskd logs changed option
-    /// values, the password included) or a disabled config watch.
+    /// values, the password included), a disabled config watch, or `flags.no_connect` not
+    /// explicitly `true` (slskd would log in with the new account by itself at its next start;
+    /// a missing flag means false). Only the JSON literal `true` counts.
     pub fn safety(&self) -> Result<(), FileError> {
         if !is_false(entry(&self.doc, "debug")?) {
             return Err(FileError::DebugOn);
         }
-        match entry(&self.doc, "flags")? {
-            None | Some(Value::Null) => Ok(()),
-            Some(Value::Object(flags)) if is_false(entry(flags, "no_config_watch")?) => Ok(()),
-            Some(Value::Object(_)) => Err(FileError::ConfigWatchOff),
-            Some(_) => Err(FileError::Format),
+        let flags = match entry(&self.doc, "flags")? {
+            None | Some(Value::Null) => return Err(FileError::AutoConnect),
+            Some(Value::Object(flags)) => flags,
+            Some(_) => return Err(FileError::Format),
+        };
+        let watch_off = !is_false(entry(flags, "no_config_watch")?);
+        let no_connect = entry(flags, "no_connect")?;
+        if watch_off {
+            return Err(FileError::ConfigWatchOff);
         }
+        if no_connect != Some(&Value::Bool(true)) {
+            return Err(FileError::AutoConnect);
+        }
+        Ok(())
     }
 
     /// Whether `key` is one of the file's own API keys (`web.authentication.api_key` or any

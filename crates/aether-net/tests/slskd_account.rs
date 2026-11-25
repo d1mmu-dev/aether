@@ -8,7 +8,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use aether_net::slskd::account::{Idle, OptionsRead, read_idle, read_options};
+use aether_net::slskd::account::{
+    Idle, OptionsRead, read_idle, read_options, read_startup_options,
+};
 use aether_net::slskd::{SlskdApiKey, SlskdUrl};
 use axum::Router;
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
@@ -237,6 +239,128 @@ async fn only_a_fully_disconnected_engine_without_a_watchdog_is_idle() {
         let got = read_idle(&s.url(), Some(&key()), false, T).await;
         assert!(matches!(got, Idle::Busy), "{v}: {got:?}");
     }
+}
+
+/// The exact `GET /api/v0/application` body of a real slskd 0.26.2 that never connected
+/// (`no_connect`), captured in the offline acceptance run (nothing secret in it).
+const REAL_NEVER_CONNECTED: &str = r#"{"version":{"full":"0.26.2.0 (0.26.2.0+e472ecd7)","current":"0.26.2.0","isCanary":false,"isDevelopment":false},"pendingReconnect":false,"pendingRestart":false,"server":{"state":"None","isConnected":false,"isConnecting":false,"isLoggedIn":false,"isLoggingIn":false,"isTransitioning":false},"connectionWatchdog":{"isEnabled":false,"isAttemptingConnection":false,"isAwaitingVpn":false},"vpn":{"isReady":false,"isConnected":false},"relay":{"mode":"Controller","controller":{"state":"Disconnected"},"agents":[]},"health":{"search":{"incoming":{"latency":0,"queueDepth":0,"dropRate":0}}},"user":{"privileges":{"isPrivileged":false,"privilegesRemaining":0},"statistics":{"averageSpeed":0,"directoryCount":0,"fileCount":0,"uploadCount":0}},"distributedNetwork":{"branchLevel":0,"canAcceptChildren":false,"childLimit":0,"children":[],"hasParent":false,"isBranchRoot":false},"shares":{"scanPending":false,"scanning":false,"ready":false,"faulted":false,"cancelled":false,"scanProgress":0,"directories":0,"files":0},"rooms":[],"users":[]}"#;
+
+#[tokio::test]
+async fn a_real_engine_that_never_connected_is_idle_only_with_every_flag_false() {
+    let s = stub(200, REAL_NEVER_CONNECTED.to_string()).await;
+    let got = read_idle(&s.url(), Some(&key()), false, T).await;
+    assert!(matches!(got, Idle::Idle), "{got:?}");
+
+    let real: Value = serde_json::from_str(REAL_NEVER_CONNECTED).unwrap();
+    for ptr in [
+        "/server/isConnected",
+        "/server/isConnecting",
+        "/server/isLoggedIn",
+        "/server/isLoggingIn",
+        "/server/isTransitioning",
+        "/connectionWatchdog/isEnabled",
+        "/connectionWatchdog/isAttemptingConnection",
+    ] {
+        let mut v = real.clone();
+        *v.pointer_mut(ptr).unwrap() = json!(true);
+        let s = stub(200, v.to_string()).await;
+        let got = read_idle(&s.url(), Some(&key()), false, T).await;
+        assert!(matches!(got, Idle::Busy), "None with {ptr}: {got:?}");
+    }
+    // `None` is the empty flag set: never combined with another flag, never unknown flags read.
+    for state in ["None, Connected", "None, Disconnected", "none", "None "] {
+        let mut v = real.clone();
+        v["server"]["state"] = json!(state);
+        let s = stub(200, v.to_string()).await;
+        let got = read_idle(&s.url(), Some(&key()), false, T).await;
+        assert!(matches!(got, Idle::Unexpected), "{state}: {got:?}");
+    }
+    for ptr in ["/server/isConnecting", "/connectionWatchdog/isEnabled"] {
+        let mut v = real.clone();
+        let (parent, leaf) = ptr.rsplit_once('/').unwrap();
+        v.pointer_mut(parent)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove(leaf);
+        let s = stub(200, v.to_string()).await;
+        let got = read_idle(&s.url(), Some(&key()), false, T).await;
+        assert!(
+            matches!(got, Idle::Unexpected),
+            "None without {ptr}: {got:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn options_carry_no_connect_strictly() {
+    let mut v = options(json!("me"), json!("*****"));
+    let s = stub(200, v.to_string()).await;
+    let OptionsRead::Options(got) = read_options(&s.url(), Some(&key()), false, T).await else {
+        panic!("not options")
+    };
+    assert!(got.no_connect);
+    v["flags"]["noConnect"] = json!(false);
+    let s = stub(200, v.to_string()).await;
+    let OptionsRead::Options(got) = read_options(&s.url(), Some(&key()), false, T).await else {
+        panic!("not options")
+    };
+    assert!(!got.no_connect);
+    for bad in [None, Some(json!("true")), Some(Value::Null), Some(json!(1))] {
+        let mut v = options(json!("me"), json!("*****"));
+        let flags = v["flags"].as_object_mut().unwrap();
+        match bad.clone() {
+            Some(x) => flags.insert("noConnect".into(), x),
+            None => flags.remove("noConnect"),
+        };
+        let s = stub(200, v.to_string()).await;
+        let got = read_options(&s.url(), Some(&key()), false, T).await;
+        assert!(matches!(got, OptionsRead::Unexpected), "{bad:?}: {got:?}");
+    }
+}
+
+#[tokio::test]
+async fn startup_options_are_read_from_their_own_route() {
+    let mut v = options(json!("me"), json!("*****"));
+    v["debug"] = json!(true);
+    let s = stub(200, v.to_string()).await;
+    let OptionsRead::Options(got) = read_startup_options(&s.url(), Some(&key()), false, T).await
+    else {
+        panic!("not options")
+    };
+    assert!(got.debug);
+    assert_eq!(
+        s.seen.lock().unwrap().clone(),
+        [(
+            "GET".to_string(),
+            "/api/v0/options/startup".to_string(),
+            Some("admin-key-0123456789".to_string())
+        )]
+    );
+    for (status, body, want) in [
+        (403, v.to_string(), "forbidden"),
+        (401, v.to_string(), "rejected"),
+        (500, v.to_string(), "unexpected"),
+        (307, v.to_string(), "unexpected"),
+        (200, "{\"debug\": \"true\"}".to_string(), "unexpected"),
+        (200, "not json".to_string(), "unexpected"),
+    ] {
+        let s = stub(status, body).await;
+        let got = read_startup_options(&s.url(), Some(&key()), false, T).await;
+        let name = match got {
+            OptionsRead::Forbidden => "forbidden",
+            OptionsRead::Rejected => "rejected",
+            OptionsRead::Unexpected => "unexpected",
+            _ => "other",
+        };
+        assert_eq!(name, want, "{status}");
+        assert_eq!(s.seen.lock().unwrap().len(), 1, "one request, no redirect");
+    }
+    let real = SlskdUrl::parse("http://203.0.113.7:5030").unwrap();
+    assert!(matches!(
+        read_startup_options(&real, Some(&key()), true, T).await,
+        OptionsRead::Refused
+    ));
 }
 
 #[tokio::test]

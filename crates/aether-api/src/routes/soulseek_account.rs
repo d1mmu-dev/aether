@@ -14,14 +14,20 @@
 //!   keeps the stored one, and only for the same username. The whole operation holds the slskd
 //!   settings lock ([`settings_kv::lock_slskd`]), so the origin, key and generation cannot change
 //!   and network commands cannot run meanwhile. Before anything is written: the generation must
-//!   match, the file must be safe and bound, the effective options (admin key) must show `debug`
-//!   off, the config watch on and the file's username in effect, and the engine must be fully
-//!   disconnected with its watchdog off. The engine state is read again immediately before and
-//!   after the atomic replace; the settings snapshot is re-read before the replace and before the
-//!   answer. After the replace the file is committed and the answer says so: whether the engine
-//!   showed the new username (`reloadSeen`), whether another source overrides it, whether it
-//!   started connecting meanwhile. A password can never be confirmed by reading (slskd redacts
-//!   it): it is checked by the next explicit Connect. Nothing here connects or disconnects.
+//!   match, the file must be safe and bound (debug off, config watch on, `flags.no_connect`
+//!   explicitly true), the effective options (admin key) must show `debug` off, the config watch
+//!   on, `noConnect` on and the file's username in effect, the options slskd *started* with must
+//!   show `debug` off (its log level is fixed at start), and the engine must be fully
+//!   disconnected (`Disconnected`, or `None` before its first Connect) with its watchdog off.
+//!   These engine checks run before the "nothing to change" answer too, so a busy engine answers
+//!   the same for a right or a wrong guess of the stored password. The engine state is read
+//!   again immediately before and after the atomic replace; the settings snapshot is re-read
+//!   before the replace and before the answer. After the replace the file is committed and the
+//!   answer says so: whether the engine showed the new username (`reloadSeen`), whether another
+//!   source overrides it, whether it started connecting meanwhile. A password can never be
+//!   confirmed by reading (slskd redacts it): a password-only change answers `reloadUnknown`
+//!   (the engine may keep the previous password until it reloads; a successful Connect does not
+//!   prove the new one). Nothing here connects or disconnects.
 
 use aether_core::config::SlskdManaged;
 use aether_db::settings_kv::{self, SlskdConnection};
@@ -80,6 +86,12 @@ fn message(code: &str) -> &'static str {
         }
         "unsupported" => "This system cannot edit the managed configuration safely",
         "debugOn" => "slskd runs in debug mode, which would log the password; turn debug off first",
+        "debugAtStartup" => {
+            "slskd was started in debug mode, which would log the password; restart it with debug off first"
+        }
+        "autoConnect" => {
+            "slskd would connect by itself at start; set flags.no_connect to true and restart it first"
+        }
         "configWatchOff" => {
             "slskd does not watch its configuration file; the change would not apply"
         }
@@ -119,6 +131,7 @@ fn file_refusal(e: &FileError) -> Refusal {
             FileError::Format => "fileFormat",
             FileError::DebugOn => "debugOn",
             FileError::ConfigWatchOff => "configWatchOff",
+            FileError::AutoConnect => "autoConnect",
             FileError::PasswordRequired => "passwordRequired",
             FileError::ForeignBackup => "foreignBackup",
             FileError::Conflict => "conflict",
@@ -315,13 +328,11 @@ async fn apply(
         return Err(Refusal(StatusCode::CONFLICT, "staleSettings"));
     }
     let before = bound.loaded.account();
-    let Some(content) = bound
+    // `None` = nothing to change; answered only after the engine checks below.
+    let content = bound
         .loaded
         .patch(&request.username, &request.password)
-        .map_err(|e| file_refusal(&e))?
-    else {
-        return Ok(json!({ "result": "unchanged" }));
-    };
+        .map_err(|e| file_refusal(&e))?;
     let (url, key) = (&bound.url, Some(&bound.key));
 
     // The effective options (admin key): debug off, config watch on, and the file's username in
@@ -336,11 +347,26 @@ async fn apply(
     if options.no_config_watch {
         return Err(Refusal(StatusCode::CONFLICT, "configWatchOff"));
     }
+    if !options.no_connect {
+        return Err(Refusal(StatusCode::CONFLICT, "autoConnect"));
+    }
     if options.username != before.username {
         return Err(Refusal(StatusCode::CONFLICT, "overridden"));
     }
+    // slskd fixes its log level at start: a debug start keeps logging changed values (the
+    // password included) whatever `debug` says now.
+    match state.net.slskd_startup_options(url, key).await {
+        OptionsRead::Options(o) if o.debug => {
+            return Err(Refusal(StatusCode::CONFLICT, "debugAtStartup"));
+        }
+        OptionsRead::Options(_) => {}
+        other => return Err(options_refusal(&other)),
+    }
     // Disconnected and no watchdog: a reload then cannot start a connection by itself.
     require_idle(state.net.slskd_idle(url, key).await)?;
+    let Some(content) = content else {
+        return Ok(json!({ "result": "unchanged" }));
+    };
 
     let prepared = bound
         .file
@@ -379,9 +405,11 @@ async fn apply(
 }
 
 /// Polls the effective options until the engine shows the written username (or the deadline).
-/// `passwordUnverified`: the username is in effect; the password cannot be read back.
+/// `passwordUnverified`: the new username is in effect; the password cannot be read back.
 /// `overridden`: a username that is neither the old nor the new one is in effect.
 /// `savedNotLoaded`: the engine did not show the change in time.
+/// `reloadUnknown`: only the password changed. The redacted options look the same before and
+/// after a reload (same username, `*****`), so nothing shows whether slskd loaded it.
 async fn readback(
     state: &AppState,
     url: &SlskdUrl,
@@ -390,12 +418,23 @@ async fn readback(
     before: &Account,
 ) -> (&'static str, bool) {
     let renamed = before.username.as_deref() != Some(written);
+    if !renamed {
+        let shown = match state.net.slskd_options(url, key).await {
+            OptionsRead::Options(o) => o.username,
+            _ => before.username.clone(),
+        };
+        return if shown.as_deref() == Some(written) {
+            ("reloadUnknown", false)
+        } else {
+            ("overridden", false)
+        };
+    }
     let deadline = tokio::time::Instant::now() + state.account_readback;
     loop {
         if let OptionsRead::Options(o) = state.net.slskd_options(url, key).await {
             match o.username.as_deref() {
                 Some(name) if name == written && o.has_password => {
-                    return ("passwordUnverified", renamed);
+                    return ("passwordUnverified", true);
                 }
                 name if name != before.username.as_deref() && name != Some(written) => {
                     return ("overridden", false);

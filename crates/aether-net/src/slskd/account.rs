@@ -6,10 +6,17 @@
 //!   `[Secret]` strings such as `soulseek.password` read `"*****"`, null stays null. Only `debug`,
 //!   `flags.noConfigWatch`, `soulseek.username` and whether a password is set are kept. The
 //!   password itself is never available, so a password-only change cannot be confirmed here.
+//!   `flags.noConnect` is kept too.
+//! - `GET /api/v0/options/startup` (`OptionsController.Startup`, same authorization) answers the
+//!   options the process started with (`OptionsAtStartup.Redact()`, the same `Options` shape).
+//!   slskd sets its log level once from the startup `debug` (`Program.ConfigureGlobalLogger`);
+//!   a later `debug: false` in the file does not lower it, and `Application.OptionsMonitor_OnChange`
+//!   logs every changed option value at debug level. Only its `debug` is used.
 //! - `GET /api/v0/application` (`ApplicationController.State`, any role) is read strictly for the
 //!   save's precondition: every `server` flag and both watchdog flags must be present booleans and
-//!   all false, and the state string exactly `Disconnected`. Anything missing or unknown is
-//!   [`Idle::Unexpected`], never idle.
+//!   all false, and the state string exactly `Disconnected` or `None` (the empty
+//!   `SoulseekClientStates` set, what slskd reports before its first Connect). Anything missing or
+//!   unknown is [`Idle::Unexpected`], never idle.
 //!
 //! One request each, no redirects, no proxy, bounded bodies; results carry no URL, header or body.
 
@@ -33,6 +40,8 @@ pub struct EngineOptions {
     pub debug: bool,
     /// slskd does not reload its configuration file.
     pub no_config_watch: bool,
+    /// slskd does not connect by itself when it starts.
+    pub no_connect: bool,
     /// The effective Soulseek username (after file, environment and command line).
     pub username: Option<String>,
     /// A Soulseek password is configured (its value is redacted by slskd).
@@ -138,6 +147,7 @@ fn decode_options(v: &Value) -> Option<EngineOptions> {
     Some(EngineOptions {
         debug: bool_at(v, "/debug")?,
         no_config_watch: bool_at(v, "/flags/noConfigWatch")?,
+        no_connect: bool_at(v, "/flags/noConnect")?,
         username: username.map(str::to_owned),
         has_password: password.is_some_and(|p| !p.is_empty()),
     })
@@ -150,16 +160,27 @@ pub async fn read_options(
     deny_real: bool,
     timeout: Duration,
 ) -> OptionsRead {
-    match get_json(
-        url,
-        "/api/v0/options",
-        key,
-        deny_real,
-        timeout,
-        MAX_OPTIONS_BODY,
-    )
-    .await
-    {
+    options_at(url, "/api/v0/options", key, deny_real, timeout).await
+}
+
+/// Reads the (redacted) options the engine started with once.
+pub async fn read_startup_options(
+    url: &SlskdUrl,
+    key: Option<&SlskdApiKey>,
+    deny_real: bool,
+    timeout: Duration,
+) -> OptionsRead {
+    options_at(url, "/api/v0/options/startup", key, deny_real, timeout).await
+}
+
+async fn options_at(
+    url: &SlskdUrl,
+    path: &str,
+    key: Option<&SlskdApiKey>,
+    deny_real: bool,
+    timeout: Duration,
+) -> OptionsRead {
+    match get_json(url, path, key, deny_real, timeout, MAX_OPTIONS_BODY).await {
         Ok(v) => decode_options(&v).map_or(OptionsRead::Unexpected, OptionsRead::Options),
         Err(Failed::Status(StatusCode::FORBIDDEN)) => OptionsRead::Forbidden,
         Err(Failed::Status(StatusCode::UNAUTHORIZED)) => OptionsRead::Rejected,
@@ -196,6 +217,10 @@ fn decode_idle(v: &Value) -> Option<Idle> {
         None => {}
         Some(Value::Bool(b)) => busy |= *b,
         Some(_) => return None,
+    }
+    // `None` is the empty flag set (never connected since start): only ever alone.
+    if state == "None" {
+        return Some(if busy { Idle::Busy } else { Idle::Idle });
     }
     let parts: Vec<&str> = state.split(',').map(str::trim).collect();
     if parts.iter().any(|p| !KNOWN_STATES.contains(p)) {
@@ -237,6 +262,18 @@ impl crate::Net {
             return OptionsRead::Disabled;
         };
         read_options(url, key, live.cfg.deny_real, super::CHECK_TIMEOUT).await
+    }
+
+    /// [`read_startup_options`] under this process's network guard; a disabled client sends nothing.
+    pub async fn slskd_startup_options(
+        &self,
+        url: &SlskdUrl,
+        key: Option<&SlskdApiKey>,
+    ) -> OptionsRead {
+        let Some(live) = &self.live else {
+            return OptionsRead::Disabled;
+        };
+        read_startup_options(url, key, live.cfg.deny_real, super::CHECK_TIMEOUT).await
     }
 
     /// [`read_idle`] under this process's network guard; a disabled client sends nothing.

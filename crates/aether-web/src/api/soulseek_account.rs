@@ -5,7 +5,9 @@
 //! a password is saved. Never the password. A save carries the settings generation last read, the
 //! username and, only when typed, a new password (a blank password keeps the saved one for the same
 //! username). Saving writes slskd's configuration and never connects; the password is checked at
-//! the next explicit Connect. A save is sent once; a missing answer is an unknown outcome.
+//! the next explicit Connect. A password-only change can never be seen in effect (slskd redacts
+//! it): it is shown as saved in the file, with the previous password possibly still in use. A save
+//! is sent once; a missing answer is an unknown outcome.
 
 use super::client::{ApiClient, ApiError};
 use super::codec;
@@ -44,6 +46,8 @@ pub enum Applied {
     NotLoaded,
     /// Another slskd setting overrides the username.
     Overridden,
+    /// Only the password changed: slskd cannot show whether it reloaded the file.
+    ReloadUnknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +77,8 @@ pub fn reason_msg(code: &str) -> Option<Msg> {
         "fileFormat" => Msg::AccountFileFormat,
         "unsupported" => Msg::AccountUnsupported,
         "debugOn" => Msg::AccountDebugOn,
+        "debugAtStartup" => Msg::AccountDebugAtStartup,
+        "autoConnect" => Msg::AccountAutoConnect,
         "configWatchOff" => Msg::AccountConfigWatchOff,
         "overridden" => Msg::AccountOverriddenRefused,
         "engineBusy" => Msg::AccountDisconnectFirst,
@@ -147,6 +153,7 @@ pub fn save_outcome(status: u32, body: Value) -> Result<Outcome, ApiError> {
                     },
                     Some("savedNotLoaded") => Applied::NotLoaded,
                     Some("overridden") => Applied::Overridden,
+                    Some("reloadUnknown") => Applied::ReloadUnknown,
                     _ => return Err(shape()),
                 };
                 Ok(Outcome::Saved {
@@ -178,7 +185,10 @@ pub fn save_outcome(status: u32, body: Value) -> Result<Outcome, ApiError> {
 pub fn saved_msgs(applied: Applied, durable: bool, busy_after: bool) -> Vec<Msg> {
     let mut msgs = vec![match applied {
         Applied::PasswordUnverified { reload_seen: true } => Msg::AccountSavedUsernameShown,
-        Applied::PasswordUnverified { reload_seen: false } => Msg::AccountSavedPasswordAtConnect,
+        // Never read as "the new password is in effect".
+        Applied::PasswordUnverified { reload_seen: false } | Applied::ReloadUnknown => {
+            Msg::AccountSavedReloadUnknown
+        }
         Applied::NotLoaded => Msg::AccountSavedNotLoaded,
         Applied::Overridden => Msg::AccountSavedOverridden,
     }];
@@ -326,6 +336,7 @@ mod tests {
         for (applied, want) in [
             ("savedNotLoaded", Applied::NotLoaded),
             ("overridden", Applied::Overridden),
+            ("reloadUnknown", Applied::ReloadUnknown),
         ] {
             let got = save_outcome(200, json!({"result": "saved", "applied": applied})).unwrap();
             // Missing flags read as the less reassuring value.
@@ -351,6 +362,8 @@ mod tests {
             ("conflict", Msg::AccountConflict),
             ("adminKeyRequired", Msg::AccountAdminKeyRequired),
             ("notManaged", Msg::AccountExternal),
+            ("debugAtStartup", Msg::AccountDebugAtStartup),
+            ("autoConnect", Msg::AccountAutoConnect),
         ] {
             assert_eq!(
                 save_outcome(409, json!({"code": code, "error": "e"})).unwrap(),
@@ -385,6 +398,8 @@ mod tests {
             "fileFormat",
             "unsupported",
             "debugOn",
+            "debugAtStartup",
+            "autoConnect",
             "configWatchOff",
             "overridden",
             "engineBusy",
@@ -422,5 +437,33 @@ mod tests {
             saved_msgs(Applied::Overridden, true, false),
             [Msg::AccountSavedOverridden]
         );
+        // A password-only change: never presented as in effect, whatever the flag says.
+        for applied in [
+            Applied::ReloadUnknown,
+            Applied::PasswordUnverified { reload_seen: false },
+        ] {
+            assert_eq!(
+                saved_msgs(applied, true, false),
+                [Msg::AccountSavedReloadUnknown]
+            );
+        }
+    }
+
+    #[test]
+    fn the_reload_unknown_message_says_the_old_password_may_still_be_used() {
+        use crate::i18n::Locale;
+        let en = Msg::AccountSavedReloadUnknown.text(Locale::En);
+        assert!(en.contains("previous password"), "{en}");
+        assert!(en.contains("does not prove"), "{en}");
+        let pl = Msg::AccountSavedReloadUnknown.text(Locale::Pl);
+        assert!(pl.contains("poprzedniego hasła"), "{pl}");
+        assert!(pl.contains("nie dowodzi"), "{pl}");
+        for msg in [
+            Msg::AccountSavedUsernameShown,
+            Msg::AccountSavedReloadUnknown,
+        ] {
+            let en = msg.text(Locale::En);
+            assert!(!en.contains("new password works"), "{en}");
+        }
     }
 }

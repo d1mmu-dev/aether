@@ -440,6 +440,14 @@ catalogue! {
         "slskd runs in debug mode, which would write the password to its log. Turn debug off first.",
         "slskd działa w trybie debug, który zapisałby hasło w logu. Najpierw wyłącz debug.",
     ),
+    AccountDebugAtStartup => (
+        "slskd was started in debug mode and keeps logging at debug level, which would write the password to its log. Restart slskd with debug off first.",
+        "slskd uruchomiono w trybie debug i nadal loguje na poziomie debug, co zapisałoby hasło w logu. Najpierw uruchom slskd ponownie z wyłączonym debug.",
+    ),
+    AccountAutoConnect => (
+        "slskd would connect to Soulseek by itself when it starts. Set flags.no_connect to true in its configuration and restart slskd first.",
+        "slskd połączyłby się z Soulseek sam przy starcie. Najpierw ustaw flags.no_connect na true w jego konfiguracji i uruchom slskd ponownie.",
+    ),
     AccountConfigWatchOff => (
         "slskd does not watch its configuration file, so a change would not apply.",
         "slskd nie obserwuje swojego pliku konfiguracji, więc zmiana by nie zadziałała.",
@@ -480,9 +488,9 @@ catalogue! {
         "Saved to the slskd configuration. slskd shows the new username; the password is checked when you Connect.",
         "Zapisano w konfiguracji slskd. slskd pokazuje nową nazwę użytkownika; hasło zostanie sprawdzone przy połączeniu.",
     ),
-    AccountSavedPasswordAtConnect => (
-        "Saved to the slskd configuration. The password is checked when you Connect.",
-        "Zapisano w konfiguracji slskd. Hasło zostanie sprawdzone przy połączeniu.",
+    AccountSavedReloadUnknown => (
+        "The new password is saved in the slskd configuration file. slskd may still use the previous password until it reloads the file, so a successful Connect does not prove the new password.",
+        "Nowe hasło zapisano w pliku konfiguracji slskd. slskd może nadal używać poprzedniego hasła, dopóki nie przeładuje pliku, więc udane połączenie nie dowodzi, że nowe hasło działa.",
     ),
     AccountSavedNotLoaded => (
         "Saved to the slskd configuration, but slskd has not shown the change yet. Check the account again before connecting.",

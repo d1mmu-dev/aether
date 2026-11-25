@@ -2,7 +2,8 @@
 //! local stand-in on an ephemeral loopback port that records every request and, like slskd with
 //! its config watch on, answers `GET /api/v0/options` from the managed file it reads at that
 //! moment (redacted). The managed file lives in a test-owned 0700 temporary folder. Pinned
-//! contract: slskd 0.26.2 `GET /api/v0/options` (Administrator), `GET /api/v0/application`.
+//! contract: slskd 0.26.2 `GET /api/v0/options` and `GET /api/v0/options/startup`
+//! (Administrator), `GET /api/v0/application`.
 
 mod common;
 
@@ -76,6 +77,11 @@ struct Engine {
     port: u16,
     options_code: Arc<Mutex<u16>>,
     debug: Arc<AtomicBool>,
+    /// `debug` as the engine started with it (slskd sets its log level once, at start).
+    startup_debug: Arc<AtomicBool>,
+    startup_code: Arc<Mutex<u16>>,
+    /// The effective `flags.noConnect`.
+    no_connect: Arc<AtomicBool>,
     no_watch: Arc<AtomicBool>,
     /// Config watch: answer from the file as it is now; otherwise from the first read.
     reload: Arc<AtomicBool>,
@@ -105,6 +111,21 @@ impl Engine {
     fn set_states(&self, states: Vec<Value>) {
         *self.states.lock().unwrap() = states.into();
         *self.application_calls.lock().unwrap() = 0;
+    }
+
+    fn startup(&self) -> Response {
+        let code = *self.startup_code.lock().unwrap();
+        if code != 200 {
+            return StatusCode::from_u16(code).unwrap().into_response();
+        }
+        Json(json!({
+            "debug": self.startup_debug.load(Ordering::SeqCst),
+            "remoteConfiguration": false,
+            "flags": { "noConnect": true, "noConfigWatch": false },
+            "soulseek": { "address": "vps.slsknet.org", "username": "old-user", "password": "*****" },
+            "web": { "authentication": { "apiKeys": { "aether": { "key": "*****" } } } }
+        }))
+        .into_response()
     }
 
     fn options(&self) -> Response {
@@ -137,7 +158,8 @@ impl Engine {
         Json(json!({
             "debug": self.debug.load(Ordering::SeqCst),
             "remoteConfiguration": false,
-            "flags": { "noConnect": true, "noConfigWatch": self.no_watch.load(Ordering::SeqCst) },
+            "flags": { "noConnect": self.no_connect.load(Ordering::SeqCst),
+                "noConfigWatch": self.no_watch.load(Ordering::SeqCst) },
             "soulseek": { "address": "vps.slsknet.org", "username": username, "password": password },
             "web": { "authentication": { "apiKeys": { "aether": { "key": "*****" } } } }
         }))
@@ -179,6 +201,9 @@ async fn engine(file: PathBuf) -> Engine {
         port,
         options_code: Arc::new(Mutex::new(200)),
         debug: Arc::default(),
+        startup_debug: Arc::default(),
+        startup_code: Arc::new(Mutex::new(200)),
+        no_connect: Arc::new(AtomicBool::new(true)),
         no_watch: Arc::default(),
         reload: Arc::new(AtomicBool::new(true)),
         frozen: Arc::default(),
@@ -202,6 +227,7 @@ async fn engine(file: PathBuf) -> Engine {
                 .push((method.to_string(), uri.path().to_string(), key));
             match (method, uri.path()) {
                 (Method::GET, "/api/v0/options") => me.options(),
+                (Method::GET, "/api/v0/options/startup") => me.startup(),
                 (Method::GET, "/api/v0/application") => me.application(),
                 (_, "/api/v0/server") => StatusCode::OK.into_response(),
                 _ => StatusCode::NOT_FOUND.into_response(),
@@ -372,12 +398,15 @@ fn code(res: &axum_test::TestResponse) -> String {
         .to_string()
 }
 
-/// Only reads were sent: `GET /options` and `GET /application`, never a command or a config write.
+/// Only reads were sent: `GET /options[/startup]` and `GET /application`, never a command or a
+/// config write.
 fn only_reads(env: &Env) {
     for (method, path, key) in env.engine.seen() {
         assert_eq!(method, "GET", "{path}");
         assert!(
-            path == "/api/v0/options" || path == "/api/v0/application",
+            path == "/api/v0/options"
+                || path == "/api/v0/options/startup"
+                || path == "/api/v0/application",
             "{method} {path}"
         );
         assert_eq!(key.as_deref(), Some(KEY));
@@ -541,7 +570,8 @@ async fn a_save_writes_only_the_account_reads_it_back_and_never_connects(pool: P
     assert_eq!(body["username"], "new-user");
     assert_eq!(body["hasPassword"], true);
 
-    // A password-only change cannot be seen through the redacted options: said so.
+    // A password-only change cannot be seen through the redacted options (same username, the
+    // password still `*****`): the reload is unknown, and said so.
     let res = save(
         &env,
         json!({ "generation": body["generation"], "username": "new-user", "password": "third-pass" }),
@@ -549,9 +579,165 @@ async fn a_save_writes_only_the_account_reads_it_back_and_never_connects(pool: P
     .await;
     assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
     let body: Value = res.json();
-    assert_eq!(body["applied"], "passwordUnverified");
+    assert_eq!(body["result"], "saved");
+    assert_eq!(body["applied"], "reloadUnknown");
     assert_eq!(body["reloadSeen"], false);
     assert_eq!(file_doc(&env)["soulseek"]["password"], "third-pass");
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_password_only_change_is_never_reported_as_loaded(pool: PgPool) {
+    let env = setup(pool, true).await;
+    // An engine that never reloads (a single-file bind mount, a slow or missing watch) answers
+    // exactly like one that did: same username, password `*****`.
+    env.engine.reload.store(false, Ordering::SeqCst);
+    let generation = account_ok(&env).await["generation"].clone();
+    env.engine.clear();
+    let res = save(
+        &env,
+        json!({ "generation": generation, "username": "old-user", "password": CANARY }),
+    )
+    .await;
+    assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
+    let body: Value = res.json();
+    assert_eq!(body["result"], "saved");
+    assert_eq!(body["applied"], "reloadUnknown");
+    assert_eq!(body["reloadSeen"], false);
+    assert_eq!(file_doc(&env)["soulseek"]["password"], CANARY);
+    no_secret(&env, &res.text());
+    only_reads(&env);
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_real_engine_that_never_connected_accepts_the_account(pool: PgPool) {
+    let env = setup(pool, true).await;
+    // slskd 0.26.2 with `no_connect` reports the empty flag set until the first Connect.
+    env.engine.set_states(vec![state("None", false, false)]);
+    let res = save_new(&env).await;
+    assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
+    let body: Value = res.json();
+    assert_eq!(body["result"], "saved");
+    assert_eq!(body["applied"], "passwordUnverified");
+    assert_eq!(body["engineBusyAfterSave"], false);
+    assert_eq!(file_doc(&env)["soulseek"]["username"], "new-user");
+    only_reads(&env);
+    // `None` with its watchdog on is not idle.
+    write_file(
+        &env.file,
+        &serde_json::to_vec_pretty(&fixture()).unwrap(),
+        0o600,
+    );
+    env.engine.set_states(vec![state("None", true, false)]);
+    let res = save_new(&env).await;
+    assert_eq!(
+        (res.status_code(), code(&res)),
+        (StatusCode::CONFLICT, "engineBusy".into())
+    );
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn debug_at_startup_is_refused_before_the_password_is_written(pool: PgPool) {
+    let env = setup(pool, true).await;
+    // slskd sets its log level once, at start: a later `debug: false` does not stop it logging
+    // the changed password at debug level.
+    env.engine.startup_debug.store(true, Ordering::SeqCst);
+    let res = save_new(&env).await;
+    assert_eq!(
+        (res.status_code(), code(&res)),
+        (StatusCode::CONFLICT, "debugAtStartup".into())
+    );
+    no_secret(&env, &res.text());
+    assert!(
+        env.engine
+            .seen()
+            .iter()
+            .any(|(_, p, _)| p == "/api/v0/options/startup")
+    );
+    only_reads(&env);
+    untouched(&env);
+    env.engine.startup_debug.store(false, Ordering::SeqCst);
+    for (status, want) in [
+        (403, "adminKeyRequired"),
+        (401, "keyRejected"),
+        (500, "unexpected"),
+    ] {
+        *env.engine.startup_code.lock().unwrap() = status;
+        let res = save_new(&env).await;
+        assert_eq!(res.status_code(), StatusCode::BAD_GATEWAY, "{status}");
+        assert_eq!(code(&res), want);
+        only_reads(&env);
+        untouched(&env);
+    }
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn no_connect_must_be_on_in_the_file_and_in_effect(pool: PgPool) {
+    let env = setup(pool, true).await;
+    let generation = account_ok(&env).await["generation"].clone();
+    // In the file: missing or not exactly true. Read-only, refused, nothing contacted or written.
+    let mut missing = fixture();
+    missing["flags"]
+        .as_object_mut()
+        .unwrap()
+        .remove("no_connect");
+    let mut off = fixture();
+    off["flags"]["no_connect"] = json!(false);
+    for doc in [missing, off] {
+        let bytes = serde_json::to_vec_pretty(&doc).unwrap();
+        write_file(&env.file, &bytes, 0o600);
+        let body = account_ok(&env).await;
+        assert_eq!(body["editable"], false, "{doc}");
+        assert_eq!(body["reason"], "autoConnect");
+        env.engine.clear();
+        let res = save(
+            &env,
+            json!({ "generation": generation, "username": "new-user", "password": CANARY }),
+        )
+        .await;
+        assert_eq!(
+            (res.status_code(), code(&res)),
+            (StatusCode::CONFLICT, "autoConnect".into())
+        );
+        assert!(env.engine.seen().is_empty());
+        assert_eq!(fs::read(&env.file).unwrap(), bytes);
+    }
+    // In effect (another configuration source turns it off): refused before writing.
+    write_file(
+        &env.file,
+        &serde_json::to_vec_pretty(&fixture()).unwrap(),
+        0o600,
+    );
+    env.engine.no_connect.store(false, Ordering::SeqCst);
+    let res = save_new(&env).await;
+    assert_eq!(
+        (res.status_code(), code(&res)),
+        (StatusCode::CONFLICT, "autoConnect".into())
+    );
+    only_reads(&env);
+    untouched(&env);
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_busy_engine_answers_the_same_for_a_right_or_wrong_password_guess(pool: PgPool) {
+    let env = setup(pool, true).await;
+    env.engine
+        .set_states(vec![state("Connected, LoggedIn", false, false)]);
+    let generation = account_ok(&env).await["generation"].clone();
+    for body in [
+        json!({ "generation": generation, "username": "old-user", "password": "old-pass" }),
+        json!({ "generation": generation, "username": "old-user", "password": "wrong-guess" }),
+        json!({ "generation": generation, "username": "old-user" }),
+    ] {
+        env.engine.clear();
+        let res = save(&env, body.clone()).await;
+        assert_eq!(
+            (res.status_code(), code(&res)),
+            (StatusCode::CONFLICT, "engineBusy".into()),
+            "{body}"
+        );
+        only_reads(&env);
+        untouched(&env);
+    }
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
@@ -777,7 +963,12 @@ async fn a_new_username_needs_a_fresh_password_and_bodies_are_checked_quietly(po
         .await;
     assert_eq!(res.status_code(), StatusCode::BAD_REQUEST);
     assert!(!res.text().contains(CANARY));
-    // Same username, kept password: nothing to do, nothing contacted.
+    assert!(
+        env.engine.seen().is_empty(),
+        "invalid bodies contact nothing"
+    );
+    // Same username, kept password: nothing to do, after the same engine checks as a change
+    // (so the answer never tells a right password guess from a wrong one).
     let res = save(
         &env,
         json!({ "generation": generation, "username": "old-user" }),
@@ -785,7 +976,7 @@ async fn a_new_username_needs_a_fresh_password_and_bodies_are_checked_quietly(po
     .await;
     assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
     assert_eq!(res.json::<Value>()["result"], "unchanged");
-    assert!(env.engine.seen().is_empty());
+    only_reads(&env);
     untouched(&env);
 }
 

@@ -253,6 +253,64 @@ fn debug_and_a_disabled_config_watch_are_refused() {
 }
 
 #[test]
+fn only_an_explicit_no_connect_true_is_accepted() {
+    // slskd connects by itself at start unless `flags.no_connect` is on; a save must never leave
+    // a file that logs in with the new account after the next restart.
+    let mut cases = Vec::new();
+    let mut missing = fixture();
+    missing["flags"]
+        .as_object_mut()
+        .unwrap()
+        .remove("no_connect");
+    cases.push(missing);
+    let mut no_flags = fixture();
+    no_flags.as_object_mut().unwrap().remove("flags");
+    cases.push(no_flags);
+    for v in [
+        json!(false),
+        json!(null),
+        json!("false"),
+        json!(1),
+        json!("yes"),
+    ] {
+        let mut doc = fixture();
+        doc["flags"]["no_connect"] = v;
+        cases.push(doc);
+    }
+    for doc in cases {
+        let d = setup(&doc);
+        let got = ManagedFile::open(&d.file)
+            .unwrap()
+            .read()
+            .and_then(|l| l.safety());
+        assert!(matches!(got, Err(FileError::AutoConnect)), "{doc}: {got:?}");
+        let before = fs::read(&d.file).unwrap();
+        assert!(matches!(
+            save(&d.file, "new-user", set("new-pass")),
+            Err(FileError::AutoConnect)
+        ));
+        assert_eq!(fs::read(&d.file).unwrap(), before);
+        assert_eq!(entries(&d.dir), ["slskd.yml"]);
+    }
+    // Another spelling of the flag is ambiguous, not a substitute.
+    let mut doc = fixture();
+    doc["flags"]["NoConnect"] = json!(true);
+    let d = setup(&doc);
+    let got = ManagedFile::open(&d.file)
+        .unwrap()
+        .read()
+        .and_then(|l| l.safety());
+    assert!(matches!(got, Err(FileError::Format)), "{got:?}");
+    let d = setup(&fixture());
+    ManagedFile::open(&d.file)
+        .unwrap()
+        .read()
+        .unwrap()
+        .safety()
+        .unwrap();
+}
+
+#[test]
 fn files_outside_aethers_json_form_are_refused_unchanged() {
     let cases: Vec<Vec<u8>> = vec![
         b"soulseek:\n  username: me\n".to_vec(),
