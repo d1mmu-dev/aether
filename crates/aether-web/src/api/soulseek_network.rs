@@ -98,6 +98,26 @@ pub fn state_msg(state: &str) -> Option<Msg> {
     })
 }
 
+/// A read-only test confirms the saved connection, never the unsaved account form.
+pub fn connection_test_result(n: &Network) -> Result<Msg, Msg> {
+    if !n.configured {
+        return Err(Msg::NetworkNotConfigured);
+    }
+    if let Some(problem) = n.problem.as_deref() {
+        return Err(problem_msg(problem).unwrap_or(Msg::NetworkUnexpected));
+    }
+    if !n.reachable {
+        return Err(Msg::NetworkNoAnswer);
+    }
+    match n.state.as_deref() {
+        Some("loggedIn") if n.search_ready => Ok(Msg::NetworkTestPassed),
+        Some("disconnected" | "connecting" | "connected" | "loggingIn" | "disconnecting") => {
+            Err(Msg::NetworkTestNotSignedIn)
+        }
+        _ => Err(Msg::NetworkUnexpected),
+    }
+}
+
 /// Connect is offered while slskd answers and is not signed in (a running attempt is restarted).
 pub fn can_connect(n: &Network) -> bool {
     n.configured && n.reachable && n.state.as_deref() != Some("loggedIn")
@@ -216,6 +236,52 @@ mod tests {
             net(json!({"configured": false})),
         ] {
             assert!(!can_connect(&n) && !can_disconnect(&n), "{n:?}");
+        }
+    }
+
+    #[test]
+    fn connection_test_confirms_only_a_reachable_signed_in_engine() {
+        let ready = json!({"configured": true, "reachable": true, "state": "loggedIn", "searchReady": true});
+        assert_eq!(
+            connection_test_result(&net(ready.clone())),
+            Ok(Msg::NetworkTestPassed)
+        );
+        for state in [
+            "disconnected",
+            "connecting",
+            "connected",
+            "loggingIn",
+            "disconnecting",
+        ] {
+            let mut n = ready.clone();
+            n["state"] = json!(state);
+            n["searchReady"] = json!(false);
+            assert_eq!(
+                connection_test_result(&net(n)),
+                Err(Msg::NetworkTestNotSignedIn)
+            );
+        }
+        for (body, message) in [
+            (json!({}), Msg::NetworkNotConfigured),
+            (json!({"configured": true}), Msg::NetworkNoAnswer),
+            (
+                json!({"configured": true, "problem": "keyRejected"}),
+                Msg::NetworkKeyRejected,
+            ),
+            (
+                json!({"configured": true, "problem": "futureCode"}),
+                Msg::NetworkUnexpected,
+            ),
+            (
+                json!({"configured": true, "reachable": true, "state": "other"}),
+                Msg::NetworkUnexpected,
+            ),
+            (
+                json!({"configured": true, "reachable": true, "state": "loggedIn", "searchReady": false}),
+                Msg::NetworkUnexpected,
+            ),
+        ] {
+            assert_eq!(connection_test_result(&net(body)), Err(message));
         }
     }
 

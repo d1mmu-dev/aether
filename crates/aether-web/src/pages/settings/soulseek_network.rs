@@ -61,6 +61,8 @@ impl NetCard {
         if transaction(|c| self.busy.get(c)) {
             return;
         }
+        self.done.set(None);
+        self.error.set(None);
         self.busy.set(true);
         self.read().await;
         self.busy.set(false);
@@ -186,9 +188,13 @@ pub(super) fn card(card: &NetCard) -> DomNode {
     let disconnect = bind!(card, |_| card.send(Command::Disconnect));
     let refresh = bind!(card, |_| {
         get_driver().spawn(bind!(card, async move {
-            card.done.set(None);
-            card.error.set(None);
             card.refresh().await;
+            if let Some(view) = transaction(|c| card.view.get(c)) {
+                match api::connection_test_result(&view) {
+                    Ok(msg) => card.done.set(Some(msg)),
+                    Err(msg) => card.error.set(Some(UiError::Msg(msg))),
+                }
+            }
         }));
     });
     let done = {
@@ -196,7 +202,7 @@ pub(super) fn card(card: &NetCard) -> DomNode {
         Computed::from(move |c| done.get(c).map(|m| m.text(locale.get(c)).to_owned()))
     }
     .render_value(|text| match text {
-        Some(text) => dom! { <p role="status" class="text-sm text-success">{text}</p> },
+        Some(text) => dom! { <p id="soulseek-network-result" role="status" class="text-sm text-success">{text}</p> },
         None => dom! { <span class="hidden" /> },
     });
     dom! {
