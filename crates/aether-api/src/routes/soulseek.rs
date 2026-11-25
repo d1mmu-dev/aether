@@ -87,7 +87,8 @@ async fn start(
         let sink = searches.clone();
         // Shutdown or a discarded session (owner delete, expiry, eviction) stops the search, but
         // never abandons its create in flight: `search_slskd` returns only once the remote search
-        // is deleted (or its bounded deletion is spent), and the slot is held until then.
+        // is cancelled and deleted (or its bounded cleanup is spent), and the slot is held until
+        // then.
         let halt = async {
             tokio::select! {
                 () = shutdown.cancelled() => {}

@@ -309,10 +309,10 @@ pub struct SearchLimits {
     pub deadline: Duration,
     /// One request.
     pub request_timeout: Duration,
-    /// The pause between polls (upstream 1 s); also between deletes of an uncertain create.
+    /// The pause between polls (upstream 1 s); also between cleanup retries.
     pub poll_interval: Duration,
-    /// The deletion afterwards: one `DELETE` of a confirmed search, or spaced `DELETE`s of an
-    /// uncertain create until one removes it, all within this time.
+    /// The whole cleanup afterwards: the `PUT` cancel of the remote search, then the `DELETE` of
+    /// its record, retries included, all within this time.
     pub cleanup_timeout: Duration,
 }
 
@@ -477,7 +477,9 @@ enum Answer {
     Body(Vec<u8>),
     /// 401/403.
     Rejected,
-    /// A non-success status (redirects included, never followed).
+    /// 404.
+    Missing,
+    /// Any other non-success status (redirects included, never followed).
     Status,
     /// No answer within its time.
     Silent,
@@ -506,6 +508,9 @@ impl Endpoint {
             if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
                 return Answer::Rejected;
             }
+            if status == StatusCode::NOT_FOUND {
+                return Answer::Missing;
+            }
             if !status.is_success() {
                 return Answer::Status;
             }
@@ -521,20 +526,24 @@ impl Endpoint {
     }
 }
 
-/// Deletes the remote search: awaited on every end (the caller still holds its search slot),
-/// spawned from `Drop` only when the search future itself is dropped. Bounded by
-/// `cleanup_timeout`, same client and key.
+/// Stops and removes the remote search: awaited on every end (the caller still holds its search
+/// slot), spawned from `Drop` only when the search future itself is dropped. Same client and key;
+/// everything within `cleanup_timeout`, retries spaced by `pause`.
 ///
-/// A confirmed search (slskd answered) is deleted once: its answer means the create has been
-/// handled, so a 404 is final. An uncertain create (no answer) may still be handled later, so a
-/// 404 is not proof of absence: `DELETE`s are spaced by `retry` until one removes it or the time
-/// is up. The create itself is never repeated.
+/// slskd 0.26.2 `PUT /searches/{id}` cancels the running search (`TryCancel`), while
+/// `DELETE /searches/{id}` only removes its stored record and leaves the search running. So the
+/// exact search is cancelled first, and its record is deleted only after a cancel was answered
+/// 2xx: deleting earlier could remove the record a late create just stored, and with it the only
+/// way to cancel that search. A 404 to the cancel is final for a confirmed search (its create was
+/// handled, nothing is stored); for an uncertain create (no answer) it may precede the record, so
+/// the cancel is retried. 401/403 ends the cleanup. The create itself is never repeated.
 struct Cleanup {
     endpoint: Option<Arc<Endpoint>>,
     url: Url,
     timeout: Duration,
-    /// `Some(pause)` while the create is uncertain.
-    retry: Option<Duration>,
+    pause: Duration,
+    /// slskd answered the create.
+    confirmed: bool,
 }
 
 impl Cleanup {
@@ -542,21 +551,40 @@ impl Cleanup {
         endpoint: Arc<Endpoint>,
         url: Url,
         timeout: Duration,
-        retry: Option<Duration>,
+        pause: Duration,
+        confirmed: bool,
     ) {
         let until = Instant::now() + timeout;
+        // Spaced retries within the window; false once it is spent.
+        let wait = || async move {
+            let next = Instant::now() + pause;
+            if next >= until {
+                return false;
+            }
+            tokio::time::sleep_until(next).await;
+            true
+        };
+        loop {
+            let rb = endpoint.http.put(url.clone());
+            match endpoint.send(rb, MAX_BODY, until).await {
+                Answer::Body(_) => break,
+                Answer::Rejected => return,
+                Answer::Missing if confirmed => return,
+                Answer::Missing | Answer::Status | Answer::Silent | Answer::Bad => {}
+            }
+            if !wait().await {
+                return;
+            }
+        }
         loop {
             let rb = endpoint.http.delete(url.clone());
             match endpoint.send(rb, MAX_BODY, until).await {
-                Answer::Body(_) | Answer::Rejected => return,
+                Answer::Body(_) | Answer::Rejected | Answer::Missing => return,
                 Answer::Status | Answer::Silent | Answer::Bad => {}
             }
-            let Some(pause) = retry else { return };
-            let next = Instant::now() + pause;
-            if next >= until {
+            if !wait().await {
                 return;
             }
-            tokio::time::sleep_until(next).await;
         }
     }
 
@@ -566,7 +594,14 @@ impl Cleanup {
 
     async fn run(mut self) {
         if let Some(endpoint) = self.endpoint.take() {
-            Cleanup::request(endpoint, self.url.clone(), self.timeout, self.retry).await;
+            Cleanup::request(
+                endpoint,
+                self.url.clone(),
+                self.timeout,
+                self.pause,
+                self.confirmed,
+            )
+            .await;
         }
     }
 }
@@ -581,21 +616,23 @@ impl Drop for Cleanup {
                 endpoint,
                 self.url.clone(),
                 self.timeout,
-                self.retry,
+                self.pause,
+                self.confirmed,
             ));
         }
     }
 }
 
 /// Searches slskd for `query`: create, poll responses and status until complete, the deadline, a
-/// cap or `stop`, then delete the remote search before returning. `on_response` sees each user's
+/// cap or `stop`, then cancel and delete the remote search before returning. `on_response` sees each user's
 /// first response as it arrives. Nothing is logged.
 ///
 /// The search is named by the caller (slskd 0.26.2 `SearchRequest.Id`), so a create without an
 /// answer can still be deleted. `stop` before the create sends nothing; during the create it
 /// takes effect once the create is answered or times out (a create is never abandoned in
-/// flight); later it ends polling. Deletion is awaited in every case, so a caller holding a
-/// [`SearchPermit`] keeps it until the remote search is settled.
+/// flight); later it ends polling. The cleanup (see [`Cleanup`]) is awaited in every case, so a
+/// caller holding a [`SearchPermit`] keeps it until the remote search is cancelled and deleted, or
+/// its bounded cleanup time is spent.
 pub async fn search(
     url: &SlskdUrl,
     key: Option<&SlskdApiKey>,
@@ -637,7 +674,8 @@ pub async fn search(
         endpoint: Some(endpoint.clone()),
         url: endpoint.url(&path(own)),
         timeout: limits.cleanup_timeout,
-        retry: Some(limits.poll_interval),
+        pause: limits.poll_interval,
+        confirmed: false,
     };
     // Not raced against `stop`: dropping an in-flight create would leave its outcome unknown.
     let created = endpoint
@@ -658,8 +696,8 @@ pub async fn search(
             return Err(SearchError::Rejected);
         }
         // Answered, so handled: whatever it stored is under `own`.
-        Answer::Status | Answer::Bad => (own, Some(SearchError::Unexpected)),
-        // Unknown: the create may still be handled; keep retrying the delete.
+        Answer::Missing | Answer::Status | Answer::Bad => (own, Some(SearchError::Unexpected)),
+        // Unknown: the create may still be handled; keep retrying the cancel.
         Answer::Silent => {
             cleanup.run().await;
             return Err(SearchError::NoAnswer);
@@ -667,7 +705,7 @@ pub async fn search(
     };
     let search_path = path(id);
     cleanup.url = endpoint.url(&search_path);
-    cleanup.retry = None;
+    cleanup.confirmed = true;
     if let Some(error) = failed {
         cleanup.run().await;
         return Err(error);
@@ -747,7 +785,7 @@ async fn poll(
             Answer::Rejected => return Err(SearchError::Rejected),
             Answer::Bad => return Err(SearchError::Unexpected),
             // Upstream keeps polling through a failed poll.
-            Answer::Status | Answer::Silent => continue,
+            Answer::Missing | Answer::Status | Answer::Silent => continue,
         }
 
         let rb = endpoint.http.get(status_url.clone());
@@ -761,7 +799,7 @@ async fn poll(
                 }
             }
             Answer::Rejected => return Err(SearchError::Rejected),
-            Answer::Bad | Answer::Status | Answer::Silent => {}
+            Answer::Bad | Answer::Missing | Answer::Status | Answer::Silent => {}
         }
     }
 }

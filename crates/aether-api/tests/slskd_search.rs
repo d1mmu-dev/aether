@@ -81,6 +81,7 @@ async fn stub(responses: Value, complete: bool) -> Stub {
                     ("POST", "/api/v0/searches") => json_answer(json!({ "id": ID })),
                     ("GET", p) if p.ends_with("/responses") => json_answer(responses),
                     ("GET", _) => json_answer(json!({ "id": ID, "isComplete": complete })),
+                    ("PUT", _) => StatusCode::OK.into_response(),
                     ("DELETE", _) => StatusCode::NO_CONTENT.into_response(),
                     _ => StatusCode::NOT_FOUND.into_response(),
                 }
@@ -312,9 +313,17 @@ async fn a_member_searches_and_reads_upstream_shaped_results(pool: PgPool) {
         json!({ "id": null, "searchText": "Some Artist Song", "responseLimit": 100 })
     );
     assert!(seen.iter().all(|s| s.api_key.as_deref() == Some(KEY)));
-    let deletes: Vec<_> = seen.iter().filter(|s| s.method == "DELETE").collect();
-    assert_eq!(deletes.len(), 1);
-    assert_eq!(deletes[0].target, format!("/api/v0/searches/{ID}"));
+    // Cancelled (slskd `PUT`), then its record deleted: exact id, in that order.
+    let exact = format!("/api/v0/searches/{ID}");
+    let cleanup: Vec<(&str, &str)> = seen
+        .iter()
+        .filter(|s| s.method == "PUT" || s.method == "DELETE")
+        .map(|s| (s.method.as_str(), s.target.as_str()))
+        .collect();
+    assert_eq!(
+        cleanup,
+        [("PUT", exact.as_str()), ("DELETE", exact.as_str())]
+    );
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
@@ -518,20 +527,30 @@ async fn deleting_a_search_stops_it_and_frees_its_slot(pool: PgPool) {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    // Only the stopped search: every other one is still running.
+    // Only the stopped search: every other one is still running (no broad cancel).
     assert_eq!(deletes(), 1, "{:?}", slskd.seen());
+    let puts = slskd.seen().iter().filter(|s| s.method == "PUT").count();
+    assert_eq!(puts, 1, "{:?}", slskd.seen());
 }
 
-/// A stand-in slskd whose creates are held: like slskd 0.26.2 it stores each search (under the
-/// caller's `id`, else its own) as the request arrives, but answers only once `open` is set.
-/// DELETE removes a stored search (204) or answers 404.
+/// A stand-in slskd modelled on 0.26.2, keeping the running search task apart from its stored
+/// record. POST stores the record and starts a task (under the caller's `id`, else its own) as the
+/// request arrives, but answers only once `open` is set. `PUT /searches/{id}` (held until
+/// `cancel_open`) answers 404 without a record, else cancels the task and answers 200.
+/// `DELETE /searches/{id}` removes ONLY the record (204) or answers 404; a DELETE before that id's
+/// successful PUT is counted as premature.
 struct Held {
     seen: Arc<Mutex<Vec<Seen>>>,
-    live: Arc<Mutex<std::collections::HashSet<String>>>,
+    records: Ids,
+    active: Ids,
+    premature: Arc<Mutex<usize>>,
     created: Arc<Mutex<Vec<String>>>,
     open: tokio::sync::watch::Sender<bool>,
+    cancel_open: tokio::sync::watch::Sender<bool>,
     port: u16,
 }
+
+type Ids = Arc<Mutex<std::collections::HashSet<String>>>;
 
 impl Held {
     fn url(&self) -> String {
@@ -545,16 +564,47 @@ impl Held {
             .filter(|s| s.method == method)
             .count()
     }
+    fn targets(&self, method: &str) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| s.method == method)
+            .map(|s| s.target.trim_start_matches("/api/v0/searches/").to_string())
+            .collect();
+        out.sort();
+        out
+    }
+    fn active(&self) -> Vec<String> {
+        self.active.lock().unwrap().iter().cloned().collect()
+    }
+    fn records(&self) -> Vec<String> {
+        self.records.lock().unwrap().iter().cloned().collect()
+    }
+    fn premature(&self) -> usize {
+        *self.premature.lock().unwrap()
+    }
 }
 
-async fn held() -> Held {
+async fn held(creates_open: bool, cancels_open: bool) -> Held {
     let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
-    let live: Arc<Mutex<std::collections::HashSet<String>>> = Arc::default();
+    let (records, active, cancelled): (Ids, Ids, Ids) = Default::default();
+    let premature: Arc<Mutex<usize>> = Arc::default();
     let created: Arc<Mutex<Vec<String>>> = Arc::default();
-    let (open, gate) = tokio::sync::watch::channel(false);
-    let (log, set, made) = (seen.clone(), live.clone(), created.clone());
+    let (open, gate) = tokio::sync::watch::channel(creates_open);
+    let (cancel_open, cancel_gate) = tokio::sync::watch::channel(cancels_open);
+    let state = (
+        seen.clone(),
+        records.clone(),
+        active.clone(),
+        cancelled,
+        premature.clone(),
+        created.clone(),
+    );
     let app = Router::new().fallback(move |method: Method, uri: Uri, body: Bytes| {
-        let (log, set, made, mut gate) = (log.clone(), set.clone(), made.clone(), gate.clone());
+        let (log, records, active, cancelled, premature, made) = state.clone();
+        let (mut gate, mut cancel_gate) = (gate.clone(), cancel_gate.clone());
         async move {
             let text = String::from_utf8_lossy(&body).into_owned();
             log.lock().unwrap().push(Seen {
@@ -564,20 +614,33 @@ async fn held() -> Held {
                 body: text.clone(),
             });
             let path = uri.path().to_string();
+            let id = path.trim_start_matches("/api/v0/searches/").to_string();
             match method.as_str() {
                 "POST" => {
                     let id = serde_json::from_str::<Value>(&text)
                         .ok()
                         .and_then(|v| v["id"].as_str().map(str::to_string))
                         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                    set.lock().unwrap().insert(id.clone());
+                    records.lock().unwrap().insert(id.clone());
+                    active.lock().unwrap().insert(id.clone());
                     made.lock().unwrap().push(id.clone());
                     let _ = gate.wait_for(|open| *open).await;
                     json_answer(json!({ "id": id }))
                 }
+                "PUT" => {
+                    let _ = cancel_gate.wait_for(|open| *open).await;
+                    if !records.lock().unwrap().contains(&id) {
+                        return StatusCode::NOT_FOUND.into_response();
+                    }
+                    active.lock().unwrap().remove(&id);
+                    cancelled.lock().unwrap().insert(id);
+                    StatusCode::OK.into_response()
+                }
                 "DELETE" => {
-                    let id = path.trim_start_matches("/api/v0/searches/");
-                    if set.lock().unwrap().remove(id) {
+                    if !cancelled.lock().unwrap().contains(&id) {
+                        *premature.lock().unwrap() += 1;
+                    }
+                    if records.lock().unwrap().remove(&id) {
                         StatusCode::NO_CONTENT.into_response()
                     } else {
                         StatusCode::NOT_FOUND.into_response()
@@ -593,20 +656,34 @@ async fn held() -> Held {
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     Held {
         seen,
-        live,
+        records,
+        active,
+        premature,
         created,
         open,
+        cancel_open,
         port,
     }
 }
 
+async fn eventually(what: &str, mut ok: impl FnMut() -> bool) {
+    for _ in 0..300 {
+        if ok() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{what}");
+}
+
 /// Review (search-cancel-create): discarding a search whose create is still in flight must not
 /// free its slot early or abandon the create. A start/discard loop stays within
-/// `MAX_SEARCHES` creates; once slskd answers, each discarded search is deleted by its exact
-/// id without being polled, and only then is the slot free again.
+/// `MAX_SEARCHES` creates; once slskd answers, each discarded search is cancelled (`PUT`) and
+/// deleted by its exact id without being polled, so none keeps running in slskd, and only then
+/// is the slot free again.
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn a_search_discarded_during_its_create_keeps_its_slot_until_deleted(pool: PgPool) {
-    let slskd = held().await;
+    let slskd = held(false, true).await;
     let limits = SearchLimits {
         deadline: Duration::from_secs(60),
         request_timeout: Duration::from_secs(5),
@@ -631,12 +708,7 @@ async fn a_search_discarded_during_its_create_keeps_its_slot_until_deleted(pool:
         assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
         accepted += 1;
         // Its create has reached slskd and is held there.
-        for _ in 0..200 {
-            if slskd.count("POST") >= accepted {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        eventually("create sent", || slskd.count("POST") >= accepted).await;
         assert_eq!(slskd.count("POST"), accepted);
         let id = res.json::<Value>()["searchId"]
             .as_str()
@@ -655,35 +727,107 @@ async fn a_search_discarded_during_its_create_keeps_its_slot_until_deleted(pool:
     );
     assert_eq!(slskd.count("POST"), aether_net::slskd::MAX_SEARCHES);
 
-    // slskd answers: each discarded search is deleted by its exact id, never polled.
+    // slskd answers: each discarded search is cancelled, then its record deleted, by exact id.
     slskd.open.send_replace(true);
-    for _ in 0..300 {
-        if slskd.live.lock().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    eventually("records deleted", || slskd.records().is_empty()).await;
     assert!(
-        slskd.live.lock().unwrap().is_empty(),
-        "orphaned remote searches: {:?}",
-        slskd.live.lock().unwrap()
+        slskd.active().is_empty(),
+        "still running in slskd: {:?}",
+        slskd.active()
     );
-    let created = slskd.created.lock().unwrap().clone();
-    let mut deleted: Vec<String> = slskd
-        .seen
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|s| s.method == "DELETE")
-        .map(|s| s.target.trim_start_matches("/api/v0/searches/").to_string())
-        .collect();
-    deleted.sort();
-    let mut want = created.clone();
+    assert_eq!(slskd.premature(), 0, "a DELETE preceded its cancel");
+    let mut want = slskd.created.lock().unwrap().clone();
     want.sort();
-    assert_eq!(deleted, want, "each created search deleted exactly once");
+    assert_eq!(
+        slskd.targets("PUT"),
+        want,
+        "each created search cancelled once"
+    );
+    assert_eq!(
+        slskd.targets("DELETE"),
+        want,
+        "each created search deleted once"
+    );
     assert_eq!(slskd.count("GET"), 0, "a discarded search is not polled");
 
     // Only now are the slots free again.
+    let mut again = None;
+    for _ in 0..200 {
+        let res = start(&server, &user, json!({ "query": "again" })).await;
+        if res.status_code() == StatusCode::OK {
+            again = Some(res);
+            break;
+        }
+        assert_eq!(res.status_code(), StatusCode::TOO_MANY_REQUESTS);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(again.is_some(), "the slot never came back");
+}
+
+/// The residual (search-stop-cleanup): a discarded running search keeps its slot while its
+/// remote cancel is unanswered (slskd may still be running it), is deleted only after the cancel
+/// succeeds, and the cancel names only that search: the other one keeps running.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_discarded_search_keeps_its_slot_until_its_remote_cancel_is_answered(pool: PgPool) {
+    let slskd = held(true, false).await;
+    let limits = SearchLimits {
+        deadline: Duration::from_secs(60),
+        request_timeout: Duration::from_secs(5),
+        poll_interval: Duration::from_millis(20),
+        cleanup_timeout: Duration::from_secs(5),
+        ..SearchLimits::default()
+    };
+    let (server, admin, user) = setup(pool, true, limits).await;
+    configure(
+        &server,
+        &admin,
+        json!({ "soulseekEnabled": true, "slskdUrl": slskd.url() }),
+    )
+    .await;
+    let mut ids = Vec::new();
+    for _ in 0..aether_net::slskd::MAX_SEARCHES {
+        let res = start(&server, &user, json!({ "query": "q" })).await;
+        assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
+        ids.push(
+            res.json::<Value>()["searchId"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
+    }
+    eventually("both polling", || slskd.count("GET") >= 2).await;
+    assert_eq!(
+        delete(&server, &user, &ids[0]).await.status_code(),
+        StatusCode::OK
+    );
+    eventually("cancel sent", || slskd.count("PUT") == 1).await;
+    // The cancel is held: the slot stays taken and the record is not deleted yet.
+    for _ in 0..10 {
+        let res = start(&server, &user, json!({ "query": "x" })).await;
+        assert_eq!(res.status_code(), StatusCode::TOO_MANY_REQUESTS);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        slskd.count("DELETE"),
+        0,
+        "deleted before its cancel answered"
+    );
+    assert_eq!(slskd.active().len(), 2);
+
+    slskd.cancel_open.send_replace(true);
+    eventually("record deleted", || slskd.count("DELETE") == 1).await;
+    let created = slskd.created.lock().unwrap().clone();
+    let first = &slskd.targets("PUT")[0];
+    assert!(created.contains(first));
+    assert_eq!(slskd.targets("DELETE"), std::slice::from_ref(first));
+    assert_eq!(slskd.premature(), 0);
+    let other: Vec<String> = created.into_iter().filter(|c| c != first).collect();
+    assert_eq!(
+        slskd.active(),
+        other,
+        "only the discarded search was cancelled"
+    );
+    assert_eq!(slskd.records(), other);
     let mut again = None;
     for _ in 0..200 {
         let res = start(&server, &user, json!({ "query": "again" })).await;
