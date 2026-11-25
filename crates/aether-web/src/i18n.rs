@@ -384,14 +384,14 @@ catalogue! {
     NetworkTestNotSignedIn => ("Connection check: not signed in to Soulseek. Current connection state is shown above.", "Wynik sprawdzenia: brak zalogowania do Soulseek. Aktualny stan połączenia jest widoczny powyżej."),
     AccountSaveFirst => ("Save your Soulseek username and password before connecting.", "Najpierw zapisz login i hasło do Soulseek, potem kliknij Połącz."),
     NetworkConnectRequested => (
-        "Connect requested. slskd is connecting; check the status in a moment.",
-        "Zlecono połączenie. slskd się łączy; sprawdź stan za chwilę.",
+        "Connect requested. Status updates automatically.",
+                "Zlecono połączenie. Stan odświeża się automatycznie.",
     ),
     NetworkRestartRequested => (
         "slskd restarted its connection attempt.",
         "slskd rozpoczął próbę połączenia od nowa.",
     ),
-    NetworkDisconnectRequested => ("Disconnected from Soulseek.", "Rozłączono z Soulseek."),
+    NetworkDisconnectRequested => ("Disconnect requested. Status updates automatically.", "Zlecono rozłączenie. Stan odświeża się automatycznie."),
     NetworkStale => (
         "The slskd settings changed, so nothing was sent. The status was read again.",
         "Ustawienia slskd się zmieniły, więc nic nie wysłano. Stan odczytano ponownie.",
