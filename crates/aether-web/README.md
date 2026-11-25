@@ -64,6 +64,10 @@ next rebrand stage (`docs/superpowers/plans/2026-11-23-aether-rebrand.md`).
   explicit dismissal; lists never contain it and it is never persisted. Copy selects the read-only
   field and uses the browser's copy command (also on HTTP); a denied copy offers manual selection.
   This is a aether-only Settings extension, not a claim of upstream visual parity.
+- Settings › Soulseek (via slskd) (M7 Task 5a, D-302) appears, and requests `/api/system-settings`, only
+  for an admin on the main profile. It edits the enable switch, origin URL and a write-only API key (blank
+  keeps it, an explicit Remove toggle clears it), re-reads the stored state after every save for the
+  saved-key indicator and tests the edited address with only a freshly typed key. slskd mode only.
 - A successful switch pauses audio, retires outstanding API work, replaces both stored credentials
   in one serialized `aether-web.session` record (`token`, `refresh`, `generation`) and replaces the document at `/`. This deliberately discards the
   old queue, podcast marks, search/form state, Resources and timers rather than reusing profile caches.
@@ -181,7 +185,7 @@ token: `localStorage` record `aether-web.session` (the legacy Next.js app uses `
   edits). Every track list (tracks, search, playlist) has a "＋ Playlist" picker (`tracklist.rs`); adding a
   track that is already there answers 200 with `duplicated`, shown as "Already in <name>". Reordering and
   hidden playlists are not in the UI (the detail page can toggle public/private).
-- **Settings** (`pages/settings.rs`, `pages/settings/{profiles,apps}.rs`): username and role from
+- **Settings** (`pages/settings.rs`, `pages/settings/{profiles,apps,soulseek}.rs`): username and role from
   `GET /auth/me`, main-only password/profile management, the per-profile podcast AI preference and
   current-profile app tokens (M-PROF, described above). Password changes revoke old tokens and return
   a new pair, which replaces the stored session; the audio element of a track that is already playing
