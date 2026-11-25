@@ -3,11 +3,12 @@
 //!
 //! D-306: the section leads with the Soulseek network state and Connect/Disconnect
 //! (`soulseek_network.rs`); the engine address and API key below are the advanced part, folded
-//! away once slskd is set up. Nothing here edits the Soulseek account.
+//! away once slskd is set up. The Soulseek account form (`soulseek_account.rs`, D-307) sits between them.
 //!
 //! The typed API key stays in this section's memory: a password field, never put into storage, a URL,
 //! a toast or a log. After a save the stored state is read back, because the server may have removed
 //! the old key (a different address without a fresh key) and its POST reply does not say so.
+use super::soulseek_account::{self as account, AccountCard};
 use super::soulseek_network::{self as network, NetCard};
 use super::{BUTTON, FIELD, message_view};
 use crate::api::system_settings::{self as api, SlskdForm, SlskdSaved};
@@ -46,6 +47,8 @@ struct State {
     done: Value<Option<Msg>>,
     /// The network card above the form: re-read after a save (the generation may have changed).
     net: NetCard,
+    /// The account card (D-307): re-read after a save too (editability follows the address/key).
+    account: AccountCard,
 }
 
 impl State {
@@ -86,6 +89,7 @@ impl State {
 }
 
 fn render(ctx: &Ctx) -> DomNode {
+    let net = NetCard::new(ctx);
     let s = State {
         saved: Value::new(None),
         load_error: Value::new(None),
@@ -96,7 +100,8 @@ fn render(ctx: &Ctx) -> DomNode {
         busy: Value::new(true),
         error: Value::new(None),
         done: Value::new(None),
-        net: NetCard::new(ctx),
+        account: AccountCard::new(ctx, &net),
+        net,
     };
     if get_driver().is_browser() {
         get_driver().spawn(bind!(ctx, s, async move {
@@ -123,6 +128,7 @@ fn render(ctx: &Ctx) -> DomNode {
         <h2 class="text-lg font-bold text-white">{ctx.prefs.text(Msg::SectionSoulseek)}</h2>
         <p class="text-sm text-[var(--text-muted)]">{ctx.prefs.text(Msg::SoulseekIntro)}</p>
         {network::card(&s.net)}
+        {account::card(&s.account)}
         <details id="slskd-advanced" class="space-y-3" open={open}>
             <summary class="text-sm text-brand cursor-pointer">{ctx.prefs.text(Msg::SlskdAdvanced)}</summary>
             <div class="space-y-3 pt-3">{body}{done}{message_view(ctx, s.error.clone())}</div>
@@ -170,6 +176,7 @@ fn form(ctx: &Ctx, s: &State, saved: &SlskdSaved) -> DomNode {
                     s.done.set(Some(Msg::SoulseekSaved));
                     // A save never connects; it may change what the status reads (and its generation).
                     s.net.refresh().await;
+                    s.account.refresh().await;
                 }
                 // The server's message as received; the typed key stays for a corrected retry.
                 Err(err) => s.error.set(Some(UiError::Server(err.message))),

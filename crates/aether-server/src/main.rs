@@ -331,7 +331,9 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     }
-    let state = state.with_slskd_downloads(downloads_registered);
+    let state = state
+        .with_slskd_downloads(downloads_registered)
+        .with_slskd_managed(config.slskd_managed.clone());
     if downloads_registered {
         // Stopped by the shutdown token.
         aether_server::jobs::spawn_slskd_settler(pool.clone(), shutdown.clone());

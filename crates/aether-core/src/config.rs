@@ -69,6 +69,9 @@ pub struct Config {
     /// `AETHER_SLSKD_COMPLETED_DIR`: absolute directory where slskd completes downloads, laid out as
     /// `<dir>/<batch uuid>/<file>`. Unset: no download worker is registered (never inferred from `MUSIC_PATH`).
     pub slskd_completed_dir: Option<PathBuf>,
+    /// `AETHER_SLSKD_MANAGED_CONFIG` + `AETHER_SLSKD_MANAGED_ORIGIN` (D-307): the local slskd whose
+    /// Soulseek account Aether may edit. Deployment only, never settable through the API.
+    pub slskd_managed: Option<SlskdManaged>,
     /// `ACOUSTID_DISABLED=true` (any case): no AcoustID rung, `fpcalc: false` (upstream's name).
     pub acoustid_disabled: bool,
     /// `ACOUSTID_CLIENT_KEY`: the AcoustID client key after the stored setting (spec §8.4). A
@@ -243,6 +246,7 @@ impl std::fmt::Debug for Config {
             .field("vibe_asset_dir", &self.vibe_asset_dir)
             .field("vibe_exact_max", &self.vibe_exact_max)
             .field("slskd_completed_dir", &self.slskd_completed_dir)
+            .field("slskd_managed", &self.slskd_managed)
             .field("acoustid_disabled", &self.acoustid_disabled)
             .field("acoustid_client_key", &hidden(&self.acoustid_client_key))
             .field("fanart_api_key", &hidden(&self.fanart_api_key))
@@ -284,6 +288,71 @@ pub enum WatchMode {
     Poll,
     /// No watching.
     Off,
+}
+
+/// The Aether-managed local slskd (D-307): its configuration file and the one origin it answers
+/// on. Account editing is possible only while the stored slskd address is exactly this origin and
+/// the stored key is one of the file's own API keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlskdManaged {
+    /// Absolute path of the slskd configuration file (Aether's JSON form).
+    pub config_file: PathBuf,
+    /// `http://<loopback IP literal>:<port>`, canonical: no name to resolve, no path.
+    pub origin: String,
+}
+
+/// `http://<loopback IP literal>:<port>` exactly as its canonical form prints it, or `None`.
+fn managed_origin(raw: &str) -> Option<String> {
+    use std::net::IpAddr;
+    let rest = raw.strip_prefix("http://")?;
+    let (host, port) = rest.rsplit_once(':')?;
+    let ip: IpAddr = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .map_or_else(
+            || host.parse::<std::net::Ipv4Addr>().map(IpAddr::V4).ok(),
+            |h| h.parse::<std::net::Ipv6Addr>().ok().map(IpAddr::V6),
+        )?;
+    let port: u16 = port.parse().ok().filter(|p| *p != 0)?;
+    let canonical = match ip {
+        IpAddr::V4(v4) if v4.is_loopback() => format!("http://{v4}:{port}"),
+        IpAddr::V6(v6) if v6.is_loopback() => format!("http://[{v6}]:{port}"),
+        _ => return None,
+    };
+    (canonical == raw).then_some(canonical)
+}
+
+fn slskd_managed(
+    file: Option<String>,
+    origin: Option<String>,
+) -> Result<Option<SlskdManaged>, ConfigError> {
+    let (file, origin) = match (file, origin) {
+        (None, None) => return Ok(None),
+        (Some(file), Some(origin)) => (file, origin),
+        _ => {
+            return Err(ConfigError::Combination(
+                "AETHER_SLSKD_MANAGED_CONFIG and AETHER_SLSKD_MANAGED_ORIGIN go together".into(),
+            ));
+        }
+    };
+    if !std::path::Path::new(&file).is_absolute() {
+        return Err(ConfigError::OutOfRange {
+            name: "AETHER_SLSKD_MANAGED_CONFIG",
+            value: file,
+            allowed: "an absolute file path".into(),
+        });
+    }
+    let Some(origin) = managed_origin(&origin) else {
+        return Err(ConfigError::OutOfRange {
+            name: "AETHER_SLSKD_MANAGED_ORIGIN",
+            value: origin,
+            allowed: "http://<loopback IP>:<port>, canonical".into(),
+        });
+    };
+    Ok(Some(SlskdManaged {
+        config_file: file.into(),
+        origin,
+    }))
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -597,6 +666,10 @@ impl Config {
                 }
             },
             acoustid_disabled,
+            slskd_managed: slskd_managed(
+                value("AETHER_SLSKD_MANAGED_CONFIG"),
+                value("AETHER_SLSKD_MANAGED_ORIGIN"),
+            )?,
             acoustid_client_key: value("ACOUSTID_CLIENT_KEY"),
             fanart_api_key: value("FANART_API_KEY"),
             clap_runtime,
@@ -1175,6 +1248,92 @@ mod tests {
         assert_eq!(config.data_dir, PathBuf::from("/srv/aether"));
         assert_eq!(config.frontend_dir, Some(PathBuf::from("/srv/web")));
         assert_eq!(config.session_secret.as_deref(), Some("s3cret"));
+    }
+
+    #[test]
+    fn slskd_managed_account_needs_an_absolute_file_and_a_pinned_loopback_origin() {
+        let base = ("DATABASE_URL", "postgres://x");
+        let file = ("AETHER_SLSKD_MANAGED_CONFIG", "/srv/slskd/app/slskd.yml");
+        assert_eq!(
+            Config::from_lookup(lookup(&[base])).unwrap().slskd_managed,
+            None
+        );
+        for (origin, canonical) in [
+            ("http://127.0.0.1:5030", "http://127.0.0.1:5030"),
+            ("http://127.8.9.10:1", "http://127.8.9.10:1"),
+            ("http://[::1]:5030", "http://[::1]:5030"),
+        ] {
+            let config = Config::from_lookup(lookup(&[
+                base,
+                file,
+                ("AETHER_SLSKD_MANAGED_ORIGIN", origin),
+            ]))
+            .unwrap();
+            assert_eq!(
+                config.slskd_managed,
+                Some(SlskdManaged {
+                    config_file: PathBuf::from("/srv/slskd/app/slskd.yml"),
+                    origin: canonical.into(),
+                }),
+                "{origin}"
+            );
+        }
+        // Only an http origin on a loopback IP literal with an explicit port, written canonically:
+        // no names (DNS), no other addresses, no path, credentials, leading zeros or default port.
+        for origin in [
+            "http://localhost:5030",
+            "http://10.0.0.2:5030",
+            "http://0.0.0.0:5030",
+            "https://127.0.0.1:5030",
+            "http://127.0.0.1",
+            "http://127.0.0.1:5030/",
+            "http://127.0.0.1:5030/api",
+            "http://u:p@127.0.0.1:5030",
+            "http://127.000.0.1:5030",
+            "http://127.0.0.1:05030",
+            "http://127.0.0.1:0",
+            "http://127.0.0.1:65536",
+            "HTTP://127.0.0.1:5030",
+            "http://[::ffff:127.0.0.1]:5030",
+            "http://[0:0:0:0:0:0:0:1]:5030",
+            "http://::1:5030",
+        ] {
+            let err = Config::from_lookup(lookup(&[
+                base,
+                file,
+                ("AETHER_SLSKD_MANAGED_ORIGIN", origin),
+            ]))
+            .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ConfigError::OutOfRange {
+                        name: "AETHER_SLSKD_MANAGED_ORIGIN",
+                        ..
+                    }
+                ),
+                "{origin}: {err:?}"
+            );
+        }
+        let origin = ("AETHER_SLSKD_MANAGED_ORIGIN", "http://127.0.0.1:5030");
+        let err = Config::from_lookup(lookup(&[
+            base,
+            ("AETHER_SLSKD_MANAGED_CONFIG", "slskd.yml"),
+            origin,
+        ]))
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            ConfigError::OutOfRange {
+                name: "AETHER_SLSKD_MANAGED_CONFIG",
+                ..
+            }
+        ));
+        // Both or neither.
+        for half in [file, origin] {
+            let err = Config::from_lookup(lookup(&[base, half])).unwrap_err();
+            assert!(matches!(err, ConfigError::Combination(_)), "{err:?}");
+        }
     }
 
     #[test]

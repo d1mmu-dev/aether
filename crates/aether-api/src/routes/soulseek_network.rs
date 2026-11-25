@@ -111,8 +111,12 @@ async fn run(state: AppState, body: &[u8], command: Command) -> Result<Response,
         .and_then(|o| o.get("generation"))
         .and_then(Value::as_i64)
         .ok_or_else(|| ApiError::BadRequest("generation is required".into()))?;
-    // One snapshot: the origin, its key and the generation they belong to.
-    let live = settings_kv::slskd_connection(&state.pool, &state.cipher).await?;
+    // One snapshot: the origin, its key and the generation they belong to, under the slskd
+    // settings lock held until the command is answered (D-307): no settings save or managed
+    // account save runs meanwhile.
+    let mut tx = state.pool.begin().await?;
+    settings_kv::lock_slskd(&mut tx).await?;
+    let live = settings_kv::slskd_connection_on(&mut tx, &state.cipher).await?;
     let Some((url, key)) = target(&live) else {
         return Ok(refusal(
             StatusCode::CONFLICT,
@@ -132,6 +136,8 @@ async fn run(state: AppState, body: &[u8], command: Command) -> Result<Response,
             .into_response());
     }
     let outcome = state.net.slskd_command(&url, key.as_ref(), command).await;
+    // Nothing changed in the database; this only releases the lock.
+    let _ = tx.commit().await;
     tracing::info!(?command, ?outcome, "slskd network command");
     Ok(match outcome {
         CommandOutcome::Accepted => Json(json!({ "result": "accepted" })).into_response(),

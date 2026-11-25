@@ -136,7 +136,11 @@ fn status(read: StatusRead) -> NetworkStatus {
 
 #[tokio::test]
 async fn logged_in_state_names_the_account_and_reads_only_application() {
-    let s = stub(answer(200, state("Connected, LoggedIn", Some("aether-user"), false, false))).await;
+    let s = stub(answer(
+        200,
+        state("Connected, LoggedIn", Some("aether-user"), false, false),
+    ))
+    .await;
     let got = status(read_status(&s.url(), Some(&key("k-1")), false, T).await);
     assert_eq!(got.state, NetworkState::LoggedIn);
     assert_eq!(got.username.as_deref(), Some("aether-user"));
@@ -190,13 +194,21 @@ async fn pending_reconnect_and_missing_parts_are_read_conservatively() {
 async fn an_unusable_account_name_is_left_out() {
     let long = "n".repeat(MAX_USERNAME_BYTES + 1);
     for bad in ["", "   ", "a\u{7}b", "line\nbreak", long.as_str()] {
-        let s = stub(answer(200, state("Connected, LoggedIn", Some(bad), false, false))).await;
+        let s = stub(answer(
+            200,
+            state("Connected, LoggedIn", Some(bad), false, false),
+        ))
+        .await;
         let got = status(read_status(&s.url(), None, false, T).await);
         assert_eq!(got.state, NetworkState::LoggedIn);
         assert_eq!(got.username, None, "{bad:?}");
     }
     let edge = "ż".repeat(MAX_USERNAME_BYTES / 2);
-    let s = stub(answer(200, state("Connected, LoggedIn", Some(&edge), false, false))).await;
+    let s = stub(answer(
+        200,
+        state("Connected, LoggedIn", Some(&edge), false, false),
+    ))
+    .await;
     assert_eq!(
         status(read_status(&s.url(), None, false, T).await).username,
         Some(edge)

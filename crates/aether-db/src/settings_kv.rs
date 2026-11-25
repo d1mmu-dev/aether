@@ -318,9 +318,7 @@ pub async fn save_slskd(
     key: KeyChange,
 ) -> sqlx::Result<()> {
     let mut tx = pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(7003, hashtext('settings_kv:slskd'))")
-        .execute(&mut *tx)
-        .await?;
+    lock_slskd(&mut tx).await?;
     let current: Option<String> =
         sqlx::query_scalar("SELECT value #>> '{}' FROM settings_kv WHERE key = $1")
             .bind(Key::SlskdUrl.name())
@@ -397,7 +395,34 @@ impl std::fmt::Debug for SlskdConnection {
     }
 }
 
+/// Takes the slskd settings lock (advisory, transaction-scoped: `7003`,
+/// `hashtext('settings_kv:slskd')`) on `conn`, which must be inside a transaction. [`save_slskd`]
+/// takes it first thing; the managed account save and the network commands hold it for their
+/// whole operation (D-307), so the origin, key and generation they act on cannot change under
+/// them, and they never run alongside each other.
+pub async fn lock_slskd(conn: &mut sqlx::PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(7003, hashtext('settings_kv:slskd'))")
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+/// [`slskd_connection`] read on `conn`, e.g. inside the transaction that holds [`lock_slskd`].
+pub async fn slskd_connection_on(
+    conn: &mut sqlx::PgConnection,
+    cipher: &Cipher,
+) -> sqlx::Result<SlskdConnection> {
+    read_slskd_connection(conn, cipher).await
+}
+
 pub async fn slskd_connection(pool: &PgPool, cipher: &Cipher) -> sqlx::Result<SlskdConnection> {
+    read_slskd_connection(pool, cipher).await
+}
+
+async fn read_slskd_connection(
+    db: impl sqlx::PgExecutor<'_>,
+    cipher: &Cipher,
+) -> sqlx::Result<SlskdConnection> {
     // One statement, one snapshot: the URL, key and generation belong together.
     let rows: Vec<(String, Option<Value>, Option<Vec<u8>>)> =
         sqlx::query_as("SELECT key, value, secret_enc FROM settings_kv WHERE key = ANY($1)")
@@ -407,7 +432,7 @@ pub async fn slskd_connection(pool: &PgPool, cipher: &Cipher) -> sqlx::Result<Sl
                 Key::SlskdApiKey.name(),
                 SLSKD_GENERATION,
             ])
-            .fetch_all(pool)
+            .fetch_all(db)
             .await?;
     let mut out = SlskdConnection {
         enabled: false,

@@ -120,10 +120,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
 /// The admin's page: the capability decides whether search exists; the list is always shown.
 fn admin(ctx: &Ctx) -> DomNode {
     let page = Page::new(ctx);
-    let readiness = load(bind!(
-        ctx,
-        async move { api::readiness(&ctx.client).await }
-    ));
+    let readiness = load(bind!(ctx, async move { api::readiness(&ctx.client).await }));
     let search = readiness.render_value(bind!(page, |state: Resource<Rc<Readiness>>| {
         match state {
             Resource::Ready(r) => match r.as_ref() {

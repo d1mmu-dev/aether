@@ -5,6 +5,7 @@ mod appearance;
 mod apps;
 mod profiles;
 mod soulseek;
+mod soulseek_account;
 mod soulseek_network;
 
 const FIELD: &str = "w-full bg-white/5 text-white text-sm px-3 py-2 rounded-lg border border-white/10 outline-none focus:ring-2 focus:ring-brand/30 disabled:opacity-50";
@@ -372,6 +373,10 @@ mod tests {
             (
                 "settings/soulseek_network.rs",
                 include_str!("settings/soulseek_network.rs"),
+            ),
+            (
+                "settings/soulseek_account.rs",
+                include_str!("settings/soulseek_account.rs"),
             ),
         ] {
             let view = src.split("#[cfg(test)]").next().unwrap();

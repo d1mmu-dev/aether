@@ -230,7 +230,10 @@ async fn only_the_admins_main_profile_reads_or_commands_the_network(pool: PgPool
     let standard = sibling_token(&env, ProfileKind::Standard).await;
     let kids = sibling_token(&env, ProfileKind::Kids).await;
     for token in [&env.member, &standard, &kids] {
-        assert_eq!(status(&env, token).await.status_code(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            status(&env, token).await.status_code(),
+            StatusCode::FORBIDDEN
+        );
         for which in ["connect", "disconnect"] {
             let res = command(&env, token, which, json!({ "generation": generation })).await;
             assert_eq!(res.status_code(), StatusCode::FORBIDDEN, "{which}");
@@ -276,7 +279,11 @@ async fn saving_settings_never_connects(pool: PgPool) {
     let env = setup(pool, true).await;
     configure(&env, &s.url(), Some("adm-key")).await;
     save(&env, json!({ "soulseekEnabled": true })).await;
-    assert!(s.seen().is_empty(), "a save contacted slskd: {:?}", s.seen());
+    assert!(
+        s.seen().is_empty(),
+        "a save contacted slskd: {:?}",
+        s.seen()
+    );
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
@@ -284,7 +291,10 @@ async fn status_is_sanitized_and_names_only_the_logged_in_account(pool: PgPool) 
     let s = stub().await;
     let env = setup(pool, true).await;
     configure(&env, &s.url(), Some("adm-key")).await;
-    s.set_state(200, app_state("Connected, LoggedIn", Some("my-soulseek"), false));
+    s.set_state(
+        200,
+        app_state("Connected, LoggedIn", Some("my-soulseek"), false),
+    );
     let body = status_ok(&env).await;
     assert_eq!(body["configured"], true);
     assert_eq!(body["reachable"], true);
@@ -364,7 +374,13 @@ async fn refusals_are_reported_with_fixed_codes(pool: PgPool) {
         (500, "unexpected"),
     ] {
         s.set_command(code);
-        let res = command(&env, &env.admin, "connect", json!({ "generation": generation })).await;
+        let res = command(
+            &env,
+            &env.admin,
+            "connect",
+            json!({ "generation": generation }),
+        )
+        .await;
         assert_eq!(res.status_code(), StatusCode::BAD_GATEWAY, "{}", res.text());
         let body: Value = res.json();
         assert_eq!(body["code"], want);
@@ -397,7 +413,10 @@ async fn a_stale_generation_sends_nothing_and_a_new_origin_never_gets_the_old_ke
     assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
     let seen = b.seen();
     assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].api_key, None, "the old key followed the new address");
+    assert_eq!(
+        seen[0].api_key, None,
+        "the old key followed the new address"
+    );
     assert!(a.seen().is_empty());
 }
 
@@ -407,7 +426,12 @@ async fn a_body_without_a_generation_is_refused_before_sending(pool: PgPool) {
     let env = setup(pool, true).await;
     configure(&env, &s.url(), Some("adm-key")).await;
     s.seen.lock().unwrap().clear();
-    for body in [json!({}), json!({ "generation": "1" }), json!([1]), json!({ "generation": null })] {
+    for body in [
+        json!({}),
+        json!({ "generation": "1" }),
+        json!([1]),
+        json!({ "generation": null }),
+    ] {
         let res = command(&env, &env.admin, "connect", body.clone()).await;
         assert_eq!(res.status_code(), StatusCode::BAD_REQUEST, "{body}");
     }
@@ -439,8 +463,19 @@ async fn a_lost_answer_is_unknown_sent_once_and_changes_no_settings(pool: PgPool
     .unwrap();
     let before = settings_rows(&pool).await;
     let started = std::time::Instant::now();
-    let res = command(&env, &env.admin, "connect", json!({ "generation": generation })).await;
-    assert_eq!(res.status_code(), StatusCode::GATEWAY_TIMEOUT, "{}", res.text());
+    let res = command(
+        &env,
+        &env.admin,
+        "connect",
+        json!({ "generation": generation }),
+    )
+    .await;
+    assert_eq!(
+        res.status_code(),
+        StatusCode::GATEWAY_TIMEOUT,
+        "{}",
+        res.text()
+    );
     assert_eq!(res.json::<Value>()["code"], "unknownOutcome");
     assert!(started.elapsed() < Duration::from_secs(30));
     tokio::time::sleep(Duration::from_millis(300)).await;

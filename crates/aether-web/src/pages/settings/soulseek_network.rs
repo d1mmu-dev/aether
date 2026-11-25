@@ -1,6 +1,6 @@
 //! The normal Soulseek view of the settings section (M7, D-306): the network state slskd reports,
-//! explicit Connect/Disconnect, and plain notes on where the Soulseek account and the downloaded
-//! files live. The engine address and API key are the advanced part (`soulseek.rs`).
+//! explicit Connect/Disconnect, and a plain note on where the downloaded files live. The account
+//! form below it is `soulseek_account.rs` (D-307). The engine address and API key are the advanced part (`soulseek.rs`).
 //!
 //! Nothing connects on its own: the state is read when the section opens, after a command or a save,
 //! and when the administrator asks. A command is sent once with the settings generation last read; a
@@ -64,10 +64,14 @@ impl NetCard {
         self.busy.set(false);
     }
 
+    /// The last status read, for the account card (it may only be saved while disconnected).
+    pub(super) fn view(&self) -> Value<Option<Network>> {
+        self.view.clone()
+    }
+
     /// Whether the section has read a status saying slskd is not set up yet.
     pub(super) fn unconfigured(&self) -> Computed<bool> {
-        self.view
-            .map(|v| v.as_ref().is_some_and(|v| !v.configured))
+        self.view.map(|v| v.as_ref().is_some_and(|v| !v.configured))
     }
 
     fn send(&self, which: Command) {
@@ -97,7 +101,8 @@ impl NetCard {
                 Ok(Outcome::Restarted) => card.done.set(Some(Msg::NetworkRestartRequested)),
                 Ok(Outcome::Stale) => card.error.set(Some(UiError::Msg(Msg::NetworkStale))),
                 Ok(Outcome::Unknown) => {
-                    card.error.set(Some(UiError::Msg(Msg::NetworkUnknownOutcome)));
+                    card.error
+                        .set(Some(UiError::Msg(Msg::NetworkUnknownOutcome)));
                 }
                 Ok(Outcome::Refused(msg)) => card.error.set(Some(UiError::Msg(msg))),
                 Err(err) => card.error.set(Some(UiError::Server(err.message))),
@@ -153,7 +158,9 @@ pub(super) fn card(card: &NetCard) -> DomNode {
             })),
         }
     }));
-    let ready = card.view.map(|v| v.as_ref().is_some_and(|v| v.search_ready));
+    let ready = card
+        .view
+        .map(|v| v.as_ref().is_some_and(|v| v.search_ready));
     let dot = ready.map(|on| {
         format!(
             "inline-block h-2.5 w-2.5 rounded-full {}",
@@ -196,10 +203,6 @@ pub(super) fn card(card: &NetCard) -> DomNode {
                 <button type="button" class={BUTTON} on_click={refresh} disabled={flag(card.busy.to_computed())}>{ctx.prefs.text(Msg::NetworkRefresh)}</button>
             </div>
             {done}{super::message_view(ctx, card.error.clone())}
-            <div class="border-t border-white/10 pt-3 space-y-1">
-                <h4 class="text-sm font-medium text-white">{ctx.prefs.text(Msg::NetworkAccountHeading)}</h4>
-                <p id="soulseek-account-note" class="text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::NetworkAccountNote)}</p>
-            </div>
             <p id="soulseek-mount-note" class="text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::NetworkMountNote)}</p>
         </div>
     }

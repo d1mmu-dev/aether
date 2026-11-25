@@ -82,6 +82,7 @@ fn config(frontend: Option<&Path>) -> Config {
         vibe_asset_dir: None,
         vibe_exact_max: aether_core::config::DEFAULT_VIBE_EXACT_MAX,
         slskd_completed_dir: None,
+        slskd_managed: None,
         acoustid_disabled: false,
         acoustid_client_key: None,
         fanart_api_key: None,

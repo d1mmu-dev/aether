@@ -104,7 +104,9 @@ pub fn can_connect(n: &Network) -> bool {
 
 /// Disconnect is offered while slskd answers and is connected, on its way, or retrying.
 pub fn can_disconnect(n: &Network) -> bool {
-    n.configured && n.reachable && (n.retrying || !matches!(n.state.as_deref(), None | Some("disconnected")))
+    n.configured
+        && n.reachable
+        && (n.retrying || !matches!(n.state.as_deref(), None | Some("disconnected")))
 }
 
 /// Reads a command answer: success, a coded refusal, or the server's error as received.
@@ -158,7 +160,11 @@ pub async fn status(client: &ApiClient) -> Result<Network, ApiError> {
 }
 
 /// Sends one command; never repeated here.
-pub async fn command(client: &ApiClient, which: Command, generation: i64) -> Result<Outcome, ApiError> {
+pub async fn command(
+    client: &ApiClient,
+    which: Command,
+    generation: i64,
+) -> Result<Outcome, ApiError> {
     client
         .post_with(which.path(), &command_body(generation), decode_command)
         .await
@@ -191,12 +197,18 @@ mod tests {
         let mut n = net(json!({"configured": true, "reachable": true, "state": "disconnected"}));
         assert!(can_connect(&n) && !can_disconnect(&n));
         n.retrying = true;
-        assert!(can_connect(&n) && can_disconnect(&n), "a retrying watchdog can be stopped");
+        assert!(
+            can_connect(&n) && can_disconnect(&n),
+            "a retrying watchdog can be stopped"
+        );
         n.state = Some("loggedIn".into());
         assert!(!can_connect(&n) && can_disconnect(&n));
         n.state = Some("connected".into());
         n.retrying = false;
-        assert!(can_connect(&n) && can_disconnect(&n), "connected but not signed in");
+        assert!(
+            can_connect(&n) && can_disconnect(&n),
+            "connected but not signed in"
+        );
         // Unknown state (slskd did not answer) or not configured: no command is offered.
         for n in [
             net(json!({"configured": true, "reachable": false, "problem": "noAnswer"})),
@@ -208,14 +220,27 @@ mod tests {
 
     #[test]
     fn command_answers_map_to_outcomes() {
-        assert_eq!(command_outcome(200, json!({"result": "accepted"})).unwrap(), Outcome::Accepted);
-        assert_eq!(command_outcome(200, json!({"result": "restarted"})).unwrap(), Outcome::Restarted);
+        assert_eq!(
+            command_outcome(200, json!({"result": "accepted"})).unwrap(),
+            Outcome::Accepted
+        );
+        assert_eq!(
+            command_outcome(200, json!({"result": "restarted"})).unwrap(),
+            Outcome::Restarted
+        );
         assert!(command_outcome(200, json!({})).is_err());
         assert_eq!(
-            command_outcome(409, json!({"code": "staleSettings", "error": "x", "generation": 5})).unwrap(),
+            command_outcome(
+                409,
+                json!({"code": "staleSettings", "error": "x", "generation": 5})
+            )
+            .unwrap(),
             Outcome::Stale
         );
-        assert_eq!(command_outcome(504, json!({"code": "unknownOutcome"})).unwrap(), Outcome::Unknown);
+        assert_eq!(
+            command_outcome(504, json!({"code": "unknownOutcome"})).unwrap(),
+            Outcome::Unknown
+        );
         for (code, msg) in [
             ("adminKeyRequired", Msg::NetworkAdminKeyRequired),
             ("keyRejected", Msg::NetworkKeyRejected),
@@ -238,15 +263,28 @@ mod tests {
 
     #[test]
     fn a_call_without_any_answer_is_an_unknown_outcome() {
-        let lost = ApiError { status: None, message: "network".into() };
+        let lost = ApiError {
+            status: None,
+            message: "network".into(),
+        };
         assert_eq!(failed_command(&lost), Some(Outcome::Unknown));
-        let answered = ApiError { status: Some(500), message: "x".into() };
+        let answered = ApiError {
+            status: Some(500),
+            message: "x".into(),
+        };
         assert_eq!(failed_command(&answered), None);
     }
 
     #[test]
     fn every_state_and_problem_has_a_message_and_bodies_carry_only_the_generation() {
-        for s in ["disconnected", "connecting", "connected", "loggingIn", "loggedIn", "disconnecting"] {
+        for s in [
+            "disconnected",
+            "connecting",
+            "connected",
+            "loggingIn",
+            "loggedIn",
+            "disconnecting",
+        ] {
             assert!(state_msg(s).is_some(), "{s}");
         }
         assert_eq!(state_msg("other"), None);
@@ -255,6 +293,9 @@ mod tests {
         }
         assert_eq!(command_body(7), json!({"generation": 7}));
         assert_eq!(Command::Connect.path(), "/api/soulseek/network/connect");
-        assert_eq!(Command::Disconnect.path(), "/api/soulseek/network/disconnect");
+        assert_eq!(
+            Command::Disconnect.path(),
+            "/api/soulseek/network/disconnect"
+        );
     }
 }

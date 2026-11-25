@@ -179,7 +179,9 @@ impl WireState {
             state,
             username,
             retrying: watchdog.as_ref().is_some_and(|w| w.is_enabled),
-            attempting: watchdog.as_ref().is_some_and(|w| w.is_attempting_connection),
+            attempting: watchdog
+                .as_ref()
+                .is_some_and(|w| w.is_attempting_connection),
             pending_reconnect: self.pending_reconnect,
         }
     }

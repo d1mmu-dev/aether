@@ -397,9 +397,117 @@ catalogue! {
         "Brak odpowiedzi: polecenie mogło, ale nie musiało zadziałać. Nie powtórzono go; stan odczytano ponownie.",
     ),
     NetworkAccountHeading => ("Soulseek account", "Konto Soulseek"),
-    NetworkAccountNote => (
-        "Aether cannot set the Soulseek username and password yet. slskd reads them from its own configuration (its settings file or environment); set them there, then use Connect. Account settings inside Aether are planned.",
-        "Aether nie umie jeszcze ustawić nazwy użytkownika i hasła Soulseek. slskd odczytuje je z własnej konfiguracji (pliku ustawień lub zmiennych środowiskowych); ustaw je tam, a potem użyj Połącz. Ustawienia konta w Aether są planowane.",
+    // settings: the managed Soulseek account (D-307)
+    AccountIntro => (
+        "Your Soulseek network login. Aether writes it into the configuration of the slskd engine it manages; slskd uses it at the next Connect. Saving never connects.",
+        "Twój login do sieci Soulseek. Aether zapisuje go w konfiguracji zarządzanego silnika slskd; slskd użyje go przy następnym połączeniu. Zapis nigdy nie łączy.",
+    ),
+    AccountUsernameLabel => ("Soulseek username", "Nazwa użytkownika Soulseek"),
+    AccountPasswordLabel => ("Soulseek password", "Hasło Soulseek"),
+    AccountPasswordKeepPlaceholder => (
+        "Leave blank to keep the saved password",
+        "Zostaw puste, aby zachować zapisane hasło",
+    ),
+    AccountPasswordNewPlaceholder => ("Password", "Hasło"),
+    AccountPasswordSaved => ("A password is saved.", "Hasło jest zapisane."),
+    AccountNoPassword => ("No password is saved yet.", "Nie zapisano jeszcze hasła."),
+    AccountSave => ("Save account", "Zapisz konto"),
+    AccountExternal => (
+        "This slskd is not the engine Aether manages. Set its Soulseek account in that slskd's own configuration, then use Connect here.",
+        "Ten slskd nie jest silnikiem zarządzanym przez Aether. Ustaw jego konto Soulseek we własnej konfiguracji tego slskd, a potem użyj tutaj Połącz.",
+    ),
+    AccountKeyNotInFile => (
+        "The stored slskd API key does not belong to the managed engine, so its account cannot be edited here.",
+        "Zapisany klucz API slskd nie należy do zarządzanego silnika, więc jego konta nie można tu edytować.",
+    ),
+    AccountFileUnavailable => (
+        "The managed slskd configuration file cannot be opened.",
+        "Nie można otworzyć pliku konfiguracji zarządzanego slskd.",
+    ),
+    AccountFileUnsafe => (
+        "The managed slskd configuration file has unsafe ownership, permissions or links.",
+        "Plik konfiguracji zarządzanego slskd ma niebezpiecznego właściciela, uprawnienia lub dowiązania.",
+    ),
+    AccountFileFormat => (
+        "The managed slskd configuration is not in Aether's format; edit it manually.",
+        "Konfiguracja zarządzanego slskd nie jest w formacie Aether; edytuj ją ręcznie.",
+    ),
+    AccountUnsupported => (
+        "This server cannot edit the slskd configuration safely.",
+        "Ten serwer nie może bezpiecznie edytować konfiguracji slskd.",
+    ),
+    AccountDebugOn => (
+        "slskd runs in debug mode, which would write the password to its log. Turn debug off first.",
+        "slskd działa w trybie debug, który zapisałby hasło w logu. Najpierw wyłącz debug.",
+    ),
+    AccountConfigWatchOff => (
+        "slskd does not watch its configuration file, so a change would not apply.",
+        "slskd nie obserwuje swojego pliku konfiguracji, więc zmiana by nie zadziałała.",
+    ),
+    AccountOverriddenRefused => (
+        "Another slskd setting (environment or command line) overrides the account in its configuration file.",
+        "Inne ustawienie slskd (zmienna środowiskowa lub wiersz poleceń) nadpisuje konto z pliku konfiguracji.",
+    ),
+    AccountDisconnectFirst => (
+        "Disconnect from Soulseek before changing the account.",
+        "Przed zmianą konta rozłącz się z Soulseek.",
+    ),
+    AccountConflict => (
+        "The slskd configuration changed meanwhile, so nothing was replaced. Try again.",
+        "Konfiguracja slskd zmieniła się w międzyczasie, więc niczego nie zastąpiono. Spróbuj ponownie.",
+    ),
+    AccountForeignBackup => (
+        "Another file holds the backup name next to the slskd configuration; nothing was written.",
+        "Nazwę kopii zapasowej obok konfiguracji slskd zajmuje inny plik; niczego nie zapisano.",
+    ),
+    AccountPasswordRequired => (
+        "A new username needs its password.",
+        "Nowa nazwa użytkownika wymaga hasła.",
+    ),
+    AccountInvalidUsername => (
+        "The username must be 1–64 bytes, without control characters or spaces at either end.",
+        "Nazwa użytkownika musi mieć 1–64 bajty, bez znaków sterujących i spacji na początku lub końcu.",
+    ),
+    AccountInvalidPassword => (
+        "The password must be 1–256 bytes, without control characters.",
+        "Hasło musi mieć 1–256 bajtów, bez znaków sterujących.",
+    ),
+    AccountAdminKeyRequired => (
+        "slskd refused: reading its settings needs an slskd API key with the administrator role.",
+        "slskd odmówił: odczyt jego ustawień wymaga klucza API slskd z rolą administratora.",
+    ),
+    AccountSavedUsernameShown => (
+        "Saved to the slskd configuration. slskd shows the new username; the password is checked when you Connect.",
+        "Zapisano w konfiguracji slskd. slskd pokazuje nową nazwę użytkownika; hasło zostanie sprawdzone przy połączeniu.",
+    ),
+    AccountSavedPasswordAtConnect => (
+        "Saved to the slskd configuration. The password is checked when you Connect.",
+        "Zapisano w konfiguracji slskd. Hasło zostanie sprawdzone przy połączeniu.",
+    ),
+    AccountSavedNotLoaded => (
+        "Saved to the slskd configuration, but slskd has not shown the change yet. Check the account again before connecting.",
+        "Zapisano w konfiguracji slskd, ale slskd jeszcze nie pokazuje zmiany. Przed połączeniem sprawdź konto ponownie.",
+    ),
+    AccountSavedOverridden => (
+        "Saved to the slskd configuration, but another slskd setting overrides the username. Check slskd's environment or command line.",
+        "Zapisano w konfiguracji slskd, ale inne ustawienie slskd nadpisuje nazwę użytkownika. Sprawdź zmienne środowiskowe lub wiersz poleceń slskd.",
+    ),
+    AccountNotDurable => (
+        "The file was replaced but may not survive a power loss.",
+        "Plik zastąpiono, ale może nie przetrwać utraty zasilania.",
+    ),
+    AccountBusyAfterSave => (
+        "slskd started connecting right after the save.",
+        "slskd zaczął się łączyć tuż po zapisie.",
+    ),
+    AccountUnchanged => ("Nothing changed.", "Nic się nie zmieniło."),
+    AccountUnknownOutcome => (
+        "No answer: the account may or may not have been saved. It was not sent again; the account was read again.",
+        "Brak odpowiedzi: konto mogło, ale nie musiało zostać zapisane. Nie wysłano go ponownie; konto odczytano ponownie.",
+    ),
+    AccountStale => (
+        "The slskd settings changed, so nothing was saved. The account was read again.",
+        "Ustawienia slskd się zmieniły, więc niczego nie zapisano. Konto odczytano ponownie.",
     ),
     NetworkMountNote => (
         "Finished downloads are imported from slskd's completed-downloads folder, which this server must be able to read. For an slskd on another machine that means a shared folder mounted here; its web address alone is not enough.",

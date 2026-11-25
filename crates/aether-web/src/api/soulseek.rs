@@ -598,12 +598,21 @@ mod tests {
             search_ready: ready,
             ..Network::default()
         };
-        assert_eq!(readiness_of(on, Some(net(true, "loggedIn"))), Readiness::Ready);
-        for n in [net(false, "connected"), net(false, "disconnected"), Network::default()] {
+        assert_eq!(
+            readiness_of(on, Some(net(true, "loggedIn"))),
+            Readiness::Ready
+        );
+        for n in [
+            net(false, "connected"),
+            net(false, "disconnected"),
+            Network::default(),
+        ] {
             assert_eq!(readiness_of(on, Some(n.clone())), Readiness::Offline(n));
         }
-        assert_eq!(readiness_of(off, Some(net(true, "loggedIn"))), Readiness::Unavailable);
+        assert_eq!(
+            readiness_of(off, Some(net(true, "loggedIn"))),
+            Readiness::Unavailable
+        );
         assert_eq!(readiness_of(off, None), Readiness::Unavailable);
     }
-
 }
