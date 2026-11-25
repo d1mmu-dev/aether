@@ -1,4 +1,5 @@
 {
   "canAcquire": false,
+  "canAcquireSoulseek": false,
   "publicUrl": ""
 }

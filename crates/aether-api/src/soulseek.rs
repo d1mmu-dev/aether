@@ -1,6 +1,8 @@
 //! In-memory slskd search sessions (M7 Task 2, D-292). Upstream `routes/soulseek.ts`
 //! `searchSessions`: a session per search, owned by its caller (here the profile), kept for
 //! five minutes, at most fifty (the oldest evicted). Nothing is stored in the database.
+//! Project extension (D-304): a session carries a cancellation token; removing it (its owner's
+//! `DELETE`, expiry or eviction) stops the background search, whose guard deletes the remote one.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -9,6 +11,7 @@ use std::time::{Duration, Instant};
 use aether_core::profile::ProfileId;
 use aether_net::slskd::{SearchLimits, SearchResponse};
 use serde::Serialize;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// How long a session is kept (upstream `SEARCH_SESSION_TTL`).
@@ -97,6 +100,15 @@ struct Session {
     created: Instant,
     results: Vec<SearchResult>,
     complete: bool,
+    /// Stops the session's background search.
+    stop: CancellationToken,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // Removed for any reason (delete, expiry, eviction): its search has no reader left.
+        self.stop.cancel();
+    }
 }
 
 /// The process's search sessions and search bounds.
@@ -131,8 +143,10 @@ impl SlskdSearches {
     }
 
     /// A new, empty session for `profile`: expired ones are dropped, then the oldest while full.
-    pub fn open(&self, profile: ProfileId) -> Uuid {
+    /// The token is cancelled when the session goes away; the search must stop then.
+    pub fn open(&self, profile: ProfileId) -> (Uuid, CancellationToken) {
         let id = Uuid::new_v4();
+        let stop = CancellationToken::new();
         let mut sessions = self.lock();
         sessions.retain(|_, s| s.created.elapsed() <= SESSION_TTL);
         while sessions.len() >= MAX_SESSIONS {
@@ -152,9 +166,10 @@ impl SlskdSearches {
                 created: Instant::now(),
                 results: Vec::new(),
                 complete: false,
+                stop: stop.clone(),
             },
         );
-        id
+        (id, stop)
     }
 
     /// Adds results to a session still kept (an evicted one is ignored).
@@ -168,6 +183,16 @@ impl SlskdSearches {
         if let Some(s) = self.lock().get_mut(&id) {
             s.complete = true;
         }
+    }
+
+    /// Removes `profile`'s live session (stopping its search); `false` when there is none.
+    pub fn remove(&self, id: Uuid, profile: ProfileId) -> bool {
+        let mut sessions = self.lock();
+        let owned = sessions
+            .get(&id)
+            .is_some_and(|s| s.profile == profile && s.created.elapsed() <= SESSION_TTL);
+        // Dropping it under the lock is fine: `Drop` only cancels a token.
+        owned && sessions.remove(&id).is_some()
     }
 
     /// The session when it exists, has not expired and belongs to `profile`.
@@ -184,6 +209,31 @@ impl SlskdSearches {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_expiring_or_evicting_a_session_stops_its_search() {
+        let searches = SlskdSearches::default();
+        let (ana, ben) = (
+            ProfileId::new(Uuid::new_v4()),
+            ProfileId::new(Uuid::new_v4()),
+        );
+        let (id, stop) = searches.open(ana);
+        assert!(!searches.remove(id, ben), "another profile");
+        assert!(!stop.is_cancelled());
+        assert!(searches.view(id, ana).is_some());
+        assert!(searches.remove(id, ana));
+        assert!(stop.is_cancelled());
+        assert!(searches.view(id, ana).is_none());
+        assert!(!searches.remove(id, ana), "already gone");
+
+        let (_, oldest) = searches.open(ana);
+        for _ in 1..MAX_SESSIONS {
+            searches.open(ben);
+        }
+        assert!(!oldest.is_cancelled());
+        searches.open(ben);
+        assert!(oldest.is_cancelled(), "evicted");
+    }
 
     #[test]
     fn titles_follow_the_upstream_regexes() {

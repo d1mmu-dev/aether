@@ -512,6 +512,25 @@ pub async fn get_owned(
     .transpose()
 }
 
+/// The profile's newest requests, newest first, at most `limit` (clamped to 1..=50).
+pub async fn recent_owned(
+    pool: &PgPool,
+    profile: ProfileId,
+    limit: i64,
+) -> sqlx::Result<Vec<Download>> {
+    sqlx::query(&format!(
+        "SELECT {COLUMNS} FROM slskd_downloads WHERE profile_id = $1
+         ORDER BY created_at DESC, id DESC LIMIT $2"
+    ))
+    .bind(profile.into_uuid())
+    .bind(limit.clamp(1, 50))
+    .fetch_all(pool)
+    .await?
+    .iter()
+    .map(decode)
+    .collect()
+}
+
 /// The request for the worker (any owner, tombstones included).
 pub async fn load(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<Download>> {
     sqlx::query(&format!(

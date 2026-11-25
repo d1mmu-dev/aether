@@ -26,23 +26,25 @@ pub fn routes() -> Router<AppState> {
         .route("/system-settings/test-soulseek", post(test_soulseek))
 }
 
-/// The key-value state. The frontend's `getPublicConfig()` reads `canAcquire`: true only for the
-/// admin, while this process runs the download worker and slskd is enabled with an address (M7
-/// Task 4D); everyone else, and every process without a worker, gets `false`.
-/// `AETHER_PUBLIC_URL`, empty when unset (D-096).
+/// `AETHER_PUBLIC_URL` (empty when unset, D-096) and the acquisition capabilities. The general
+/// `canAcquire` (upstream's flag for every acquisition flow) stays false: only Soulseek downloads
+/// exist here. `canAcquireSoulseek` (D-304) is true only for the admin on the main profile while
+/// this process runs the download worker and slskd is enabled with an address (M7 Task 4D).
 async fn public_config(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<Value>, ApiError> {
-    let can_acquire = if state.slskd_downloads && user.is_admin() {
+    let soulseek = if state.slskd_downloads && user.is_admin() {
         let live = aether_db::settings_kv::slskd_connection(&state.pool, &state.cipher).await?;
         live.enabled && live.url.is_some()
     } else {
         false
     };
-    Ok(Json(
-        json!({ "publicUrl": state.public_url.as_deref().unwrap_or(""), "canAcquire": can_acquire }),
-    ))
+    Ok(Json(json!({
+        "publicUrl": state.public_url.as_deref().unwrap_or(""),
+        "canAcquire": false,
+        "canAcquireSoulseek": soulseek,
+    })))
 }
 
 fn body(settings: SystemSettings) -> Json<Value> {

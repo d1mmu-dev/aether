@@ -426,3 +426,95 @@ async fn search_without_an_outbound_client_is_a_conflict(pool: PgPool) {
     );
     assert!(slskd.seen().is_empty());
 }
+
+async fn delete(server: &TestServer, token: &str, id: &str) -> axum_test::TestResponse {
+    server
+        .delete(&format!("/api/soulseek/search/{id}"))
+        .authorization_bearer(token)
+        .await
+}
+
+/// Project extension (D-304): the page discards a search it no longer shows. Only the owner can,
+/// the remote search is stopped and deleted at once, and its concurrency slot is freed.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn deleting_a_search_stops_it_and_frees_its_slot(pool: PgPool) {
+    // Never complete on its own within the test.
+    let slskd = stub(json!([]), false).await;
+    let (server, admin, user) = setup(pool, true, fast(Duration::from_secs(60))).await;
+    configure(
+        &server,
+        &admin,
+        json!({ "soulseekEnabled": true, "slskdUrl": slskd.url() }),
+    )
+    .await;
+    let mut ids = Vec::new();
+    for _ in 0..aether_net::slskd::MAX_SEARCHES {
+        let res = start(&server, &user, json!({ "query": "q" })).await;
+        assert_eq!(res.status_code(), StatusCode::OK);
+        ids.push(
+            res.json::<Value>()["searchId"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        );
+    }
+    assert_eq!(
+        start(&server, &user, json!({ "query": "q" }))
+            .await
+            .status_code(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let missing = json!({ "error": "Search not found or expired", "results": [], "count": 0 });
+    // Another profile, an unknown id and a malformed id: not found, nothing stopped.
+    for (token, id) in [(&admin, ids[0].as_str()), (&user, ID), (&user, "nope")] {
+        let res = delete(&server, token, id).await;
+        assert_eq!(res.status_code(), StatusCode::NOT_FOUND, "{id}");
+        assert_eq!(res.json::<Value>(), missing);
+    }
+    let res = server
+        .get(&format!("/api/soulseek/search/{}", ids[0]))
+        .authorization_bearer(&user)
+        .await;
+    assert_eq!(res.status_code(), StatusCode::OK);
+
+    let res = delete(&server, &user, &ids[0]).await;
+    assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
+    assert_eq!(res.json::<Value>(), json!({ "ok": true }));
+    let res = server
+        .get(&format!("/api/soulseek/search/{}", ids[0]))
+        .authorization_bearer(&user)
+        .await;
+    assert_eq!(res.status_code(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        delete(&server, &user, &ids[0]).await.status_code(),
+        StatusCode::NOT_FOUND
+    );
+
+    // The stopped search is deleted remotely and its slot is free again, long before the deadline.
+    let mut started = None;
+    for _ in 0..200 {
+        let res = start(&server, &user, json!({ "query": "again" })).await;
+        if res.status_code() == StatusCode::OK {
+            started = Some(res);
+            break;
+        }
+        assert_eq!(res.status_code(), StatusCode::TOO_MANY_REQUESTS);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(started.is_some(), "the deleted search kept its slot");
+    let deletes = || {
+        slskd
+            .seen()
+            .into_iter()
+            .filter(|s| s.method == "DELETE")
+            .count()
+    };
+    for _ in 0..200 {
+        if deletes() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Only the stopped search: every other one is still running.
+    assert_eq!(deletes(), 1, "{:?}", slskd.seen());
+}

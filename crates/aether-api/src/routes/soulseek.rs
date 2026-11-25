@@ -1,6 +1,7 @@
 //! slskd search (M7 Task 2, D-292), upstream `routes/soulseek.ts` at kima-hub `b927e30`:
 //! `POST /soulseek/search` starts a background search and answers its id at once,
-//! `GET /soulseek/search/{searchId}` reads the caller's results. Any signed-in caller, as
+//! `GET /soulseek/search/{searchId}` reads the caller's results and `DELETE` (project extension,
+//! D-304) discards the caller's search and stops it. Any signed-in caller, as
 //! upstream (`mountAccess.ts`: `/api/soulseek` is signed-in; downloads are a later task). The
 //! slskd address and key are admin settings and are never returned.
 
@@ -9,7 +10,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -20,9 +21,10 @@ use crate::soulseek::format_response;
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/soulseek/search", post(start))
-        .route("/soulseek/search/{search_id}", get(results))
+    Router::new().route("/soulseek/search", post(start)).route(
+        "/soulseek/search/{search_id}",
+        axum::routing::get(results).delete(discard),
+    )
 }
 
 const NOT_CONFIGURED: &str =
@@ -77,7 +79,7 @@ async fn start(
     })?;
 
     let searches = state.soulseek.clone();
-    let id = searches.open(user.profile);
+    let (id, stop) = searches.open(user.profile);
     let net = state.net.clone();
     let shutdown = state.shutdown.clone();
     tokio::spawn(async move {
@@ -86,10 +88,12 @@ async fn start(
         let search = net.search_slskd(&permit, &url, key.as_ref(), &query, &limits, |resp| {
             sink.append(id, format_response(resp))
         });
-        // Shutdown drops the search; its guard still deletes the remote search.
+        // Shutdown or a discarded session drops the search; its guard still deletes the remote
+        // search.
         let end = tokio::select! {
             end = search => Some(end),
             () = shutdown.cancelled() => None,
+            () = stop.cancelled() => None,
         };
         // Outcome kind only: never the query, address, key or peer text.
         tracing::debug!(?end, "slskd search ended");
@@ -98,6 +102,14 @@ async fn start(
     });
 
     Ok(Json(json!({ "searchId": id, "message": "Search started" })).into_response())
+}
+
+fn not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "error": "Search not found or expired", "results": [], "count": 0 })),
+    )
+        .into_response()
 }
 
 async fn results(
@@ -115,10 +127,20 @@ async fn results(
             "complete": view.complete,
         }))
         .into_response(),
-        None => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "Search not found or expired", "results": [], "count": 0 })),
-        )
-            .into_response(),
+        None => not_found(),
+    }
+}
+
+/// Discards the caller's own live search and stops it; anything else is the same 404 as a read.
+async fn discard(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(search_id): Path<String>,
+) -> Response {
+    match Uuid::parse_str(&search_id) {
+        Ok(id) if state.soulseek.remove(id, user.profile) => {
+            Json(json!({ "ok": true })).into_response()
+        }
+        _ => not_found(),
     }
 }

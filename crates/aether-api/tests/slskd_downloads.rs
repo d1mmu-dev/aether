@@ -4,7 +4,9 @@
 mod common;
 
 use aether_api::AppState;
+use aether_core::profile::ProfileKind;
 use aether_db::PgPool;
+use aether_db::profiles::{self, NewProfile};
 use axum::http::StatusCode;
 use axum_test::TestServer;
 use serde_json::{Value, json};
@@ -65,11 +67,7 @@ async fn without_a_registered_worker_nothing_is_accepted_or_advertised(pool: PgP
     let res = post(&server, &admin, &body()).await;
     assert_eq!(res.status_code(), StatusCode::FORBIDDEN);
     assert_eq!(counts(&pool).await, (0, 0));
-    let res = server
-        .get("/api/system-settings/public-config")
-        .authorization_bearer(&admin)
-        .await;
-    assert_eq!(res.json::<Value>()["canAcquire"], json!(false));
+    assert_eq!(capability(&server, &admin).await, (false, false));
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
@@ -80,32 +78,112 @@ async fn slskd_must_be_enabled_and_configured(pool: PgPool) {
         StatusCode::FORBIDDEN
     );
     assert_eq!(counts(&pool).await, (0, 0));
-    let res = server
-        .get("/api/system-settings/public-config")
-        .authorization_bearer(&admin)
-        .await;
-    assert_eq!(res.json::<Value>()["canAcquire"], json!(false));
+    assert_eq!(capability(&server, &admin).await, (false, false));
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
-async fn only_the_admin_can_enqueue_and_only_the_admin_sees_can_acquire(pool: PgPool) {
+async fn only_the_admin_can_enqueue_and_only_the_admin_sees_the_soulseek_capability(pool: PgPool) {
     let (server, admin, member) = setup(pool.clone(), true, true).await;
     let res = post(&server, &member, &body()).await;
     assert_eq!(res.status_code(), StatusCode::FORBIDDEN);
     assert_eq!(counts(&pool).await, (0, 0));
-    let flag = |token: String| {
-        let server = &server;
-        async move {
-            server
-                .get("/api/system-settings/public-config")
-                .authorization_bearer(&token)
-                .await
-                .json::<Value>()["canAcquire"]
-                .clone()
+    // The general flag stays false: no other acquisition route exists (D-304).
+    assert_eq!(capability(&server, &admin).await, (false, true));
+    assert_eq!(capability(&server, &member).await, (false, false));
+}
+
+/// `(canAcquire, canAcquireSoulseek)` as `token` sees them.
+async fn capability(server: &TestServer, token: &str) -> (bool, bool) {
+    let res = server
+        .get("/api/system-settings/public-config")
+        .authorization_bearer(token)
+        .await;
+    assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
+    let v: Value = res.json();
+    assert_eq!(v.as_object().unwrap().len(), 3, "{v}");
+    (
+        v["canAcquire"].as_bool().unwrap(),
+        v["canAcquireSoulseek"].as_bool().unwrap(),
+    )
+}
+
+/// An access token for a new `kind` profile of `user`.
+async fn sibling_token(
+    state: &AppState,
+    user: &aether_db::users::User,
+    kind: ProfileKind,
+) -> String {
+    let profile = profiles::create(
+        &state.pool,
+        user.account(),
+        NewProfile {
+            name: format!("{kind:?}"),
+            kind,
+            avatar: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    state.jwt.issue_access(
+        user.account(),
+        profile.id,
+        &user.username,
+        &user.role,
+        user.token_version,
+    )
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn soulseek_capability_matrix_of_role_profile_worker_and_configuration(pool: PgPool) {
+    let base = common::state(pool.clone());
+    let (ana, admin) = common::user_with_token(&base, "ana").await;
+    let (_, member) = common::user_with_token(&base, "ben").await;
+    let standard = sibling_token(&base, &ana, ProfileKind::Standard).await;
+    let kids = sibling_token(&base, &ana, ProfileKind::Kids).await;
+    let with_worker =
+        TestServer::new(aether_api::router(base.clone().with_slskd_downloads(true))).unwrap();
+    let without = TestServer::new(aether_api::router(base.with_slskd_downloads(false))).unwrap();
+    let tokens = [admin.clone(), member, standard, kids];
+    // Unconfigured, an address without the switch, the switch without an address, both, then off.
+    for (settings, admin_sees) in [
+        (None, false),
+        (
+            Some(json!({ "soulseekEnabled": false, "slskdUrl": URL })),
+            false,
+        ),
+        (
+            Some(json!({ "soulseekEnabled": true, "slskdUrl": "" })),
+            false,
+        ),
+        (
+            Some(json!({ "soulseekEnabled": true, "slskdUrl": URL })),
+            true,
+        ),
+        (Some(json!({ "soulseekEnabled": false })), false),
+    ] {
+        if let Some(value) = &settings {
+            let res = with_worker
+                .post("/api/system-settings")
+                .authorization_bearer(&admin)
+                .json(value)
+                .await;
+            assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
         }
-    };
-    assert_eq!(flag(admin).await, json!(true));
-    assert_eq!(flag(member).await, json!(false));
+        for (i, token) in tokens.iter().enumerate() {
+            let want = admin_sees && i == 0;
+            assert_eq!(
+                capability(&with_worker, token).await,
+                (false, want),
+                "worker, token {i}, {settings:?}"
+            );
+            assert_eq!(
+                capability(&without, token).await,
+                (false, false),
+                "no worker, token {i}, {settings:?}"
+            );
+        }
+    }
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
@@ -267,5 +345,108 @@ async fn reconcile_only_settles_a_waiting_request_without_inventing_a_publicatio
     assert_eq!(
         resolve(admin, json!("cancelled")).await.status_code(),
         StatusCode::CONFLICT
+    );
+}
+
+fn file(n: u32) -> Value {
+    let mut b = body();
+    b["filename"] = json!(format!("Music\\Artist\\Album\\{n:02} - Song.flac"));
+    b
+}
+
+async fn list(server: &TestServer, token: &str, query: &str) -> axum_test::TestResponse {
+    server
+        .get(&format!("/api/soulseek/downloads{query}"))
+        .authorization_bearer(token)
+        .await
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn recent_downloads_are_the_owners_newest_first_and_bounded(pool: PgPool) {
+    let state: AppState = common::state(pool.clone()).with_slskd_downloads(true);
+    let (ana, admin) = common::user_with_token(&state, "ana").await;
+    let (ben, member) = common::user_with_token(&state, "ben").await;
+    let standard = sibling_token(&state, &ana, ProfileKind::Standard).await;
+    let cipher = state.cipher.clone();
+    let server = TestServer::new(aether_api::router(state)).unwrap();
+    let res = server
+        .post("/api/system-settings")
+        .authorization_bearer(&admin)
+        .json(&json!({ "soulseekEnabled": true, "slskdUrl": URL }))
+        .await;
+    assert_eq!(res.status_code(), StatusCode::OK);
+
+    // Empty at first, with the same shape.
+    let res = list(&server, &admin, "").await;
+    assert_eq!(res.status_code(), StatusCode::OK, "{}", res.text());
+    assert_eq!(res.json::<Value>(), json!({ "downloads": [] }));
+
+    let mut ids = Vec::new();
+    for n in 1..=3 {
+        let res = post(&server, &admin, &file(n)).await;
+        assert_eq!(res.status_code(), StatusCode::CREATED, "{}", res.text());
+        ids.push(res.json::<Value>()["id"].as_str().unwrap().to_string());
+    }
+    // Another account's request (written below the routes) is never listed.
+    let live = aether_db::settings_kv::slskd_connection(&pool, &cipher)
+        .await
+        .unwrap();
+    let foreign = aether_db::slskd_downloads::NewDownload::new(
+        ben.main_profile(),
+        live.url.as_deref().unwrap(),
+        live.generation,
+        "peer-z",
+        "Music\\Other\\Album\\09 - Else.flac",
+        10,
+        10,
+        aether_db::slskd_downloads::DestRel::parse("Other/Album/09 - Else.flac").unwrap(),
+    )
+    .unwrap();
+    aether_library::slskd::enqueue(&pool, &foreign)
+        .await
+        .unwrap();
+    assert_eq!(counts(&pool).await, (4, 4));
+
+    let all: Value = list(&server, &admin, "").await.json();
+    let got: Vec<&str> = all["downloads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(got, [ids[2].as_str(), ids[1].as_str(), ids[0].as_str()]);
+    // The same fields as one request's status, nothing about the peer.
+    let one: Value = server
+        .get(&format!("/api/soulseek/downloads/{}", ids[2]))
+        .authorization_bearer(&admin)
+        .await
+        .json();
+    assert_eq!(all["downloads"][0], one);
+    assert_eq!(one["destination"], json!("Artist/Album/03 - Song.flac"));
+    assert!(!all.to_string().contains("peer-"));
+
+    let two: Value = list(&server, &admin, "?limit=2").await.json();
+    assert_eq!(two["downloads"].as_array().unwrap().len(), 2);
+    assert_eq!(two["downloads"][0]["id"], json!(ids[2]));
+    assert_eq!(
+        list(&server, &admin, "?limit=50").await.status_code(),
+        StatusCode::OK
+    );
+    for bad in ["?limit=0", "?limit=51", "?limit=x", "?limit=-1"] {
+        assert_eq!(
+            list(&server, &admin, bad).await.status_code(),
+            StatusCode::BAD_REQUEST,
+            "{bad}"
+        );
+    }
+    for token in [&member, &standard] {
+        assert_eq!(
+            list(&server, token, "").await.status_code(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        server.get("/api/soulseek/downloads").await.status_code(),
+        StatusCode::UNAUTHORIZED
     );
 }

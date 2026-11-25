@@ -1,7 +1,8 @@
 //! M7 Task 4D: admin download routes over the durable request/queue boundary (D-300).
 //! Admin only (role admin on the main profile) and only while the process registered the
 //! `slskd_download` worker: no handlerless enqueue. Nothing here contacts slskd.
-//! `POST /soulseek/downloads` stores the request and its queue job, `GET` reads one,
+//! `POST /soulseek/downloads` stores the request and its queue job, `GET` lists the caller's
+//! newest requests (D-304, for reload/recovery), `GET /{id}` reads one,
 //! `DELETE` asks to cancel it, `POST .../reconcile` settles a request waiting for a person
 //! as failed or cancelled (a publication is never asserted by hand).
 
@@ -11,7 +12,7 @@ use aether_db::slskd_downloads::{
 };
 use aether_library::ingest::{FileName, remote_file_name};
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -29,12 +30,15 @@ const MAX_DOWNLOAD_BYTES: i64 = 1 << 30;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route("/soulseek/downloads", post(enqueue))
+        .route("/soulseek/downloads", post(enqueue).get(recent))
         .route("/soulseek/downloads/{id}", get(show).delete(cancel))
         .route("/soulseek/downloads/{id}/reconcile", post(reconcile))
 }
 
 const DISABLED: &str = "Soulseek downloads are not enabled";
+/// Requests listed by default and at most (`?limit=1..=50`).
+const DEFAULT_LIST: i64 = 20;
+const MAX_LIST: i64 = 50;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,16 +116,9 @@ async fn enqueue(
     }
 }
 
-async fn show(
-    State(state): State<AppState>,
-    AdminUser(user): AdminUser,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Value>, ApiError> {
-    let row = dl::get_owned(&state.pool, user.profile, id)
-        .await?
-        .ok_or(ApiError::NotFound("Download not found"))?;
-    // No remote user, address, transfer id or checksum: state only.
-    Ok(Json(json!({
+/// A request as its owner sees it: state only, no remote user, address, transfer id or checksum.
+fn view(row: dl::Download) -> Value {
+    json!({
         "id": row.id,
         "state": row.state.as_str(),
         "cancelRequested": row.cancel_requested,
@@ -130,7 +127,44 @@ async fn show(
         "expectedSize": row.expected_size,
         "destination": row.dest_rel,
         "receiptBytes": row.receipt.map(|r| r.bytes),
-    })))
+    })
+}
+
+async fn show(
+    State(state): State<AppState>,
+    AdminUser(user): AdminUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, ApiError> {
+    let row = dl::get_owned(&state.pool, user.profile, id)
+        .await?
+        .ok_or(ApiError::NotFound("Download not found"))?;
+    Ok(Json(view(row)))
+}
+
+/// `?limit=` (1..=50, default 20); any other query text is refused.
+fn list_limit(query: Option<&str>) -> Result<i64, ApiError> {
+    let invalid = || bad("limit must be a whole number from 1 to 50");
+    match query.filter(|q| !q.is_empty()) {
+        None => Ok(DEFAULT_LIST),
+        Some(q) => q
+            .strip_prefix("limit=")
+            .and_then(|n| n.parse::<i64>().ok())
+            .filter(|n| (1..=MAX_LIST).contains(n))
+            .ok_or_else(invalid),
+    }
+}
+
+/// The caller's newest requests, newest first (the profile's own rows only).
+async fn recent(
+    State(state): State<AppState>,
+    AdminUser(user): AdminUser,
+    RawQuery(query): RawQuery,
+) -> Result<Json<Value>, ApiError> {
+    let limit = list_limit(query.as_deref())?;
+    let rows = dl::recent_owned(&state.pool, user.profile, limit).await?;
+    Ok(Json(
+        json!({ "downloads": rows.into_iter().map(view).collect::<Vec<_>>() }),
+    ))
 }
 
 async fn cancel(
