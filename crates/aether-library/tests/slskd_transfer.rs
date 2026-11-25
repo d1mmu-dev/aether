@@ -742,16 +742,313 @@ async fn consumer_retries_and_publishes_nothing_when_the_switched_root_overlaps(
     assert!(!dir.path().join("Artist").exists());
 }
 
+// slskd 0.26.2 persists a transfer's terminal success before it moves the file from its
+// incomplete folder into the completed one, so the consumer can see success first.
+async fn handler_with(
+    ctx: Context,
+    config: aether_library::slskd::consumer::Config,
+    job: Job,
+    cancel: CancellationToken,
+) -> Result<(), aether_jobs::worker::JobError> {
+    let handler = aether_library::slskd::consumer::handler(ctx, config);
+    handler(job, aether_jobs::worker::JobCtx { cancel }).await
+}
+async fn wait_state(pool: &PgPool, id: Uuid, state: dl::State) {
+    for _ in 0..400 {
+        if dl::load(pool, id).await.unwrap().map(|r| r.state) == Some(state) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("download never reached {state:?}");
+}
+async fn batch_folder(pool: &PgPool, id: Uuid, completed: &std::path::Path) -> std::path::PathBuf {
+    let batch = dl::load(pool, id).await.unwrap().unwrap().batch_id;
+    completed.join(batch.hyphenated().to_string())
+}
+/// Like slskd's `Files.MoveFile` on one filesystem: the folder and the complete file appear
+/// by rename only once the delay elapsed.
+fn move_in_later(
+    staging: std::path::PathBuf,
+    folder: std::path::PathBuf,
+    bytes: Vec<u8>,
+    after: Duration,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        tokio::time::sleep(after).await;
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("track.flac"), &bytes).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::rename(staging.join("track.flac"), folder.join("track.flac")).unwrap();
+    })
+}
+fn posts(server: &Stub) -> usize {
+    server
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "POST")
+        .count()
+}
+fn deletes(server: &Stub) -> usize {
+    server
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, _)| m == "DELETE")
+        .count()
+}
+
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
-async fn consumer_missing_completed_file_fails_the_request_not_the_queue(pool: PgPool) {
+async fn consumer_waits_for_the_file_slskd_moves_after_reporting_success(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, completed, music) = consumer_config(dir.path());
+    let server = stub().await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    let folder = batch_folder(&pool, id, &completed).await;
+    let bytes = vec![9u8; 1000];
+    let mover = move_in_later(
+        dir.path().join("incomplete"),
+        folder,
+        bytes.clone(),
+        Duration::from_millis(1500),
+    );
+    tokio::time::timeout(Duration::from_secs(20), run_handler(ctx, config, job))
+        .await
+        .unwrap()
+        .unwrap();
+    mover.await.unwrap();
+    let row = dl::load(&pool, id).await.unwrap().unwrap();
+    assert_eq!(row.state, dl::State::Published, "{row:?}");
+    assert_eq!(
+        std::fs::read(music.join("Artist/Album/track.flac")).unwrap(),
+        bytes
+    );
+    let scans: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM jobs WHERE queue='library' AND payload->>'path'='Artist/Album/track.flac'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(scans, 1);
+    assert_eq!(posts(&server), 1);
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn consumer_waits_while_a_cross_device_move_is_still_writing(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, completed, music) = consumer_config(dir.path());
+    let server = stub().await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    let folder = batch_folder(&pool, id, &completed).await;
+    std::fs::create_dir(&folder).unwrap();
+    let bytes = vec![5u8; 1000];
+    std::fs::write(folder.join("track.flac"), &bytes[..400]).unwrap();
+    let rest = bytes[400..].to_vec();
+    let target = folder.join("track.flac");
+    let writer = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(target)
+            .unwrap();
+        f.write_all(&rest).unwrap();
+    });
+    tokio::time::timeout(Duration::from_secs(20), run_handler(ctx, config, job))
+        .await
+        .unwrap()
+        .unwrap();
+    writer.await.unwrap();
+    let row = dl::load(&pool, id).await.unwrap().unwrap();
+    assert_eq!(row.state, dl::State::Published, "{row:?}");
+    assert_eq!(
+        std::fs::read(music.join("Artist/Album/track.flac")).unwrap(),
+        bytes
+    );
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn consumer_missing_completed_file_fails_only_at_the_original_deadline(pool: PgPool) {
+    // Revised (was: fails at once). The file may still be moved in, so the request waits, but
+    // only until its original created_at + 10 minutes, which no retry or reclaim extends.
+    sqlx::query("ALTER TABLE slskd_downloads ALTER COLUMN created_at SET DEFAULT (clock_timestamp()-interval '9 minutes 56 seconds')").execute(&pool).await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let (config, _completed, music) = consumer_config(dir.path());
     let server = stub().await;
     let (ctx, id, job) = setup(&pool, &server.url).await;
-    run_handler(ctx, config, job).await.unwrap();
+    let started = std::time::Instant::now();
+    tokio::time::timeout(Duration::from_secs(20), run_handler(ctx, config, job))
+        .await
+        .unwrap()
+        .unwrap();
+    let waited = started.elapsed();
     let row = dl::load(&pool, id).await.unwrap().unwrap();
     assert_eq!(row.state, dl::State::Failed);
     assert_eq!(row.failure_reason.as_deref(), Some("source_missing"));
+    assert!(
+        waited >= Duration::from_secs(2),
+        "gave up after {waited:?}, before the deadline"
+    );
+    assert!(!music.join("Artist").exists());
+    assert_eq!((posts(&server), deletes(&server)), (1, 0));
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn owner_cancel_while_waiting_for_the_file_cancels_without_publication(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, _completed, music) = consumer_config(dir.path());
+    let server = stub().await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    let profile = dl::load(&pool, id).await.unwrap().unwrap().profile.unwrap();
+    let canceller = {
+        let pool = pool.clone();
+        tokio::spawn(async move {
+            wait_state(&pool, id, dl::State::RemoteSucceeded).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            dl::request_cancel(&pool, profile, id).await.unwrap();
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(20), run_handler(ctx, config, job))
+        .await
+        .unwrap()
+        .unwrap();
+    canceller.await.unwrap();
+    assert_eq!(
+        dl::load(&pool, id).await.unwrap().unwrap().state,
+        dl::State::Cancelled
+    );
+    assert!(!music.join("Artist").exists());
+    assert_eq!((posts(&server), deletes(&server)), (1, 0));
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn worker_stop_while_waiting_keeps_remote_success_and_resume_never_reposts(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, completed, music) = consumer_config(dir.path());
+    let server = stub().await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    let (cipher, net) = (ctx.cipher.clone(), ctx.net.clone());
+    let token = CancellationToken::new();
+    let stopper = {
+        let (pool, token) = (pool.clone(), token.clone());
+        tokio::spawn(async move {
+            wait_state(&pool, id, dl::State::RemoteSucceeded).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            token.cancel();
+        })
+    };
+    let result = tokio::time::timeout(
+        Duration::from_secs(20),
+        handler_with(ctx, config.clone(), job.clone(), token),
+    )
+    .await
+    .unwrap();
+    stopper.await.unwrap();
+    assert!(
+        matches!(result, Err(aether_jobs::worker::JobError::Retry(_))),
+        "{result:?}"
+    );
+    assert_eq!(
+        dl::load(&pool, id).await.unwrap().unwrap().state,
+        dl::State::RemoteSucceeded
+    );
+    assert!(!music.join("Artist").exists());
+    // The move lands while no worker runs; the next attempt publishes it without a new POST.
+    let folder = batch_folder(&pool, id, &completed).await;
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("track.flac"), vec![3u8; 1000]).unwrap();
+    sqlx::query("UPDATE jobs SET locked_until=clock_timestamp()-interval '1 second' WHERE id=$1")
+        .bind(job.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let next = queue::claim(&pool, slskd::QUEUE, 1, Duration::from_secs(60))
+        .await
+        .unwrap()
+        .remove(0);
+    let ctx = Context {
+        pool: pool.clone(),
+        cipher,
+        net,
+    };
+    tokio::time::timeout(Duration::from_secs(20), run_handler(ctx, config, next))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        dl::load(&pool, id).await.unwrap().unwrap().state,
+        dl::State::Published
+    );
+    assert_eq!(
+        std::fs::read(music.join("Artist/Album/track.flac")).unwrap(),
+        vec![3u8; 1000]
+    );
+    assert_eq!(posts(&server), 1);
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn lease_lost_while_waiting_is_retryable_and_publishes_nothing(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, completed, music) = consumer_config(dir.path());
+    let server = stub().await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    let folder = batch_folder(&pool, id, &completed).await;
+    let expirer = {
+        let pool = pool.clone();
+        let job = job.id;
+        tokio::spawn(async move {
+            wait_state(&pool, id, dl::State::RemoteSucceeded).await;
+            // Let the handler enter its wait for the file before the lease goes.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            sqlx::query(
+                "UPDATE jobs SET locked_until=clock_timestamp()-interval '1 second' WHERE id=$1",
+            )
+            .bind(job)
+            .execute(&pool)
+            .await
+            .unwrap();
+            // The file arrives only after the lease is gone: this attempt must not publish it.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("track.flac"), vec![1u8; 1000]).unwrap();
+        })
+    };
+    let result = tokio::time::timeout(Duration::from_secs(20), run_handler(ctx, config, job))
+        .await
+        .unwrap();
+    expirer.await.unwrap();
+    assert!(
+        matches!(result, Err(aether_jobs::worker::JobError::Retry(_))),
+        "{result:?}"
+    );
+    assert_eq!(
+        dl::load(&pool, id).await.unwrap().unwrap().state,
+        dl::State::RemoteSucceeded
+    );
+    assert!(!music.join("Artist").exists());
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn consumer_never_follows_a_symlinked_completed_folder(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, completed, music) = consumer_config(dir.path());
+    let server = stub().await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("track.flac"), vec![2u8; 1000]).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, batch_folder(&pool, id, &completed).await).unwrap();
+    // Refused promptly: a link is not a file still being moved, so there is no wait.
+    tokio::time::timeout(Duration::from_secs(10), run_handler(ctx, config, job))
+        .await
+        .unwrap()
+        .unwrap();
+    let row = dl::load(&pool, id).await.unwrap().unwrap();
+    assert_eq!(row.state, dl::State::Failed);
+    assert_eq!(row.failure_reason.as_deref(), Some("ingest_failed"));
     assert!(!music.join("Artist").exists());
 }
 

@@ -651,3 +651,36 @@ fn existing_destination_directories_are_reused_and_siblings_kept() {
     assert_eq!(tree(&music), ["A", "A/B", "A/B/new.flac", "A/B/old.flac"]);
     assert_eq!(fs::read(music.join("A/B/old.flac")).unwrap(), b"old");
 }
+
+#[test]
+fn source_len_resolves_like_the_copy_and_never_follows_symlinks() {
+    use aether_library::ingest::source_len;
+    let t = tmp();
+    let (src, _music) = roots(&t);
+    fs::create_dir(src.join("batch")).unwrap();
+    fs::write(src.join("batch/in.flac"), [0u8; 700]).unwrap();
+    assert_eq!(source_len(&src, &rel("batch/in.flac")).unwrap(), 700);
+    assert!(matches!(
+        source_len(&src, &rel("batch/missing.flac")),
+        Err(IngestError::NotFound)
+    ));
+    assert!(matches!(
+        source_len(&src, &rel("absent/in.flac")),
+        Err(IngestError::NotFound)
+    ));
+    // A link to a real file (leaf) or folder is refused, never measured through.
+    let outside = t.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("in.flac"), [0u8; 700]).unwrap();
+    symlink(outside.join("in.flac"), src.join("batch/leaf.flac")).unwrap();
+    symlink(&outside, src.join("linked")).unwrap();
+    let leaf = source_len(&src, &rel("batch/leaf.flac"));
+    assert!(matches!(leaf, Err(IngestError::Symlink)), "{leaf:?}");
+    let folder = source_len(&src, &rel("linked/in.flac"));
+    assert!(matches!(folder, Err(IngestError::Symlink)), "{folder:?}");
+    let not_file = source_len(&src, &rel("batch"));
+    assert!(
+        matches!(not_file, Err(IngestError::NotRegularFile)),
+        "{not_file:?}"
+    );
+}

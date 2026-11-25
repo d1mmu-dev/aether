@@ -28,7 +28,7 @@ pub struct Ready {
 fn db(_: sqlx::Error) -> JobError {
     JobError::Retry("download state unavailable".into())
 }
-async fn require_job(ctx: &Context, job: &Job, id: Uuid) -> Result<(), JobError> {
+pub(super) async fn require_job(ctx: &Context, job: &Job, id: Uuid) -> Result<(), JobError> {
     let current:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND attempts=$2
         AND queue='slskd_download' AND payload->>'kind'='slskd_download' AND payload->>'downloadId'=$3::text
         AND state='running' AND locked_until>clock_timestamp())")
@@ -101,7 +101,7 @@ async fn allowed(
 }
 
 // Absolute request budget survives job retries/restarts; queue wait does not reset it.
-async fn remaining(ctx: &Context, id: Uuid) -> Result<Duration, JobError> {
+pub(super) async fn remaining(ctx: &Context, id: Uuid) -> Result<Duration, JobError> {
     let seconds:Option<f64>=sqlx::query_scalar("SELECT GREATEST(0,EXTRACT(EPOCH FROM (created_at+interval '10 minutes'-clock_timestamp())))::double precision FROM slskd_downloads WHERE id=$1")
         .bind(id).fetch_optional(&ctx.pool).await.map_err(db)?;
     Ok(seconds

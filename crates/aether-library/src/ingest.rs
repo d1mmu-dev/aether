@@ -238,6 +238,22 @@ pub fn ingest_file(
     }
 }
 
+/// Length of the regular file `src_root/src`, resolved exactly as [`ingest_file`] opens its
+/// source (beneath the root, no symlink anywhere, regular file by `fstat`). A readiness probe
+/// only: the copy reopens the source and stays authoritative.
+pub fn source_len(src_root: &Path, src: &RelPath) -> Result<u64, IngestError> {
+    #[cfg(target_os = "linux")]
+    {
+        let root = sys::open_root(src_root)?;
+        Ok(sys::open_source(&root, src)?.metadata()?.len())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (src_root, src);
+        Err(IngestError::Unsupported)
+    }
+}
+
 /// Streams `src` into `dest_root/dest` with the same folder, limit and commit rules.
 pub fn copy_into(
     dest_root: &Path,

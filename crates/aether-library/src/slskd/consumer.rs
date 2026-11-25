@@ -2,16 +2,21 @@
 //! only once an operator supplied an explicit completed-downloads directory.
 use super::{
     publication::{self, Outcome, Roots},
-    transfer::{self, Context},
+    transfer::{self, Context, Ready},
 };
-use crate::ingest::{IngestError, RelPath, remote_file_name};
+use crate::ingest::{self, IngestError, RelPath, remote_file_name};
 use crate::scan::LibraryRoot;
-use aether_db::slskd_downloads::{self as dl, Download, FailureReason};
-use aether_jobs::worker::{self, Handler, JobError};
+use aether_db::slskd_downloads::{self as dl, Download, FailureReason, State};
+use aether_jobs::{
+    queue::Job,
+    worker::{self, Handler, JobError},
+};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
+use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RootsError {
@@ -83,6 +88,64 @@ pub fn source_path(download: &Download) -> Result<RelPath, IngestError> {
     ))
 }
 
+/// slskd (pinned 0.26.2) persists a transfer's terminal success *before* it moves the file from
+/// its incomplete folder into the completed one, so the file can appear after
+/// `remote_succeeded` (or still be growing, when the move copies across filesystems). Polls
+/// until it holds exactly the expected bytes; the row stays `remote_succeeded` meanwhile and no
+/// network request is made. Returns when publication should decide: the file is ready, the
+/// request's original deadline passed, cancellation/owner deletion/another state needs
+/// settling, or the source is unusable for another reason (link, not a regular file), which
+/// publication then classifies authoritatively. A stopped worker or lost lease is `Retry`: the
+/// next attempt resumes the wait without another POST.
+async fn await_source(
+    ctx: &Context,
+    config: &Config,
+    job: &Job,
+    ready: &Ready,
+    source: &RelPath,
+    cancel: &CancellationToken,
+) -> Result<(), JobError> {
+    let id = ready.fence.id();
+    loop {
+        if cancel.is_cancelled() {
+            return Err(JobError::Retry(
+                "stopped while waiting for the completed file".into(),
+            ));
+        }
+        transfer::require_job(ctx, job, id).await?;
+        let row = dl::load(&ctx.pool, id)
+            .await
+            .map_err(|_| JobError::Retry("download state unavailable".into()))?;
+        let waiting = row.is_some_and(|r| {
+            r.state == State::RemoteSucceeded
+                && r.attempt == ready.fence.attempt()
+                && !r.cancel_requested
+                && r.profile.is_some()
+        });
+        let budget = transfer::remaining(ctx, id).await?;
+        if !waiting || budget.is_zero() {
+            return Ok(());
+        }
+        let completed = config
+            .roots()
+            .map_err(|e| JobError::Retry(format!("download roots unusable: {e}")))?
+            .completed;
+        let probe = source.clone();
+        let len = tokio::task::spawn_blocking(move || ingest::source_len(&completed, &probe))
+            .await
+            .map_err(|_| JobError::Retry("completed-file probe interrupted".into()))?;
+        match len {
+            Ok(n) if n < ready.download.expected_size => {}
+            Err(IngestError::NotFound) => {}
+            _ => return Ok(()),
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => {}
+            _ = tokio::time::sleep(budget.min(Duration::from_secs(1))) => {}
+        }
+    }
+}
+
 fn outcome(out: Outcome) -> Result<(), JobError> {
     match out {
         // Published rows and terminal settled states: nothing left for this queue job.
@@ -115,6 +178,7 @@ pub fn handler(ctx: Context, config: Config) -> Handler {
                     .map_err(|_| JobError::Retry("download state unavailable".into()))?;
                 return Ok(());
             };
+            await_source(&ctx, &config, &job, &ready, &source, &job_ctx.cancel).await?;
             // The library root can be switched while the server runs: publish where the
             // scanner reads now, and retry (never publish elsewhere) while it is unusable.
             let roots = config
