@@ -24,7 +24,7 @@ const NAME_MAX: usize = 255;
 /// The prefix the library reserves for its own part files.
 const RESERVED_PREFIX: &str = ".aether-ingest-";
 /// Requests the page lists.
-pub const RECENT_LIMIT: u32 = 20;
+pub const RECENT_LIMIT: u32 = 50;
 
 /// `canAcquireSoulseek`: the server's narrow capability for this page. The general `canAcquire`
 /// is deliberately not read (it stays false; D-304).
@@ -96,6 +96,23 @@ struct Created {
 #[derive(Deserialize)]
 struct CancelAnswer {
     state: String,
+}
+
+/// The two views of the profile's recent download requests.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DownloadTab {
+    #[default]
+    Active,
+    History,
+}
+
+impl DownloadTab {
+    pub fn includes(self, state: &str) -> bool {
+        match self {
+            Self::Active => phase(state) != Phase::Finished,
+            Self::History => phase(state) == Phase::Finished,
+        }
+    }
 }
 
 /// What a cancel answered.
@@ -375,6 +392,27 @@ pub async fn reconcile(client: &ApiClient, id: &str, cancelled: bool) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_contains_only_terminal_states_and_keeps_uncertain_work_active() {
+        for state in ["published", "failed", "cancelled"] {
+            assert!(DownloadTab::History.includes(state));
+            assert!(!DownloadTab::Active.includes(state));
+        }
+        for state in [
+            "requested",
+            "enqueue_sent",
+            "remote_active",
+            "remote_succeeded",
+            "publishing",
+            "published_not_durable",
+            "needs_reconcile",
+            "future_state",
+        ] {
+            assert!(DownloadTab::Active.includes(state));
+            assert!(!DownloadTab::History.includes(state));
+        }
+    }
 
     fn hit(path: &str, size: u64) -> Hit {
         Hit {

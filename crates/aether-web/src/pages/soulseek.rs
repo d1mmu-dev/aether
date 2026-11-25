@@ -76,6 +76,7 @@ struct Page {
     form_error: Value<Option<UiError>>,
     notice: Value<Option<Msg>>,
     list: Value<Option<Rc<Vec<Download>>>>,
+    download_tab: Value<api::DownloadTab>,
     list_error: Value<Option<String>>,
     list_gen: Rc<Cell<u64>>,
     follow_stopped: Value<bool>,
@@ -138,7 +139,7 @@ fn admin(ctx: &Ctx) -> DomNode {
         // Writes are not allowed while rendering: start the first read afterwards.
         get_driver().spawn(bind!(page, async move { page.reload_list() }));
     }
-    root.child(search).child(downloads_section(&page)).into()
+    root.child(downloads_section(&page)).child(search).into()
 }
 
 fn unavailable(ctx: &Ctx) -> DomNode {
@@ -210,6 +211,7 @@ impl Page {
             form_error: Value::new(None),
             notice: Value::new(None),
             list: Value::new(None),
+            download_tab: Value::new(api::DownloadTab::Active),
             list_error: Value::new(None),
             list_gen: Rc::new(Cell::new(0)),
             follow_stopped: Value::new(false),
@@ -361,6 +363,7 @@ impl Page {
             page.posting.set(false);
             match answer {
                 Ok(_) => {
+                    page.download_tab.set(api::DownloadTab::Active);
                     page.chosen.set(None);
                     page.notice.set(Some(Msg::SoulseekQueued));
                 }
@@ -634,13 +637,31 @@ fn download_form(page: &Page, hit: Hit) -> DomNode {
 fn downloads_section(page: &Page) -> DomNode {
     let ctx = &page.ctx;
     let refresh = bind!(page, |_| page.reload_list());
-    let list = page
-        .list
-        .to_computed()
-        .render_value(bind!(page, |rows: Option<Rc<Vec<Download>>>| match rows {
+    let selected = {
+        let (list, tab) = (page.list.clone(), page.download_tab.clone());
+        Computed::from(move |c| {
+            list.get(c).map(|rows| {
+                Rc::new(
+                    rows.iter()
+                        .filter(|d| tab.get(c).includes(&d.state))
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                )
+            })
+        })
+    };
+    let list = selected.render_value(bind!(page, |rows: Option<Rc<Vec<Download>>>| match rows {
             None => loading_row(&page.ctx.prefs),
-            Some(rows) if rows.is_empty() => dom! {
-                <p class="text-sm text-[var(--text-muted)]" data-soulseek="downloads-empty">{page.ctx.prefs.text(Msg::SoulseekDownloadsEmpty)}</p>
+            Some(rows) if rows.is_empty() => {
+                let tab = page.download_tab.to_computed();
+                let ctx = page.ctx.clone();
+                tab.render_value(move |tab| {
+                    let msg = match tab {
+                        api::DownloadTab::Active => Msg::SoulseekActiveEmpty,
+                        api::DownloadTab::History => Msg::SoulseekHistoryEmpty,
+                    };
+                    dom! { <p class="text-sm text-[var(--text-muted)]" data-soulseek="downloads-empty">{ctx.prefs.text(msg)}</p> }
+                })
             },
             Some(rows) => {
                 let items: Vec<DomNode> = rows.iter().map(|d| download_row(&page, d)).collect();
@@ -665,6 +686,14 @@ fn downloads_section(page: &Page) -> DomNode {
                 <button type="button" class={BUTTON} on_click={refresh} name="soulseek-refresh">{ctx.prefs.text(Msg::SoulseekRefresh)}</button>
             </div>
             <p class="text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::SoulseekDownloadsNote)}</p>
+            <div class="flex flex-wrap gap-2" role="group" aria-label={ctx.prefs.text(Msg::SoulseekDownloadsHeading)}>
+                <button type="button" id="soulseek-downloads-active" class={BUTTON}
+                    aria-pressed={flag(page.download_tab.map(|t| t == api::DownloadTab::Active))}
+                    on_click={bind!(page, |_| page.download_tab.set(api::DownloadTab::Active))}>{ctx.prefs.text(Msg::SoulseekActiveTab)}</button>
+                <button type="button" id="soulseek-downloads-history" class={BUTTON}
+                    aria-pressed={flag(page.download_tab.map(|t| t == api::DownloadTab::History))}
+                    on_click={bind!(page, |_| page.download_tab.set(api::DownloadTab::History))}>{ctx.prefs.text(Msg::SoulseekHistoryTab)}</button>
+            </div>
             {note(ctx, page.action_error.clone(), "text-sm text-danger-light")}
             {done_note(ctx, page.action_done.clone())}
             {list_error}
