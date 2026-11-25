@@ -7,4 +7,5 @@ pub mod mixes;
 pub mod podcasts;
 pub mod profiles;
 pub mod radio;
+pub mod system_settings;
 pub mod vibe;

@@ -299,6 +299,48 @@ catalogue! {
         "Device name must be at most 100 characters",
         "Nazwa urządzenia może mieć najwyżej 100 znaków",
     ),
+    // settings: Soulseek through slskd (admin on the main profile only)
+    SectionSoulseek => ("Soulseek (via slskd)", "Soulseek (przez slskd)"),
+    SoulseekIntro => (
+        "The server's connection to your own slskd instance, used for Soulseek search and downloads. It applies to the whole server; only the administrator's main profile sees it.",
+        "Połączenie serwera z Twoją instancją slskd, używane do wyszukiwania i pobierania z Soulseek. Dotyczy całego serwera; widzi je tylko główny profil administratora.",
+    ),
+    SoulseekEnabled => ("Use slskd", "Używaj slskd"),
+    SoulseekEnabledHint => (
+        "Off by default. Search and downloads need it on and an address.",
+        "Domyślnie wyłączone. Wyszukiwanie i pobieranie wymagają włączenia i adresu.",
+    ),
+    SlskdAddress => ("slskd address", "Adres slskd"),
+    SlskdAddressPlaceholder => ("e.g. http://localhost:5030", "np. http://localhost:5030"),
+    SlskdApiKeyLabel => ("slskd API key", "Klucz API slskd"),
+    SlskdKeyKeepPlaceholder => (
+        "Saved – leave empty to keep it",
+        "Zapisany – zostaw puste, aby go zachować",
+    ),
+    SlskdKeyNewPlaceholder => ("Paste the API key", "Wklej klucz API"),
+    SlskdKeySaved => (
+        "An API key is saved. It is never shown again.",
+        "Klucz API jest zapisany. Nie jest już nigdy pokazywany.",
+    ),
+    SlskdKeyNotSaved => ("No API key is saved.", "Nie zapisano klucza API."),
+    ClearSlskdKey => ("Remove the saved API key", "Usuń zapisany klucz API"),
+    SlskdKeyDroppedOnNewAddress => (
+        "Saving a different address removes the saved API key unless you enter it again.",
+        "Zapisanie innego adresu usuwa zapisany klucz API, chyba że wpiszesz go ponownie.",
+    ),
+    SaveSoulseek => ("Save slskd settings", "Zapisz ustawienia slskd"),
+    TestSlskdConnection => ("Test connection", "Testuj połączenie"),
+    SoulseekSaved => ("slskd settings saved", "Zapisano ustawienia slskd"),
+    SlskdConnected => ("Connected to slskd", "Połączono ze slskd"),
+    SlskdNotConfirmed => (
+        "The server did not confirm the connection",
+        "Serwer nie potwierdził połączenia",
+    ),
+    SlskdUrlRequired => ("Enter the slskd address", "Podaj adres slskd"),
+    SlskdSaveBeforeTest => (
+        "Save the key removal before testing",
+        "Przed testem zapisz usunięcie klucza",
+    ),
     // footer (the product name and year stay outside the catalogue)
     FooterTagline => ("Your music, your way.", "Twoja muzyka, na Twój sposób."),
     // desktop sidebar

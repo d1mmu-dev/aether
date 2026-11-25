@@ -1,8 +1,10 @@
-//! `/settings`: account password, per-profile settings, profile management and app tokens.
+//! `/settings`: account password, per-profile settings, profile management, app tokens and (admin on the
+//! main profile only) the server's slskd connection.
 
 mod appearance;
 mod apps;
 mod profiles;
+mod soulseek;
 
 const FIELD: &str = "w-full bg-white/5 text-white text-sm px-3 py-2 rounded-lg border border-white/10 outline-none focus:ring-2 focus:ring-brand/30 disabled:opacity-50";
 const BUTTON: &str = "inline-flex items-center justify-center rounded-lg border border-white/20 px-3 py-2 text-sm text-white hover:bg-white/10 aria-pressed:bg-brand/20 aria-pressed:border-brand disabled:opacity-50 disabled:cursor-not-allowed";
@@ -61,6 +63,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
         ctx.client.get::<MeResponse>("/api/auth/me").await
     }));
     let show_form = Value::new(false);
+    let soulseek_section = soulseek::section(ctx, me.clone());
     let signed_in = resource_view(
         &ctx.prefs,
         me.clone(),
@@ -158,6 +161,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
                         </section>
                         {profile_section}
                         {apps_section}
+                        {soulseek_section}
                     </div>
                 </div>
             </div>
@@ -363,6 +367,7 @@ mod tests {
             ("settings.rs", include_str!("settings.rs")),
             ("settings/profiles.rs", include_str!("settings/profiles.rs")),
             ("settings/apps.rs", include_str!("settings/apps.rs")),
+            ("settings/soulseek.rs", include_str!("settings/soulseek.rs")),
         ] {
             let view = src.split("#[cfg(test)]").next().unwrap();
             for text in [
@@ -373,6 +378,9 @@ mod tests {
                 "\"Create app token\"",
                 "\"App token copied\"",
                 "\"Revoke\"",
+                "\"Test connection\"",
+                "\"Connected to slskd\"",
+                "\"slskd API key\"",
                 "\"Apps\"",
                 "\"Profiles\"",
                 "aria-label=\"",
