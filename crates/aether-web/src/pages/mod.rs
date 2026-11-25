@@ -12,6 +12,7 @@ pub mod radio;
 pub mod search;
 pub mod settings;
 pub mod soulseek;
+pub mod stats;
 pub mod tracks;
 pub mod vibe;
 

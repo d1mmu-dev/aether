@@ -56,6 +56,8 @@ pub enum Route {
     },
     /// `/radio`: every station (upstream `app/radio/page.tsx`).
     Radio,
+    /// `/stats`: read-only listening totals and rankings for the current profile.
+    Stats,
     /// `/soulseek`: Soulseek search and downloads through slskd (admin on the main profile; the page
     /// itself checks, the route is only signed-in).
     Soulseek,
@@ -121,6 +123,7 @@ impl Route {
             "/settings" => Route::Settings,
             "/podcasts" => Route::Podcasts,
             "/radio" => Route::Radio,
+            "/stats" => Route::Stats,
             "/soulseek" => Route::Soulseek,
             "/vibe" => param("track").map_or(Route::NotFound, |track| Route::Vibe { track }),
             "/podcasts/show" => match (param("id"), raw(query, "itunesId")) {
@@ -194,6 +197,7 @@ impl fmt::Display for Route {
             Route::Vibe { track: None } => f.write_str("/vibe"),
             Route::Vibe { track: Some(id) } => write!(f, "/vibe?track={id}"),
             Route::Radio => f.write_str("/radio"),
+            Route::Stats => f.write_str("/stats"),
             Route::Soulseek => f.write_str("/soulseek"),
             Route::Mix { id } => write!(f, "/mix?id={id}"),
             Route::NotFound => f.write_str("/404"),
@@ -209,6 +213,15 @@ impl From<String> for Route {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stats_is_an_authenticated_page() {
+        for url in ["/stats", "/stats/", "/stats?period=30d"] {
+            let route = Route::new(url);
+            assert_eq!(route.to_string(), "/stats");
+            assert!(route.requires_auth());
+        }
+    }
+
     use super::*;
 
     const ID: &str = "01a1aad3-f0c4-710b-b701-36f9f6b6972e";

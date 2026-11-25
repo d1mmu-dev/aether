@@ -164,6 +164,7 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/vibe",
         "/vibe?track=0b1c2d3e",
         "/radio",
+        "/stats",
         "/soulseek",
         "/mix?id=deep-cuts-2026-11-22",
         ASSETS[0],
@@ -202,6 +203,7 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/searching",
         "/vibes",
         "/radios",
+        "/statistics",
         "/soulseeks",
         "/mixes",
         "/collections",
@@ -422,7 +424,16 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
             && soulseek.contains("Soulseek downloads"),
         "{soulseek}"
     );
-    // A mix's page (M5b Phase F): its public shell (the mix loads in the browser).
+    // M10 statistics: public loading shell, with no profile listening data rendered on the server.
+    let stats = reqwest::get(format!("{base}/stats")).await.unwrap();
+    assert_eq!(stats.status(), StatusCode::OK);
+    let stats = stats.text().await.unwrap();
+    assert!(stats.contains(r#"data-testid="stats-page""#), "{stats}");
+    assert!(stats.contains("Listening statistics"), "{stats}");
+    assert!(stats.contains(r#"data-stats="loading""#), "{stats}");
+    assert!(!stats.contains(r#"data-stats="ready""#), "{stats}");
+
+    // A mix's page (M5b Phase F): its public shell (the mix loads in the browser)).
     let mix = reqwest::get(format!("{base}/mix?id=deep-cuts-2026-11-22"))
         .await
         .unwrap();

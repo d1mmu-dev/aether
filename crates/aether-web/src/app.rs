@@ -132,6 +132,7 @@ pub fn render() -> DomNode {
                 Route::PodcastCategory { id } => pages::podcasts::category(&ctx, id),
                 Route::Vibe { .. } => pages::vibe::render(&ctx),
                 Route::Radio => pages::radio::render(&ctx),
+                Route::Stats => pages::stats::render(&ctx),
                 Route::Soulseek => pages::soulseek::render(&ctx),
                 Route::Mix { id } => pages::mixes::mix_page(&ctx, id),
                 Route::NotFound => pages::not_found(&ctx.prefs),

@@ -10,5 +10,6 @@ pub mod radio;
 pub mod soulseek;
 pub mod soulseek_account;
 pub mod soulseek_network;
+pub mod stats;
 pub mod system_settings;
 pub mod vibe;

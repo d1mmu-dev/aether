@@ -480,6 +480,12 @@ fn sidebar(ctx: &Ctx, route: Computed<Route>) -> DomNode {
             dom! { <span class="hidden" /> }
         }
     }));
+    let stats_nav = nav_item(
+        Route::Stats.to_string(),
+        "08",
+        prefs.text(Msg::NavStats),
+        route.map(|r| r == Route::Stats),
+    );
     let stack = playlist_stack(ctx, route);
     dom! {
         <aside class="w-64 bg-[var(--bg-primary)] flex flex-col overflow-hidden relative z-(--z-raised) rounded-lg tablet:hidden">
@@ -496,6 +502,7 @@ fn sidebar(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                     {podcasts_nav}
                     {vibe_nav}
                     {soulseek_nav}
+                    {stats_nav}
                 </div>
                 <div class="mt-4 mb-4 border-t-2 border-white/10"></div>
             </nav>
@@ -817,6 +824,10 @@ fn drawer(ctx: &Ctx) -> DomNode {
                                     <span class="text-sm font-medium">{ctx.prefs.text(Msg::NavRadio)}</span>
                                 </a>
                                 {soulseek_link}
+                                <a class="flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-[var(--text-secondary)] hover:text-white hover:bg-white/5"
+                                    href={Route::Stats.to_string()} on_click={close.clone()}>
+                                    <span class="text-sm font-medium">{ctx.prefs.text(Msg::NavStats)}</span>
+                                </a>
                             </div>
                             <div class="px-3">
                                 <div class="text-xs font-semibold text-[var(--text-muted)] px-3 mb-2">{ctx.prefs.text(Msg::DrawerActions)}</div>
