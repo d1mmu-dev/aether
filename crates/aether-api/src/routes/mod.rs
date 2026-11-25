@@ -25,6 +25,7 @@ mod search_discover;
 mod settings;
 mod soulseek;
 mod soulseek_downloads;
+mod soulseek_network;
 mod stats;
 mod stubs;
 mod system;
@@ -45,6 +46,7 @@ pub fn router(state: AppState) -> Router {
         .merge(system_settings::routes())
         .merge(soulseek::routes())
         .merge(soulseek_downloads::routes())
+        .merge(soulseek_network::routes())
         .merge(events::routes())
         .merge(enrichment::routes())
         .merge(cover_art::routes())

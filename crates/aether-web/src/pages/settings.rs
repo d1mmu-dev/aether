@@ -5,6 +5,7 @@ mod appearance;
 mod apps;
 mod profiles;
 mod soulseek;
+mod soulseek_network;
 
 const FIELD: &str = "w-full bg-white/5 text-white text-sm px-3 py-2 rounded-lg border border-white/10 outline-none focus:ring-2 focus:ring-brand/30 disabled:opacity-50";
 const BUTTON: &str = "inline-flex items-center justify-center rounded-lg border border-white/20 px-3 py-2 text-sm text-white hover:bg-white/10 aria-pressed:bg-brand/20 aria-pressed:border-brand disabled:opacity-50 disabled:cursor-not-allowed";
@@ -368,6 +369,10 @@ mod tests {
             ("settings/profiles.rs", include_str!("settings/profiles.rs")),
             ("settings/apps.rs", include_str!("settings/apps.rs")),
             ("settings/soulseek.rs", include_str!("settings/soulseek.rs")),
+            (
+                "settings/soulseek_network.rs",
+                include_str!("settings/soulseek_network.rs"),
+            ),
         ] {
             let view = src.split("#[cfg(test)]").next().unwrap();
             for text in [

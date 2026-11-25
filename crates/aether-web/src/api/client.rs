@@ -130,6 +130,17 @@ impl ApiClient {
             .await
     }
 
+    /// A POST with a body whose answer `decode` reads (for refusals that carry a code).
+    pub async fn post_with<B: Serialize, T>(
+        &self,
+        path: &str,
+        body: &B,
+        decode: fn(u32, JsJson) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        self.send_with(FetchMethod::POST, path, Some(body), decode)
+            .await
+    }
+
     async fn send<B: Serialize, T: DeserializeOwned>(
         &self,
         method: FetchMethod,

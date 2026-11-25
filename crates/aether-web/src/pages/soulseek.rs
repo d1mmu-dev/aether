@@ -5,6 +5,10 @@
 //! narrow `canAcquireSoulseek` capability (the general `canAcquire` stays false). Nothing is
 //! requested from the Soulseek routes for anyone else.
 //!
+//! D-306: search is offered only while the server's slskd reports it is connected *and* signed in
+//! to the Soulseek network; otherwise the page says so and points to Settings, instead of letting a
+//! search fail. The downloads list is shown either way.
+//!
 //! Bounded and fenced: one search at a time (a new one discards the old session on the server),
 //! polls stop after a fixed budget, every answer is checked against the page instance and the
 //! search generation before it is shown, and leaving the page discards the current search. An
@@ -21,7 +25,8 @@ use vertigo::{
 };
 
 use crate::api::client::load;
-use crate::api::soulseek::{self as api, Capability, Download, Hit, Phase};
+use crate::api::soulseek::{self as api, Download, Hit, Phase, Readiness};
+use crate::api::soulseek_network::{self as network, Network};
 use crate::i18n::{self, Msg, UiError};
 use crate::route::Route;
 use crate::ui::{BTN_PRIMARY, Ctx, INPUT, LABEL, error_row, fixed_text, flag, loading_row};
@@ -115,14 +120,17 @@ pub fn render(ctx: &Ctx) -> DomNode {
 /// The admin's page: the capability decides whether search exists; the list is always shown.
 fn admin(ctx: &Ctx) -> DomNode {
     let page = Page::new(ctx);
-    let capability = load(bind!(
+    let readiness = load(bind!(
         ctx,
-        async move { api::capability(&ctx.client).await }
+        async move { api::readiness(&ctx.client).await }
     ));
-    let search = capability.render_value(bind!(page, |state: Resource<Rc<Capability>>| {
+    let search = readiness.render_value(bind!(page, |state: Resource<Rc<Readiness>>| {
         match state {
-            Resource::Ready(cap) if cap.soulseek => search_section(&page),
-            Resource::Ready(_) => unavailable(&page.ctx),
+            Resource::Ready(r) => match r.as_ref() {
+                Readiness::Ready => search_section(&page),
+                Readiness::Unavailable => unavailable(&page.ctx),
+                Readiness::Offline(net) => offline(&page.ctx, net),
+            },
             Resource::Error(message) => error_row(message),
             Resource::Loading => loading_row(&page.ctx.prefs),
         }
@@ -142,6 +150,24 @@ fn unavailable(ctx: &Ctx) -> DomNode {
         <div role="status" class="rounded-lg border border-white/10 bg-white/5 p-4 space-y-2 max-w-3xl" data-soulseek="unavailable">
             <p class="text-sm text-white">{ctx.prefs.text(Msg::SoulseekUnavailable)}</p>
             <a class="text-sm text-brand hover:underline" href={href}>{ctx.prefs.text(Msg::SoulseekOpenSettings)}</a>
+        </div>
+    }
+}
+
+/// slskd is set up but not signed in to the Soulseek network (or did not answer): no search box.
+fn offline(ctx: &Ctx, net: &Network) -> DomNode {
+    let href = format!("{}#soulseek", Route::Settings);
+    let reason = net
+        .problem
+        .as_deref()
+        .and_then(network::problem_msg)
+        .or_else(|| net.state.as_deref().and_then(network::state_msg))
+        .unwrap_or(Msg::NetworkUnknownState);
+    dom! {
+        <div role="status" class="rounded-lg border border-white/10 bg-white/5 p-4 space-y-2 max-w-3xl" data-soulseek="offline">
+            <p class="text-sm text-white">{ctx.prefs.text(Msg::SoulseekNetworkOffline)}</p>
+            <p class="text-sm text-[var(--text-muted)]">{ctx.prefs.text(reason)}</p>
+            <a class="text-sm text-brand hover:underline" href={href}>{ctx.prefs.text(Msg::SoulseekConnectInSettings)}</a>
         </div>
     }
 }

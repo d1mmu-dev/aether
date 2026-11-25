@@ -6,6 +6,7 @@
 //! and are only shown as text.
 
 use super::client::{ApiClient, ApiError};
+use super::soulseek_network::Network;
 use crate::i18n::Msg;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -287,6 +288,38 @@ pub async fn capability(client: &ApiClient) -> Result<Capability, ApiError> {
     client.get(PUBLIC_CONFIG_PATH).await
 }
 
+/// Whether the page can offer search (D-306).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Readiness {
+    /// Downloads are set up and slskd is connected and signed in.
+    Ready,
+    /// The server does not offer Soulseek downloads (no network status is read).
+    Unavailable,
+    /// Set up, but slskd is not signed in to the network (or did not answer).
+    Offline(Network),
+}
+
+/// The readiness for a capability and, when it is on, the network status read for it.
+pub fn readiness_of(capability: Capability, network: Option<Network>) -> Readiness {
+    match network {
+        _ if !capability.soulseek => Readiness::Unavailable,
+        Some(n) if n.search_ready => Readiness::Ready,
+        Some(n) => Readiness::Offline(n),
+        None => Readiness::Unavailable,
+    }
+}
+
+/// The capability first; the network status only when the capability is on.
+pub async fn readiness(client: &ApiClient) -> Result<Readiness, ApiError> {
+    let capability = capability(client).await?;
+    let network = if capability.soulseek {
+        Some(super::soulseek_network::status(client).await?)
+    } else {
+        None
+    };
+    Ok(readiness_of(capability, network))
+}
+
 /// Starts a search; the answer is its id.
 pub async fn start(client: &ApiClient, body: &Value) -> Result<String, ApiError> {
     let started: Started = client.post(SEARCH_PATH, body).await?;
@@ -553,4 +586,24 @@ mod tests {
         );
         assert_eq!(download_path("x"), "/api/soulseek/downloads/x");
     }
+
+    #[test]
+    fn search_is_offered_only_when_slskd_is_signed_in() {
+        let on = Capability { soulseek: true };
+        let off = Capability { soulseek: false };
+        let net = |ready: bool, state: &str| Network {
+            configured: true,
+            reachable: true,
+            state: Some(state.into()),
+            search_ready: ready,
+            ..Network::default()
+        };
+        assert_eq!(readiness_of(on, Some(net(true, "loggedIn"))), Readiness::Ready);
+        for n in [net(false, "connected"), net(false, "disconnected"), Network::default()] {
+            assert_eq!(readiness_of(on, Some(n.clone())), Readiness::Offline(n));
+        }
+        assert_eq!(readiness_of(off, Some(net(true, "loggedIn"))), Readiness::Unavailable);
+        assert_eq!(readiness_of(off, None), Readiness::Unavailable);
+    }
+
 }

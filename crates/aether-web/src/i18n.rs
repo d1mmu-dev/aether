@@ -341,6 +341,82 @@ catalogue! {
         "Save the key removal before testing",
         "Przed testem zapisz usunięcie klucza",
     ),
+    // settings: Soulseek network status and commands (D-306)
+    NetworkHeading => ("Soulseek network", "Sieć Soulseek"),
+    NetworkDisconnected => ("Not connected", "Nie połączono"),
+    NetworkConnecting => ("Connecting…", "Łączenie…"),
+    NetworkConnectedNotSignedIn => (
+        "Connected, not signed in yet",
+        "Połączono, jeszcze bez zalogowania",
+    ),
+    NetworkSigningIn => ("Signing in…", "Logowanie…"),
+    NetworkSignedIn => ("Connected and signed in", "Połączono i zalogowano"),
+    NetworkDisconnecting => ("Disconnecting…", "Rozłączanie…"),
+    NetworkUnknownState => ("Unknown state", "Nieznany stan"),
+    NetworkRetrying => (
+        "slskd keeps retrying the connection until it succeeds or you disconnect.",
+        "slskd ponawia połączenie, dopóki się nie uda albo go nie rozłączysz.",
+    ),
+    NetworkPendingReconnect => (
+        "A changed slskd setting takes effect after Disconnect and Connect.",
+        "Zmienione ustawienie slskd zadziała po rozłączeniu i ponownym połączeniu.",
+    ),
+    NetworkNotConfigured => (
+        "slskd is not turned on with an address yet. Set it up under Advanced below.",
+        "slskd nie jest jeszcze włączony z adresem. Skonfiguruj go niżej w sekcji Zaawansowane.",
+    ),
+    NetworkKeyRejected => ("slskd rejected the API key", "slskd odrzucił klucz API"),
+    NetworkNoAnswer => ("slskd did not answer", "slskd nie odpowiedział"),
+    NetworkUnexpected => ("slskd answered unexpectedly", "slskd odpowiedział nieoczekiwanie"),
+    NetworkOutboundOff => (
+        "Outbound connections are turned off on this server",
+        "Połączenia wychodzące są na tym serwerze wyłączone",
+    ),
+    NetworkAdminKeyRequired => (
+        "slskd refused: Connect and Disconnect need an slskd API key with the administrator role.",
+        "slskd odmówił: Połącz i Rozłącz wymagają klucza API slskd z rolą administratora.",
+    ),
+    NetworkConnect => ("Connect", "Połącz"),
+    NetworkDisconnect => ("Disconnect", "Rozłącz"),
+    NetworkRefresh => ("Check status", "Sprawdź stan"),
+    NetworkConnectRequested => (
+        "Connect requested. slskd is connecting; check the status in a moment.",
+        "Zlecono połączenie. slskd się łączy; sprawdź stan za chwilę.",
+    ),
+    NetworkRestartRequested => (
+        "slskd restarted its connection attempt.",
+        "slskd rozpoczął próbę połączenia od nowa.",
+    ),
+    NetworkDisconnectRequested => ("Disconnected from Soulseek.", "Rozłączono z Soulseek."),
+    NetworkStale => (
+        "The slskd settings changed, so nothing was sent. The status was read again.",
+        "Ustawienia slskd się zmieniły, więc nic nie wysłano. Stan odczytano ponownie.",
+    ),
+    NetworkUnknownOutcome => (
+        "No answer: the command may or may not have been applied. It was not repeated; the status was read again.",
+        "Brak odpowiedzi: polecenie mogło, ale nie musiało zadziałać. Nie powtórzono go; stan odczytano ponownie.",
+    ),
+    NetworkAccountHeading => ("Soulseek account", "Konto Soulseek"),
+    NetworkAccountNote => (
+        "Aether cannot set the Soulseek username and password yet. slskd reads them from its own configuration (its settings file or environment); set them there, then use Connect. Account settings inside Aether are planned.",
+        "Aether nie umie jeszcze ustawić nazwy użytkownika i hasła Soulseek. slskd odczytuje je z własnej konfiguracji (pliku ustawień lub zmiennych środowiskowych); ustaw je tam, a potem użyj Połącz. Ustawienia konta w Aether są planowane.",
+    ),
+    NetworkMountNote => (
+        "Finished downloads are imported from slskd's completed-downloads folder, which this server must be able to read. For an slskd on another machine that means a shared folder mounted here; its web address alone is not enough.",
+        "Ukończone pobrania są importowane z folderu ukończonych pobrań slskd, który ten serwer musi móc odczytać. Dla slskd na innej maszynie oznacza to udostępniony folder zamontowany tutaj; sam adres www nie wystarczy.",
+    ),
+    SlskdAdvanced => (
+        "Advanced: slskd engine address and API key",
+        "Zaawansowane: adres silnika slskd i klucz API",
+    ),
+    SoulseekNetworkOffline => (
+        "Search is off: slskd is not signed in to the Soulseek network.",
+        "Wyszukiwanie jest wyłączone: slskd nie jest zalogowany do sieci Soulseek.",
+    ),
+    SoulseekConnectInSettings => (
+        "Check or connect it in Settings",
+        "Sprawdź lub połącz w Ustawieniach",
+    ),
     // Soulseek search and downloads page (admin on the main profile only)
     NavSoulseek => ("Soulseek", "Soulseek"),
     SoulseekTitle => ("Soulseek downloads", "Pobieranie z Soulseek"),
@@ -858,6 +934,14 @@ impl UiError {
 }
 
 // ---- messages with arguments (whole sentences per language) -----------------------------------------------
+
+/// The signed-in Soulseek account as slskd reports it (D-306).
+pub fn network_signed_in_as(locale: Locale, name: &str) -> String {
+    match locale {
+        Locale::En => format!("Connected and signed in as {name}"),
+        Locale::Pl => format!("Połączono i zalogowano jako {name}"),
+    }
+}
 
 pub fn listening_as(locale: Locale, name: &str) -> String {
     match locale {

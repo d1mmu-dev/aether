@@ -8,5 +8,6 @@ pub mod podcasts;
 pub mod profiles;
 pub mod radio;
 pub mod soulseek;
+pub mod soulseek_network;
 pub mod system_settings;
 pub mod vibe;
