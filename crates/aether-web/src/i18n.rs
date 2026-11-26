@@ -1075,8 +1075,8 @@ catalogue! {
     ),
     IdentTracks => ("Tracks in the library", "Utwory w bibliotece"),
     IdentNoProposals => (
-        "No stored proposals. MusicBrainz has not been queried for this album, and this page does not query it.",
-        "Brak zapisanych propozycji. Dla tego albumu nie przeszukano MusicBrainz, a ta strona tego nie robi.",
+        "No proposals are stored for this album. This page does not query MusicBrainz.",
+        "Dla tego albumu nie zapisano żadnych propozycji. Ta strona nie przeszukuje MusicBrainz.",
     ),
     IdentCandidates => ("Stored proposals", "Zapisane propozycje"),
     IdentShown => ("Shown", "Wyświetlana"),

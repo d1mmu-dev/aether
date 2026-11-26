@@ -187,6 +187,16 @@ mod tests {
     }
 
     #[test]
+    fn empty_proposals_never_claim_musicbrainz_was_not_queried() {
+        // An empty list also follows a search that found nothing (`no_candidates`) or failed.
+        for l in [Locale::En, Locale::Pl] {
+            let text = Msg::IdentNoProposals.text(l);
+            assert!(!text.contains("has not been queried"), "{text}");
+            assert!(!text.contains("nie przeszukano"), "{text}");
+        }
+    }
+
+    #[test]
     fn server_codes_are_translated_and_unknown_codes_shown_as_received() {
         assert_eq!(
             label(Locale::En, "conflictingYears", issue_msg),
