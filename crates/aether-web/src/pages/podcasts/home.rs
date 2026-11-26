@@ -12,7 +12,7 @@ use aether_api_types::podcasts::{
 use vertigo::{Computed, DomNode, Resource, Value, bind, dom, get_driver};
 
 use super::ai::{hidden_note, labelled, pill, show_ai_state, visible, when_known};
-use super::country::{self, Generation, fenced};
+use super::country::{self, Generation, Scope, fenced};
 use super::{
     ShowInfo, category_rows, discovery_card, episode_item, heading, image_url, resume_point,
 };
@@ -427,21 +427,24 @@ pub fn render(ctx: &Ctx) -> DomNode {
     let for_you = charts.for_you.to_computed();
     let top = charts.top.to_computed();
     let categories = charts.categories.to_computed();
-    // Admin on the main profile only (members get no select and no system-settings request); a
-    // saved country starts a new chart generation.
+    // Every profile chooses its own chart country (D-319); a saved country starts a new chart
+    // generation.
     let me = load(bind!(ctx, async move {
         ctx.client.get::<MeResponse>("/api/auth/me").await
     }));
     let reload: Rc<dyn Fn()> = Rc::new(bind!(ctx, charts, || charts.load(&ctx, true)));
-    let chart_country = me.map(|me| country::visible(&me)).render_value(bind!(
-        ctx,
-        reload,
-        |shown: bool| if shown {
-            country::picker(&ctx, "podcast-chart-country", reload.clone())
+    let chart_country = me
+        .map(|me| Scope::Profile.shown_to(&me))
+        .render_value(bind!(ctx, reload, |shown: bool| if shown {
+            country::picker(
+                &ctx,
+                Scope::Profile,
+                "podcast-chart-country",
+                reload.clone(),
+            )
         } else {
             dom! { <span class="hidden" /> }
-        }
-    ));
+        }));
 
     // Three independent requests: a failing one (e.g. Apple down for for-you) hides only its own
     // section. Category links leave out the categories a for-you row already shows.

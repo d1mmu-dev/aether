@@ -207,19 +207,36 @@ fn identification_section(
         }))
 }
 
-/// Upstream's Settings > Podcasts: the server-wide chart country, admin role AND the main profile
-/// only (the same picker as on the podcasts page; the server's route is admin-only too).
+/// Settings > Podcasts: every profile's own chart country (D-319) and, for an administrator on the
+/// main profile only, the server-wide default for profiles without a choice (upstream's setting;
+/// its route is admin-only too).
 fn podcasts_section(
     ctx: &Ctx,
     me: vertigo::Computed<vertigo::Resource<std::rc::Rc<MeResponse>>>,
 ) -> DomNode {
-    use crate::pages::podcasts::country;
-    me.map(|me| country::visible(&me))
-        .render_value(bind!(ctx, |shown: bool| {
+    use crate::pages::podcasts::country::{self, Scope};
+    me.map(|me| (Scope::Profile.shown_to(&me), Scope::Server.shown_to(&me)))
+        .render_value(bind!(ctx, |(shown, server): (bool, bool)| {
             if !shown {
                 return dom! { <span class="hidden" /> };
             }
-            let picker = country::picker(&ctx, "settings-podcast-chart-country", std::rc::Rc::new(|| {}));
+            let own = country::picker(
+                &ctx,
+                Scope::Profile,
+                "settings-podcast-chart-country",
+                std::rc::Rc::new(|| {}),
+            );
+            let default = if server {
+                let picker = country::picker(
+                    &ctx,
+                    Scope::Server,
+                    "settings-podcast-chart-country-default",
+                    std::rc::Rc::new(|| {}),
+                );
+                dom! { <div class="py-3">{picker}</div> }
+            } else {
+                dom! { <span class="hidden" /> }
+            };
             dom! {
                 <section id="podcasts" class="scroll-mt-24 animate-rise" data-settings="podcasts">
                     <div class="mb-4">
@@ -230,7 +247,8 @@ fn podcasts_section(
                         </div>
                         <p class="text-sm text-[var(--text-muted)]">{ctx.prefs.text(Msg::PodcastsSettingsIntro)}</p>
                     </div>
-                    <div class="py-3">{picker}</div>
+                    <div class="py-3">{own}</div>
+                    {default}
                     <div class="border-t border-white/5 mt-8 mb-8"></div>
                 </section>
             }

@@ -984,11 +984,19 @@ catalogue! {
         "co obserwują słuchacze Apple Podcasts",
     ),
     TopShowsOnApple => ("top shows on Apple Podcasts", "najpopularniejsze audycje w Apple Podcasts"),
-    /// The server-wide chart country select (admin on the main profile only; upstream Settings > Podcasts).
+    /// The profile's own chart country select (every profile, D-319).
     PodcastChartCountry => ("Chart country", "Kraj rankingów"),
     PodcastChartCountryHint => (
-        "Top shows, category charts and recommendations come from Apple Podcasts' charts for this country. This is a server-wide setting: it changes the charts for every profile.",
-        "Najpopularniejsze audycje, rankingi kategorii i rekomendacje pochodzą z rankingów Apple Podcasts dla tego kraju. To ustawienie całego serwera: zmienia rankingi dla wszystkich profili.",
+        "Top shows, category charts and recommendations come from Apple Podcasts' charts for this country. This choice applies only to this profile.",
+        "Najpopularniejsze audycje, rankingi kategorii i rekomendacje pochodzą z rankingów Apple Podcasts dla tego kraju. Ten wybór dotyczy tylko tego profilu.",
+    ),
+    /// The profile select's first option, followed by the default country's name in parentheses.
+    PodcastChartCountryFollowDefault => ("Server default", "Domyślny serwera"),
+    /// The server-wide default select (admin on the main profile only; upstream Settings > Podcasts).
+    PodcastChartCountryServer => ("Default chart country for profiles", "Domyślny kraj rankingów dla profili"),
+    PodcastChartCountryServerHint => (
+        "Used by every profile that has not chosen its own chart country.",
+        "Używany przez każdy profil, który nie wybrał własnego kraju rankingów.",
     ),
     PodcastChartCountrySaving => ("Saving the chart country…", "Zapisywanie kraju rankingów…"),
     PodcastChartCountrySaved => ("Chart country saved", "Zapisano kraj rankingów"),
