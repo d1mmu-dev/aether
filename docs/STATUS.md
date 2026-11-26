@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Identyfikacja metadanych (D-315):** nowy ekran tylko do odczytu dla administratora (Ustawienia → Identyfikacja metadanych): lista albumów z problemami tagów, szczegóły z utworami i zapisanymi propozycjami. Bez wyszukiwania i zapisu. Testy, przegląd i prawdziwa przeglądarka 14/14 przeszły.
+
 **Jakość audio (D-316):** listy utworów pokazują format i bitrate pliku źródłowego; odtwarzacz (desktop i mobile) pokazuje faktycznie strumieniowaną jakość, także po transkodowaniu do MP3. Etykieta i adres strumienia używają tej samej rozstrzygniętej jakości; błąd odczytu daje „nieznana jakość” bez przerywania odtwarzania. Testy zakresowe, przegląd 0C/0I i prawdziwe odtwarzanie na cichym wyjściu przeszły. Ekran identyfikacji metadanych wstrzymany (D-315 zarezerwowany).
 
 **Album grouping repaired (D-314):** the album key is artist plus normalized title, not year. Sequential imports with different year tags now share an album; explicit edition titles remain separate. Migration 0068 merged the existing duplicate without changing music files or losing tracks, users or profiles. Canonical/displaced metadata and queued-work decisions are preserved. Focused migration5/5 and scanner86/86, relevant DB/identity regressions, scoped Clippy/release build passed; two review findings fixed with RED/GREEN and re-reviewed. Actual main-development UI/browser12/12 and a completed reconcile confirm one album containing both tracks. No push or merge.
