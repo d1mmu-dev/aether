@@ -66,6 +66,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
     }));
     let show_form = Value::new(false);
     let soulseek_section = soulseek::section(ctx, me.clone());
+    let identification_section = identification_section(ctx, me.clone());
     let signed_in = resource_view(
         &ctx.prefs,
         me.clone(),
@@ -164,11 +165,44 @@ pub fn render(ctx: &Ctx) -> DomNode {
                         {profile_section}
                         {apps_section}
                         {soulseek_section}
+                        {identification_section}
                     </div>
                 </div>
             </div>
         </div>
     }
+}
+
+/// The entry to the read-only metadata identification review (D-315): admin role AND the main profile
+/// only, never while unknown. The page checks again and the server's routes are admin-only.
+fn identification_section(
+    ctx: &Ctx,
+    me: vertigo::Computed<vertigo::Resource<std::rc::Rc<MeResponse>>>,
+) -> DomNode {
+    me.map(|me| soulseek::visible(&me))
+        .render_value(bind!(ctx, |shown: bool| {
+            if !shown {
+                return dom! { <span class="hidden" /> };
+            }
+            let href = crate::route::Route::Identification { album: None }.to_string();
+            dom! {
+                <section id="identification" class="scroll-mt-24 animate-rise" data-settings="identification">
+                    <div class="mb-4">
+                        <div class="flex items-center gap-3 mb-1">
+                            <span aria-hidden="true" class="w-1 rounded-full shrink-0 h-6 bg-brand"></span>
+                            <h2 class="font-bold tracking-tight text-white text-lg">{ctx.prefs.text(Msg::IdentTitle)}</h2>
+                            <span class="flex-1 border-t border-white/10"></span>
+                        </div>
+                    </div>
+                    {row(
+                        ctx.prefs.text(Msg::IdentReview),
+                        dom! { <p class="text-xs text-[var(--text-muted)] mt-0.5">{ctx.prefs.text(Msg::IdentSettingsHint)}</p> },
+                        dom! { <a href={href} class={BUTTON} data-testid="settings-identification-link">{ctx.prefs.text(Msg::IdentOpen)}</a> },
+                    )}
+                    <div class="border-t border-white/5 mt-8 mb-8"></div>
+                </section>
+            }
+        }))
 }
 
 /// The persisted podcast AI switch (aether-only, D-207): AI-labelled shows and episodes are hidden

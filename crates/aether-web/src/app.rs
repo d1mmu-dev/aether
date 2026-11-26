@@ -134,7 +134,7 @@ pub fn render() -> DomNode {
                 Route::Radio => pages::radio::render(&ctx),
                 Route::Stats => pages::stats::render(&ctx),
                 Route::Soulseek => pages::soulseek::render(&ctx),
-                Route::Identification { .. } => pages::not_found(&ctx.prefs),
+                Route::Identification { .. } => pages::identification::render(&ctx),
                 Route::Mix { id } => pages::mixes::mix_page(&ctx, id),
                 Route::NotFound => pages::not_found(&ctx.prefs),
             }

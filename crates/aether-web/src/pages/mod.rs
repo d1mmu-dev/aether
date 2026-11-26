@@ -2,6 +2,7 @@
 
 pub mod albums;
 pub mod artists;
+pub mod identification;
 pub mod login;
 pub mod mixes;
 pub mod onboarding;

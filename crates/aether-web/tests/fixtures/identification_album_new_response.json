@@ -1,0 +1,37 @@
+{
+  "album": {
+    "artist": "Other Example",
+    "id": "01a2167e-a93f-75e9-a04b-2bf3942fe933",
+    "title": "Third Example Album",
+    "tracks": [
+      {
+        "artist": "Other Example",
+        "disc": 1,
+        "duration": 396,
+        "id": "01a2167e-a93f-75e9-a04b-2bf3942fe940",
+        "path": "Other Example/Folder 1/01 First Example Track.flac",
+        "recordingMbid": "00000000-0000-4000-8000-000000000000",
+        "title": "First Example Track",
+        "trackNo": 1
+      },
+      {
+        "artist": "Other Example",
+        "disc": 1,
+        "duration": 241,
+        "id": "01a2167e-a93f-75e9-a04b-2bf3942fe941",
+        "path": "Other Example/Folder 2/03 Second Example Track.flac",
+        "recordingMbid": "00000000-0000-4000-8000-000000000001",
+        "title": "Second Example Track",
+        "trackNo": 3
+      }
+    ],
+    "year": 1999
+  },
+  "candidates": [],
+  "conflict": null,
+  "error": null,
+  "recommendation": null,
+  "selected": null,
+  "state": "new",
+  "userMbidKept": false
+}

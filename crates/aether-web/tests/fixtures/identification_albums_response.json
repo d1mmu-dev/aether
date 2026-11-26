@@ -1,0 +1,68 @@
+{
+  "albums": [
+    {
+      "album": "First Example Album (Deluxe Edition)",
+      "albumId": "01a2167e-a93f-75e9-a04b-2bf3942fe931",
+      "appliedAt": null,
+      "artist": "Example Artist",
+      "distance": null,
+      "issues": [
+        "folderSplit"
+      ],
+      "recommendation": null,
+      "releaseMbid": null,
+      "searchedAt": null,
+      "state": "new",
+      "trackCount": 17,
+      "year": 2008
+    },
+    {
+      "album": "Second Example Album",
+      "albumId": "01a2167e-a93f-75e9-a04b-2bf3942fe932",
+      "appliedAt": null,
+      "artist": "Example Artist",
+      "distance": null,
+      "issues": [
+        "missingYear",
+        "missingTrackNumbers"
+      ],
+      "recommendation": null,
+      "releaseMbid": null,
+      "searchedAt": null,
+      "state": "new",
+      "trackCount": 3,
+      "year": null
+    },
+    {
+      "album": "Third Example Album",
+      "albumId": "01a2167e-a93f-75e9-a04b-2bf3942fe933",
+      "appliedAt": null,
+      "artist": "Other Example",
+      "distance": null,
+      "issues": [
+        "conflictingYears"
+      ],
+      "recommendation": null,
+      "releaseMbid": null,
+      "searchedAt": null,
+      "state": "new",
+      "trackCount": 2,
+      "year": 1999
+    },
+    {
+      "album": "Fourth Example Album",
+      "albumId": "01a2167e-a93f-75e9-a04b-2bf3942fe934",
+      "appliedAt": null,
+      "artist": "Proposed Example",
+      "distance": 0.0812,
+      "issues": [],
+      "recommendation": "medium",
+      "releaseMbid": "5f1c0a2e-1b1b-4b8e-9a51-0c9a2b6e7d10",
+      "searchedAt": "2026-11-20T10:11:12Z",
+      "state": "proposed",
+      "trackCount": 2,
+      "year": 2001
+    }
+  ],
+  "total": 67
+}

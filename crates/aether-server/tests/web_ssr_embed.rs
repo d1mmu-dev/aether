@@ -438,13 +438,24 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
 
     // M10 identification review: a public read-only shell; who may read stored proposals is decided in
     // the browser (and by the server's admin-only routes), so nothing about the library is rendered here.
-    let review = reqwest::get(format!("{base}/identification")).await.unwrap();
+    let review = reqwest::get(format!("{base}/identification"))
+        .await
+        .unwrap();
     assert_eq!(review.status(), StatusCode::OK);
     let review = review.text().await.unwrap();
-    assert!(review.contains(r#"data-testid="identification-page""#), "{review}");
-    assert!(review.contains(r#"data-testid="identification-readonly""#), "{review}");
+    assert!(
+        review.contains(r#"data-testid="identification-page""#),
+        "{review}"
+    );
+    assert!(
+        review.contains(r#"data-testid="identification-readonly""#),
+        "{review}"
+    );
     assert!(review.contains("Metadata identification"), "{review}");
-    assert!(!review.contains(r#"data-testid="identification-row""#), "{review}");
+    assert!(
+        !review.contains(r#"data-testid="identification-row""#),
+        "{review}"
+    );
 
     // A mix's page (M5b Phase F): its public shell (the mix loads in the browser)).
     let mix = reqwest::get(format!("{base}/mix?id=deep-cuts-2026-11-22"))
