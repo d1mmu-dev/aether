@@ -206,9 +206,14 @@ mod tests {
             label(Locale::Pl, "conflictingYears", issue_msg),
             "Utwory mają różne lata"
         );
+        // `folderSplit` (aether-db attention.rs): one folder's tracks land in several albums.
         assert_eq!(
             label(Locale::Pl, "folderSplit", issue_msg),
-            "Album rozdzielony między foldery"
+            "Folder zawiera kilka albumów"
+        );
+        assert_eq!(
+            label(Locale::En, "folderSplit", issue_msg),
+            "Folder holds several albums"
         );
         assert_eq!(
             label(Locale::En, "no_candidates", state_msg),

@@ -1127,7 +1127,7 @@ catalogue! {
     IdentIssueConflictingYears => ("Tracks disagree on the year", "Utwory mają różne lata"),
     IdentIssueMissingTrackNumbers => ("Missing track numbers", "Brak numerów utworów"),
     IdentIssueDuplicateTrackNumbers => ("Duplicate track numbers", "Powtórzone numery utworów"),
-    IdentIssueFolderSplit => ("Album split across folders", "Album rozdzielony między foldery"),
+    IdentIssueFolderSplit => ("Folder holds several albums", "Folder zawiera kilka albumów"),
     IdentIssueSymlink => ("Files reached through a symbolic link", "Pliki dostępne przez dowiązanie symboliczne"),
     IdentOriginTag => ("From file tags", "Z tagów plików"),
     IdentOriginSearch => ("From a MusicBrainz search", "Z wyszukiwania w MusicBrainz"),
