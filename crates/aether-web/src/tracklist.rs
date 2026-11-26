@@ -206,6 +206,8 @@ pub fn library_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
             let add = add_to_playlist(ctx, t.id.to_string(), ROW_ACTION);
             let cover = cover_box(ctx, t, 80, "relative w-11 h-11 bg-(--bg-tertiary) rounded border border-white/10 flex items-center justify-center overflow-hidden shrink-0");
             let badge = quality_badge(ctx, t);
+            // Narrow rows leave no room beside the actions: the badge gets its own line there.
+            let mobile_badge = quality_badge(ctx, t);
             let style = format!("--i: {};", i.min(20));
             dom! {
                 <div data-track-row="true" class={row_class} style={style}>
@@ -220,9 +222,9 @@ pub fn library_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
                         {cover}
                         <div class="min-w-0">
                             <h3 class={title_class}>{title}</h3>
-                            <div class="flex flex-col md:flex-row md:items-center gap-0.5 md:gap-2 min-w-0">
+                            <div class="flex items-center gap-2 min-w-0">
                                 <p class="text-xs tabular-nums text-[var(--text-muted)] truncate">{artist}</p>
-                                <div class="min-w-0 overflow-hidden">{badge}</div>
+                                <div class="hidden md:block shrink-0">{badge}</div>
                             </div>
                         </div>
                     </div>
@@ -234,6 +236,7 @@ pub fn library_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
                         {add}
                         <span class="text-sm tabular-nums font-bold text-[var(--text-muted)] w-12 text-right">{len}</span>
                     </div>
+                    <div class="col-span-full md:hidden pl-11 -mt-2">{mobile_badge}</div>
                 </div>
             }
         })
