@@ -220,18 +220,22 @@ fn podcasts_section(
             if !shown {
                 return dom! { <span class="hidden" /> };
             }
+            let own_picker = country::Picker::new(Scope::Profile);
             let own = country::picker(
                 &ctx,
-                Scope::Profile,
+                own_picker.clone(),
                 "settings-podcast-chart-country",
                 std::rc::Rc::new(|| {}),
             );
             let default = if server {
+                // A new server-wide default renames the profile's "Server default (X)" option at once.
+                let server_picker = country::Picker::new(Scope::Server);
+                let follow = bind!(own_picker, server_picker, || own_picker.follow_server(&server_picker));
                 let picker = country::picker(
                     &ctx,
-                    Scope::Server,
+                    server_picker,
                     "settings-podcast-chart-country-default",
-                    std::rc::Rc::new(|| {}),
+                    std::rc::Rc::new(follow),
                 );
                 dom! { <div class="py-3">{picker}</div> }
             } else {

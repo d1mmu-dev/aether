@@ -438,7 +438,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
         .render_value(bind!(ctx, reload, |shown: bool| if shown {
             country::picker(
                 &ctx,
-                Scope::Profile,
+                country::Picker::new(Scope::Profile),
                 "podcast-chart-country",
                 reload.clone(),
             )

@@ -161,6 +161,15 @@ impl Picker {
     }
 }
 
+impl Picker {
+    /// After `server` (the server-wide picker) saved, a profile picker names the new default.
+    pub fn follow_server(&self, server: &Picker) {
+        if let Some(code) = transaction(|c| server.stored.get(c)) {
+            self.default.set(code);
+        }
+    }
+}
+
 /// The select's entries: `options` (plus `shown` when it is missing); for a profile, first the
 /// server-wide default (value empty), named `follow` with the default country's name.
 pub fn choices(
@@ -238,10 +247,10 @@ async fn save(ctx: &Ctx, scope: Scope, code: &str) -> Result<(), ApiError> {
     }
 }
 
-/// The labelled select, its hint and the save feedback. Reads the stored choice once (browser
+/// The labelled select of `p`, its hint and the save feedback. Reads the stored choice once (browser
 /// only); `on_saved` runs after each successful save.
-pub fn picker(ctx: &Ctx, scope: Scope, test_id: &'static str, on_saved: Rc<dyn Fn()>) -> DomNode {
-    let p = Picker::new(scope);
+pub fn picker(ctx: &Ctx, p: Picker, test_id: &'static str, on_saved: Rc<dyn Fn()>) -> DomNode {
+    let scope = p.scope;
     let (label, hint) = match scope {
         Scope::Profile => (Msg::PodcastChartCountry, Msg::PodcastChartCountryHint),
         Scope::Server => (
@@ -599,6 +608,25 @@ mod tests {
         // The next choice clears the message.
         assert_eq!(p.choose("pl"), Some("pl".into()));
         assert_eq!(transaction(|c| p.error.get(c)), None);
+    }
+
+    #[test]
+    fn the_profile_picker_names_a_newly_saved_server_default() {
+        let own = Picker::new(Scope::Profile);
+        own.loaded(Ok(choice("", "us")));
+        let server = Picker::new(Scope::Server);
+        server.loaded(Ok(choice("us", "us")));
+        let code = server.choose("pl").unwrap();
+        server.finish(code, Ok(()));
+        own.follow_server(&server);
+        assert_eq!(transaction(|c| own.default.get(c)), "pl");
+        // The profile's own choice is left alone.
+        assert_eq!(transaction(|c| own.stored.get(c)), Some(String::new()));
+        // A failed save names nothing new.
+        let code = server.choose("fr").unwrap();
+        server.finish(code, Err("nope".into()));
+        own.follow_server(&server);
+        assert_eq!(transaction(|c| own.default.get(c)), "pl");
     }
 
     #[test]
