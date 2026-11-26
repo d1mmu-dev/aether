@@ -35,7 +35,7 @@ use present::{
 };
 
 const BUTTON: &str = "inline-flex items-center justify-center rounded-lg border border-white/20 px-3 py-2 text-sm text-white hover:bg-white/10 aria-pressed:bg-brand/20 aria-pressed:border-brand disabled:opacity-50 disabled:cursor-not-allowed";
-const CHIP: &str = "inline-flex items-center rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-xs text-[var(--text-secondary)]";
+const CHIP: &str = "inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-xs text-[var(--text-secondary)]";
 const WARN_CHIP: &str = "inline-flex items-center rounded-full border border-warning/40 px-2 py-0.5 text-xs text-warning";
 const MUTED: &str = "text-sm text-[var(--text-muted)]";
 const CARD: &str = "rounded-lg border border-white/10 bg-white/5 p-4 space-y-3";
@@ -403,7 +403,7 @@ fn recommendation_chip(ctx: &Ctx, level: &str) -> DomNode {
 
 fn distance_chip(ctx: &Ctx, distance: f64) -> DomNode {
     let distance = distance_text(distance);
-    dom! { <span class={CHIP}><span>{ctx.prefs.text(Msg::IdentDistance)}</span>{" "}<span class="tabular-nums">{distance}</span></span> }
+    dom! { <span class={CHIP}><span>{ctx.prefs.text(Msg::IdentDistance)}</span><span class="tabular-nums">{distance}</span></span> }
 }
 
 fn pager(r: &Review, offset: i64, shown: usize, total: i64) -> DomNode {
@@ -498,7 +498,7 @@ fn tracks(ctx: &Ctx, detail: &AlbumDetail) -> DomNode {
             let duration = format_time(t.duration as f64);
             let mbid = t.recording_mbid.clone().unwrap_or_else(|| "—".to_owned());
             dom! { <tr data-testid="identification-track" data-track-id={t.id.clone()}>
-                <td class={TD}><span class="tabular-nums">{number}</span></td>
+                <td class={TD}><span class="tabular-nums whitespace-nowrap">{number}</span></td>
                 <td class={TD}><p>{title}</p><p class="text-xs text-[var(--text-muted)] break-all">{path}</p></td>
                 <td class={TD}>{artist}</td>
                 <td class={TD}><span class="tabular-nums">{duration}</span></td>
