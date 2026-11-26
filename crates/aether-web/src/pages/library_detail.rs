@@ -100,12 +100,12 @@ pub fn disc_headers(tracks: &[Track]) -> Vec<(usize, i32, Option<String>)> {
     headers
 }
 
-/// The artist's albums newest first; year-less albums last, otherwise in the server's order (upstream
-/// Discography's default "year" sort).
+/// The artist's albums newest first by their shown year ([`album_year`], as the cards show it); year-less
+/// albums last, otherwise in the server's order (upstream Discography's default "year" sort).
 pub fn newest_first(detail: &ArtistDetail) -> Vec<&AlbumDetail> {
     let mut albums: Vec<&AlbumDetail> = detail.albums.iter().collect();
     // Stable: equal years keep the server's title order.
-    albums.sort_by_key(|a| std::cmp::Reverse(a.album.year.map_or(i64::MIN, i64::from)));
+    albums.sort_by_key(|a| std::cmp::Reverse(album_year(&a.album).map_or(i64::MIN, i64::from)));
     albums
 }
 
@@ -231,6 +231,21 @@ mod tests {
             .map(|a| a.album.title.as_str())
             .collect();
         assert_eq!(titles, ["A1", "A2", "A0", "A3"]);
+    }
+
+    #[test]
+    fn discography_and_play_all_follow_the_shown_year() {
+        // Tag years say A0 is newest; the edited (shown) years say A1 is.
+        let mut detail = with_albums(&[Some(2010), Some(1990), None]);
+        detail.albums[1].album.display_year = Some(2020);
+        detail.albums[2].album.display_year = Some(2015);
+        let titles: Vec<&str> = newest_first(&detail)
+            .iter()
+            .map(|a| a.album.title.as_str())
+            .collect();
+        assert_eq!(titles, ["A1", "A2", "A0"]);
+        let queue: Vec<String> = artist_queue(&detail).into_iter().map(|t| t.title).collect();
+        assert_eq!(queue, ["T1", "T2", "T0"]);
     }
 
     #[test]
