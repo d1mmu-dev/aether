@@ -1,6 +1,7 @@
 //! The track rows shared by the tracks, search and playlist pages. Three looks, one behaviour: play (queues
 //! the whole visible list from that row), add to the queue, add to a playlist (a picker listing the user's
-//! playlists), plus per-page extras (the playlist page adds "Remove").
+//! playlists), plus per-page extras (the playlist page adds "Remove"). The album page reuses the playlist picker
+//! ([`playlist_picker`]) for its whole-album add.
 
 use std::rc::Rc;
 
@@ -65,11 +66,32 @@ pub fn add_message(locale: Locale, name: &str, answer: &AddItemsResponse) -> Str
     added_to_playlist(locale, name, answer.added > 0)
 }
 
-/// A button that opens the list of the user's playlists; picking one adds the track to it.
-fn add_to_playlist(ctx: &Ctx, track_id: String, button_class: &'static str) -> DomNode {
+/// The button that opens a [`playlist_picker`].
+pub struct PickerButton {
+    pub class: &'static str,
+    pub icon: &'static str,
+    pub icon_class: &'static str,
+    pub label: Msg,
+    pub testid: &'static str,
+    /// Where the list opens: under the button's right edge (rows) or its left edge.
+    pub menu_side: &'static str,
+    /// While true the button does nothing (an add is in flight).
+    pub disabled: Computed<bool>,
+}
+
+/// Called with the picked playlist's `(id, name)` and a handle that closes the list.
+pub type OnPick = Rc<dyn Fn(String, String, Rc<dyn Fn()>)>;
+
+/// A button that opens the list of the user's playlists (`GET /api/playlists?limit=100`); picking one calls
+/// `on_pick`. Shared by the track rows and the album page, so both offer the same list.
+pub fn playlist_picker(ctx: &Ctx, button: PickerButton, on_pick: OnPick) -> DomNode {
     let open = Value::new(false);
     let toggle = bind!(open, |_| open.change(|o| *o = !*o));
-    let picker = open.render_value(bind!(ctx, open, track_id, |is_open: bool| {
+    let menu_class = format!(
+        "absolute {} top-full mt-1 z-(--z-dropdown) w-56 max-h-64 overflow-y-auto rounded-lg border border-white/10 bg-[var(--bg-hover)] p-1 shadow-xl normal-case",
+        button.menu_side
+    );
+    let picker = open.render_value(bind!(ctx, open, on_pick, menu_class, |is_open: bool| {
         if !is_open {
             return dom! { <span /> };
         }
@@ -81,7 +103,7 @@ fn add_to_playlist(ctx: &Ctx, track_id: String, button_class: &'static str) -> D
         let inner = resource_view(
             &ctx.prefs,
             resource,
-            bind!(ctx, open, track_id, |lists: Rc<Vec<PlaylistListEntry>>| {
+            bind!(ctx, open, on_pick, |lists: Rc<Vec<PlaylistListEntry>>| {
                 if lists.is_empty() {
                     return dom! {
                         <span class="block px-3 py-2 text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::NoPlaylistsPicker)}</span>
@@ -92,23 +114,9 @@ fn add_to_playlist(ctx: &Ctx, track_id: String, button_class: &'static str) -> D
                     .map(|p| {
                         let name = p.summary.playlist.name.clone();
                         let id = p.summary.playlist.id.to_string();
-                        let pick = bind!(ctx, open, track_id, name, |_| {
-                            get_driver().spawn(bind!(ctx, open, track_id, name, id, async move {
-                                let body = AddItems::one(track_id);
-                                let result = ctx
-                                    .client
-                                    .post::<_, AddItemsResponse>(
-                                        &format!("/api/playlists/{id}/items"),
-                                        &body,
-                                    )
-                                    .await;
-                                ctx.notify(match result {
-                                    Ok(answer) => add_message(ctx.prefs.current(), &name, &answer),
-                                    Err(err) => err.message,
-                                });
-                                ctx.playlists_rev.change(|n| *n += 1);
-                                open.set(false);
-                            }));
+                        let pick = bind!(open, on_pick, name, id, |_| {
+                            let close: Rc<dyn Fn()> = Rc::new(bind!(open, || open.set(false)));
+                            on_pick(id.clone(), name.clone(), close);
                         });
                         dom! {
                             <button name="pick-playlist" on_click={pick}
@@ -122,19 +130,62 @@ fn add_to_playlist(ctx: &Ctx, track_id: String, button_class: &'static str) -> D
             }),
         );
         dom! {
-            <div class="absolute right-0 top-full mt-1 z-(--z-dropdown) w-56 max-h-64 overflow-y-auto rounded-lg border border-white/10 bg-[var(--bg-hover)] p-1 shadow-xl normal-case">
+            <div class={menu_class.clone()} data-testid="playlist-picker">
                 {inner}
             </div>
         }
     }));
+    let disabled = button.disabled.clone();
+    let toggle = move |e| {
+        if !vertigo::transaction(|c| disabled.get(c)) {
+            toggle(e);
+        }
+    };
+    let aria_disabled = button.disabled.map(|d| d.to_string());
+    let icon_node = icon(button.icon, button.icon_class);
     dom! {
         <div class="relative">
-            <button name="add-to-playlist" class={button_class} title={ctx.prefs.hint(Msg::AddToPlaylist)} aria-label={ctx.prefs.text(Msg::AddToPlaylist)} on_click={toggle}>
-                {icon("plus", "w-4 h-4")}
+            <button type="button" name="add-to-playlist" data-testid={button.testid} class={button.class}
+                aria-disabled={aria_disabled}
+                title={ctx.prefs.hint(button.label)} aria-label={ctx.prefs.text(button.label)} on_click={toggle}>
+                {icon_node}
             </button>
             {picker}
         </div>
     }
+}
+
+/// A row's button: picking a playlist adds the track to it.
+fn add_to_playlist(ctx: &Ctx, track_id: String, button_class: &'static str) -> DomNode {
+    let on_pick: OnPick = Rc::new(bind!(
+        ctx,
+        track_id,
+        |id: String, name: String, close: Rc<dyn Fn()>| {
+            get_driver().spawn(bind!(ctx, track_id, async move {
+                let body = AddItems::one(track_id);
+                let result = ctx
+                    .client
+                    .post::<_, AddItemsResponse>(&format!("/api/playlists/{id}/items"), &body)
+                    .await;
+                ctx.notify(match result {
+                    Ok(answer) => add_message(ctx.prefs.current(), &name, &answer),
+                    Err(err) => err.message,
+                });
+                ctx.playlists_rev.change(|n| *n += 1);
+                close();
+            }));
+        }
+    ));
+    let button = PickerButton {
+        class: button_class,
+        icon: "plus",
+        icon_class: "w-4 h-4",
+        label: Msg::AddToPlaylist,
+        testid: "track-add-to-playlist",
+        menu_side: "right-0",
+        disabled: Value::new(false).to_computed(),
+    };
+    playlist_picker(ctx, button, on_pick)
 }
 
 fn cover_box(ctx: &Ctx, t: &Track, size: u32, class: &'static str) -> DomNode {
@@ -161,25 +212,41 @@ fn quality_badge(ctx: &Ctx, t: &Track) -> DomNode {
     }
 }
 
+/// The library rows' grid columns: `# | title | album | actions` from `md` up, or without the album column.
+fn row_grid(album_column: bool) -> &'static str {
+    if album_column {
+        "grid grid-cols-[auto_1fr_auto] md:grid-cols-[auto_1fr_1fr_auto]"
+    } else {
+        "grid grid-cols-[auto_1fr_auto]"
+    }
+}
+
 const ROW_ACTION: &str = "w-10 h-10 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all duration-150 border border-transparent hover:border-white/20";
 
 /// The collection page's rows: `# | cover, title, artist | album | actions, duration`.
 pub fn library_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
-    library_rows_with(ctx, tracks, Vec::new())
+    library_rows_with(ctx, tracks, Vec::new(), true)
 }
 
 /// [`library_rows`] with section headers (the album page's discs): each `(index, node)` goes before row
-/// `index`. Playing a row still queues the whole list from that row.
-pub fn library_rows_with(ctx: &Ctx, tracks: Vec<Track>, headers: Vec<(usize, DomNode)>) -> DomNode {
+/// `index`; `album_column` false leaves out the album column (the album page, where every row has the same
+/// album). Playing a row still queues the whole list from that row.
+pub fn library_rows_with(
+    ctx: &Ctx,
+    tracks: Vec<Track>,
+    headers: Vec<(usize, DomNode)>,
+    album_column: bool,
+) -> DomNode {
+    let grid = row_grid(album_column);
     let tracks = Rc::new(tracks);
     let rows: Vec<DomNode> = tracks
         .iter()
         .enumerate()
         .map(|(i, t)| {
             let state = state_of(ctx, t.id.to_string());
-            let row_class = state.map(|(current, _)| {
+            let row_class = state.map(move |(current, _)| {
                 format!(
-                    "grid grid-cols-[auto_1fr_auto] md:grid-cols-[auto_1fr_1fr_auto] items-center gap-3 px-4 py-3 rounded-lg border-2 transition-all duration-200 group cursor-pointer touch-manipulation animate-rise {}",
+                    "{grid} items-center gap-3 px-4 py-3 rounded-lg border-2 transition-all duration-200 group cursor-pointer touch-manipulation animate-rise {}",
                     if current {
                         "bg-brand/10 border-brand/30"
                     } else {
@@ -206,7 +273,16 @@ pub fn library_rows_with(ctx: &Ctx, tracks: Vec<Track>, headers: Vec<(usize, Dom
             let play = play_from(ctx, &tracks, i);
             let title = t.title.clone();
             let artist = t.artist.name.clone();
-            let album_title = t.album.title.clone();
+            let album_cell = if album_column {
+                let album_title = t.album.title.clone();
+                dom! {
+                    <div class="hidden md:block min-w-0">
+                        <p class="text-xs tabular-nums text-[var(--text-muted)] truncate">{album_title}</p>
+                    </div>
+                }
+            } else {
+                dom! { <span class="hidden" /> }
+            };
             let len = format_time(t.duration as f64);
             let queue = queue_button(ctx, t, ROW_ACTION);
             let add = add_to_playlist(ctx, t.id.to_string(), ROW_ACTION);
@@ -234,9 +310,7 @@ pub fn library_rows_with(ctx: &Ctx, tracks: Vec<Track>, headers: Vec<(usize, Dom
                             </div>
                         </div>
                     </div>
-                    <div class="hidden md:block min-w-0">
-                        <p class="text-xs tabular-nums text-[var(--text-muted)] truncate">{album_title}</p>
-                    </div>
+                    {album_cell}
                     <div class="flex items-center gap-1">
                         {queue}
                         {add}
@@ -247,12 +321,20 @@ pub fn library_rows_with(ctx: &Ctx, tracks: Vec<Track>, headers: Vec<(usize, Dom
             }
         })
         .collect();
+    let album_head = if album_column {
+        dom! { <div class="hidden md:block text-xs font-semibold text-[var(--text-muted)]">{ctx.prefs.text(Msg::ColumnAlbum)}</div> }
+    } else {
+        dom! { <span class="hidden" /> }
+    };
+    let head_class = format!(
+        "{grid} items-center gap-3 px-4 py-3 bg-[var(--bg-primary)] border-2 border-white/10 rounded-lg mb-2"
+    );
     dom! {
         <div>
-            <div class="grid grid-cols-[auto_1fr_auto] md:grid-cols-[auto_1fr_1fr_auto] items-center gap-3 px-4 py-3 bg-[var(--bg-primary)] border-2 border-white/10 rounded-lg mb-2">
+            <div class={head_class}>
                 <div class="w-8 text-center text-xs font-semibold text-[var(--text-muted)]">"#"</div>
                 <div class="text-xs font-semibold text-[var(--text-muted)]">{ctx.prefs.text(Msg::ColumnTitle)}</div>
-                <div class="hidden md:block text-xs font-semibold text-[var(--text-muted)]">{ctx.prefs.text(Msg::ColumnAlbum)}</div>
+                {album_head}
                 <div class="w-[140px] text-right pr-2 text-xs font-semibold text-[var(--text-muted)]">{ctx.prefs.text(Msg::ColumnDuration)}</div>
             </div>
             <div class="space-y-1">{..with_headers(rows, headers)}</div>
@@ -402,6 +484,16 @@ mod tests {
             duplicates: i64::from(added == 0),
             rejected: vec![],
         }
+    }
+
+    #[test]
+    fn the_album_column_can_be_left_out() {
+        assert_eq!(
+            row_grid(true),
+            "grid grid-cols-[auto_1fr_auto] md:grid-cols-[auto_1fr_1fr_auto]"
+        );
+        // Without it the rows keep the narrow layout at every width.
+        assert_eq!(row_grid(false), "grid grid-cols-[auto_1fr_auto]");
     }
 
     #[test]

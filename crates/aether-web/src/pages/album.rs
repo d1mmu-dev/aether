@@ -1,5 +1,6 @@
 //! `/album?id=<uuid>`: one library album (upstream `app/album/[id]/page.tsx`, functional subset: hero with cover,
-//! title, artist link, year, song count and length; Play and Shuffle; the track list grouped by disc).
+//! title, artist link, year, song count and length; Play, Shuffle and Add to playlist; the track list grouped by
+//! disc, without the album column).
 //!
 //! The answer of `GET /api/library/albums/{id}` already carries every track, so the page makes one request. It is
 //! fenced: a late answer of a retried request or of an unmounted page is dropped.
@@ -11,6 +12,7 @@ use aether_api_types::library::Track;
 use vertigo::{DomElement, DomNode, DropResource, Value, bind, dom, get_driver};
 
 use crate::api::library::{self, AlbumDetail};
+use crate::api::playlists::{self, AddBatchAnswer};
 use crate::i18n::{self, Msg};
 use crate::icons::icon;
 use crate::pages::identification::present::Fence;
@@ -18,12 +20,13 @@ use crate::pages::library_detail::{DetailState, album_title, album_year, disc_he
 use crate::pages::mixes::shuffled;
 use crate::player::queue_item;
 use crate::route::Route;
-use crate::tracklist::library_rows_with;
+use crate::tracklist::{OnPick, PickerButton, library_rows_with, playlist_picker};
 use crate::ui::{Ctx, cover_url, empty_state};
 
 /// Small secondary buttons and links of the page messages.
 pub(super) const SMALL_BUTTON: &str = "inline-flex items-center justify-center gap-2 min-h-[44px] rounded-lg font-semibold transition-colors duration-200 bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-white border border-white/10 hover:border-white/20 px-4 text-sm";
 const PLAY_BUTTON: &str = "h-12 w-12 rounded-full bg-brand hover:scale-105 active:scale-95 flex items-center justify-center transition-all";
+const ADD_BUTTON: &str = "h-11 w-11 rounded-lg hover:bg-white/10 flex items-center justify-center text-[var(--text-secondary)] hover:text-white transition-all aria-disabled:opacity-50 aria-disabled:cursor-wait";
 const SHUFFLE_BUTTON: &str = "h-11 w-11 rounded-full hover:bg-white/10 flex items-center justify-center text-[var(--text-secondary)] hover:text-white transition-all";
 
 /// One detail page instance: its state, its fence and the request it repeats on retry.
@@ -175,6 +178,43 @@ pub(super) fn hero(
     }
 }
 
+/// The album's "add to playlist": one batch request at a time, its answer shown only while the page that
+/// sent it is still mounted.
+#[derive(Clone)]
+pub(super) struct AlbumAdd {
+    pub busy: Value<bool>,
+    fence: Fence,
+}
+
+impl AlbumAdd {
+    pub fn new(alive: Rc<Cell<bool>>) -> Self {
+        AlbumAdd {
+            busy: Value::new(false),
+            fence: Fence::new(alive),
+        }
+    }
+
+    /// Starts an add: its ticket, or `None` while another one is in flight.
+    pub fn begin(&self) -> Option<u64> {
+        if vertigo::transaction(|c| self.busy.get(c)) {
+            return None;
+        }
+        self.busy.set(true);
+        Some(self.fence.begin())
+    }
+
+    /// The add with `ticket` ended (whatever way): the playlists are refreshed once (`playlists_rev`), and
+    /// the answer may be shown only when the page is still mounted.
+    pub fn settle(&self, ticket: u64, playlists_rev: &Value<u32>) -> bool {
+        playlists_rev.change(|n| *n += 1);
+        let current = self.fence.current(ticket);
+        if current {
+            self.busy.set(false);
+        }
+        current
+    }
+}
+
 /// `/album?id=<id>`.
 pub fn render(ctx: &Ctx, id: String) -> DomNode {
     let loader: Loader<AlbumDetail> = Loader::new();
@@ -204,12 +244,59 @@ pub fn render(ctx: &Ctx, id: String) -> DomNode {
             });
             page_message(&ctx, "error", Msg::AlbumLoadFailed, Msg::ServerNoAnswer, retry_button(&ctx, message, again))
         }
-        DetailState::Ready(detail) => album_body(&ctx, &detail),
+        DetailState::Ready(detail) => album_body(&ctx, &detail, &loader.alive),
     }));
     loader.root("album-page").child(body).into()
 }
 
-fn album_body(ctx: &Ctx, detail: &Rc<AlbumDetail>) -> DomNode {
+/// The album's "add to playlist" button (upstream `AlbumActionBar`): picking a playlist adds every track, in
+/// album order, in one batch request; the toast says what was added and skipped.
+fn add_album_button(ctx: &Ctx, tracks: &[Track], alive: &Rc<Cell<bool>>) -> DomNode {
+    let add = AlbumAdd::new(alive.clone());
+    let body = Rc::new(playlists::album_batch(tracks));
+    let on_pick: OnPick = Rc::new(bind!(
+        ctx,
+        add,
+        body,
+        |id: String, name: String, close: Rc<dyn Fn()>| {
+            let Some(ticket) = add.begin() else {
+                return;
+            };
+            close();
+            get_driver().spawn(bind!(ctx, add, body, async move {
+                let result = playlists::add_batch(&ctx.client, &id, &body).await;
+                if add.settle(ticket, &ctx.playlists_rev) {
+                    ctx.notify(match result {
+                        Ok(AddBatchAnswer {
+                            added,
+                            skipped_existing,
+                            skipped_invalid,
+                        }) => i18n::album_added_to_playlist(
+                            ctx.prefs.current(),
+                            &name,
+                            added,
+                            skipped_existing,
+                            skipped_invalid,
+                        ),
+                        Err(err) => err.message,
+                    });
+                }
+            }));
+        }
+    ));
+    let button = PickerButton {
+        class: ADD_BUTTON,
+        icon: "list-plus",
+        icon_class: "w-5 h-5",
+        label: Msg::AddAlbumToPlaylist,
+        testid: "album-add-to-playlist",
+        menu_side: "left-0",
+        disabled: add.busy.to_computed(),
+    };
+    playlist_picker(ctx, button, on_pick)
+}
+
+fn album_body(ctx: &Ctx, detail: &Rc<AlbumDetail>, alive: &Rc<Cell<bool>>) -> DomNode {
     let album = &detail.album;
     let token = ctx.session.current_token();
     let title = album_title(album).to_owned();
@@ -269,13 +356,55 @@ fn album_body(ctx: &Ctx, detail: &Rc<AlbumDetail>) -> DomNode {
                 (at, node)
             })
             .collect();
-        library_rows_with(ctx, detail.tracks.clone(), headers)
+        library_rows_with(ctx, detail.tracks.clone(), headers, false)
+    };
+    let actions = if detail.tracks.is_empty() {
+        dom! { <span class="hidden" /> }
+    } else {
+        add_album_button(ctx, &detail.tracks, alive)
     };
     dom! {
         <div data-state="ready">
             {hero(art, Msg::AlbumEyebrow, "bg-type-album", ctx, title.clone(), meta)}
-            <div class="page-shell py-4">{play_buttons(ctx, &title, &detail.tracks, "album-play")}</div>
+            <div class="page-shell py-4 flex items-center gap-4">
+                {play_buttons(ctx, &title, &detail.tracks, "album-play")}
+                {actions}
+            </div>
             <div class="page-shell page-end" data-testid="album-tracks">{list}</div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vertigo::transaction;
+
+    fn busy(add: &AlbumAdd) -> bool {
+        transaction(|c| add.busy.get(c))
+    }
+
+    #[test]
+    fn one_album_add_at_a_time() {
+        let add = AlbumAdd::new(Rc::new(Cell::new(true)));
+        let rev = Value::new(0_u32);
+        let ticket = add.begin().expect("first add starts");
+        assert!(busy(&add));
+        assert_eq!(add.begin(), None, "a second pick waits for the first");
+        assert!(add.settle(ticket, &rev));
+        assert!(!busy(&add));
+        assert_eq!(transaction(|c| rev.get(c)), 1);
+        assert!(add.begin().is_some(), "the next add may start");
+    }
+
+    #[test]
+    fn a_late_answer_for_a_gone_page_is_dropped_but_still_refreshes_playlists() {
+        let alive = Rc::new(Cell::new(true));
+        let add = AlbumAdd::new(alive.clone());
+        let rev = Value::new(0_u32);
+        let ticket = add.begin().unwrap();
+        alive.set(false);
+        assert!(!add.settle(ticket, &rev));
+        assert_eq!(transaction(|c| rev.get(c)), 1);
     }
 }

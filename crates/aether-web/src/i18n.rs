@@ -758,6 +758,7 @@ catalogue! {
     ColumnDuration => ("Duration", "Czas"),
     ColumnActions => ("Actions", "Akcje"),
     AddToPlaylist => ("Add to playlist", "Dodaj do playlisty"),
+    AddAlbumToPlaylist => ("Add album to playlist", "Dodaj album do playlisty"),
     NoPlaylistsPicker => (
         "No playlists yet: create one on the Playlists page.",
         "Nie masz jeszcze playlist: utwórz ją na stronie Playlisty.",
@@ -1487,6 +1488,44 @@ pub fn added_to_playlist(locale: Locale, name: &str, added: bool) -> String {
     }
 }
 
+/// The toast after adding an album's tracks to the playlist called `name` in one batch: `added` new
+/// ones, `existing` already there (skipped, never added twice), `invalid` the server could not add.
+pub fn album_added_to_playlist(
+    locale: Locale,
+    name: &str,
+    added: i64,
+    existing: i64,
+    invalid: i64,
+) -> String {
+    let mut parts = vec![match (locale, added > 0, invalid > 0) {
+        (_, false, false) if existing == 1 => return added_to_playlist(locale, name, false),
+        (Locale::En, false, false) => return format!("All {existing} songs are already in {name}"),
+        (Locale::Pl, false, false) => {
+            return format!("Wszystkie utwory ({existing}) są już na playliście „{name}”");
+        }
+        (Locale::En, true, _) => format!("Added {} to {name}", song_count(locale, added)),
+        (Locale::Pl, true, _) => {
+            format!("Dodano {} do playlisty „{name}”", song_count(locale, added))
+        }
+        (Locale::En, false, true) => format!("Nothing new added to {name}"),
+        (Locale::Pl, false, true) => format!("Nic nowego nie dodano do playlisty „{name}”"),
+    }];
+    if existing > 0 {
+        parts.push(match locale {
+            Locale::En if existing == 1 => "1 already there was skipped".to_owned(),
+            Locale::En => format!("{existing} already there were skipped"),
+            Locale::Pl => format!("pominięto już obecne: {existing}"),
+        });
+    }
+    if invalid > 0 {
+        parts.push(match locale {
+            Locale::En => format!("{} couldn't be added", song_count(locale, invalid)),
+            Locale::Pl => format!("nie udało się dodać: {invalid}"),
+        });
+    }
+    parts.join("; ")
+}
+
 /// A playlist's total length: `4 min`, `1 hr 5 min` (legacy `formatTotalDuration`).
 pub fn total_duration(locale: Locale, seconds: i64) -> String {
     let (hours, mins) = (seconds / 3600, (seconds % 3600) / 60);
@@ -1917,6 +1956,53 @@ pub fn soulseek_results(locale: Locale, total: usize, shown: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_album_add_says_what_was_added_skipped_and_refused() {
+        let en = |a, e, i| album_added_to_playlist(Locale::En, "Road", a, e, i);
+        let pl = |a, e, i| album_added_to_playlist(Locale::Pl, "Road", a, e, i);
+        assert_eq!(en(12, 0, 0), "Added 12 songs to Road");
+        assert_eq!(en(1, 0, 0), "Added 1 song to Road");
+        assert_eq!(
+            en(10, 2, 0),
+            "Added 10 songs to Road; 2 already there were skipped"
+        );
+        assert_eq!(
+            en(10, 1, 0),
+            "Added 10 songs to Road; 1 already there was skipped"
+        );
+        assert_eq!(en(0, 12, 0), "All 12 songs are already in Road");
+        assert_eq!(en(0, 1, 0), "Already in Road");
+        assert_eq!(
+            en(3, 0, 1),
+            "Added 3 songs to Road; 1 song couldn't be added"
+        );
+        assert_eq!(
+            en(0, 2, 3),
+            "Nothing new added to Road; 2 already there were skipped; 3 songs couldn't be added"
+        );
+        assert_eq!(
+            en(0, 0, 2),
+            "Nothing new added to Road; 2 songs couldn't be added"
+        );
+
+        assert_eq!(pl(12, 0, 0), "Dodano 12 utworów do playlisty „Road”");
+        assert_eq!(pl(1, 0, 0), "Dodano 1 utwór do playlisty „Road”");
+        assert_eq!(pl(3, 0, 0), "Dodano 3 utwory do playlisty „Road”");
+        assert_eq!(
+            pl(10, 2, 0),
+            "Dodano 10 utworów do playlisty „Road”; pominięto już obecne: 2"
+        );
+        assert_eq!(
+            pl(0, 12, 0),
+            "Wszystkie utwory (12) są już na playliście „Road”"
+        );
+        assert_eq!(pl(0, 1, 0), "Ten utwór jest już na playliście „Road”");
+        assert_eq!(
+            pl(0, 2, 3),
+            "Nic nowego nie dodano do playlisty „Road”; pominięto już obecne: 2; nie udało się dodać: 3"
+        );
+    }
 
     #[test]
     fn locale_ids_round_trip_and_unknown_is_rejected() {

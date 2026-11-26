@@ -6,6 +6,7 @@ pub mod codec;
 pub mod identification;
 pub mod library;
 pub mod mixes;
+pub mod playlists;
 pub mod podcasts;
 pub mod profiles;
 pub mod radio;
