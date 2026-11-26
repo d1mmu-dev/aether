@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Album do playlisty (D-320):** przycisk na stronie albumu dodaje cały album do wybranej playlisty; duplikaty są pomijane. Drobne poprawki stron albumu/artysty i ustawień podcastów. Prawdziwa przeglądarka 14/14.
+
 **Kraj rankingów podcastów per profil (D-319):** każdy profil wybiera własny kraj rankingów; bez wyboru obowiązuje domyślny kraj serwera (ustawia administrator). Migracja 0069. Przegląd 0C/0I, prawdziwa przeglądarka 19/19 (dwa profile, różne kraje).
 
 **Kraj rankingów podcastów (D-318):** wybór kraju nad rankingami podcastów i w Ustawieniach (administrator, ustawienie całego serwera); zmiana odświeża rankingi i rekomendacje. Prawdziwa przeglądarka 15/15 (USA → Polska).
