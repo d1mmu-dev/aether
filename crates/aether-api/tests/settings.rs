@@ -165,6 +165,97 @@ async fn settings_are_per_user(pool: PgPool) {
     assert_eq!(b["playbackQuality"], "original");
 }
 
+// ---- D-319: the profile's own podcast chart country ----
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn podcast_chart_country_is_the_profiles_own_choice(pool: PgPool) {
+    let state = common::state(pool);
+    let (_, ana) = common::user_with_token(&state, "ana").await;
+    let (_, ben) = common::user_with_token(&state, "ben").await;
+    let server = axum_test::TestServer::new(aether_api::router(state)).unwrap();
+    let get = async |token: &str| -> Value {
+        server
+            .get("/api/settings")
+            .authorization_bearer(token)
+            .await
+            .json()
+    };
+    let fresh = get(&ana).await;
+    assert_eq!(fresh["podcastChartCountry"], Value::Null);
+    assert_eq!(fresh["podcastChartCountryDefault"], "us");
+    let saved: Value = server
+        .post("/api/settings")
+        .authorization_bearer(&ana)
+        .json(&json!({ "podcastChartCountry": " PL " }))
+        .await
+        .json();
+    assert_eq!(saved["podcastChartCountry"], "pl");
+    assert_eq!(get(&ana).await["podcastChartCountry"], "pl");
+    assert_eq!(get(&ben).await["podcastChartCountry"], Value::Null);
+    // Another field leaves the choice alone; `null` clears it.
+    server
+        .post("/api/settings")
+        .authorization_bearer(&ana)
+        .json(&json!({ "wifiOnly": true }))
+        .await
+        .assert_status_ok();
+    assert_eq!(get(&ana).await["podcastChartCountry"], "pl");
+    server
+        .post("/api/settings")
+        .authorization_bearer(&ana)
+        .json(&json!({ "podcastChartCountry": null }))
+        .await
+        .assert_status_ok();
+    assert_eq!(get(&ana).await["podcastChartCountry"], Value::Null);
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn podcast_chart_country_must_be_two_letters(pool: PgPool) {
+    let state = common::state(pool);
+    let (_, ana) = common::user_with_token(&state, "ana").await;
+    let server = axum_test::TestServer::new(aether_api::router(state)).unwrap();
+    server
+        .post("/api/settings")
+        .authorization_bearer(&ana)
+        .json(&json!({ "podcastChartCountry": "de" }))
+        .await
+        .assert_status_ok();
+    for bad in [
+        json!(""),
+        json!("u"),
+        json!("usa"),
+        json!("1a"),
+        json!("ü1"),
+        json!("éé"),
+        json!(5),
+        json!(true),
+    ] {
+        let res = server
+            .post("/api/settings")
+            .authorization_bearer(&ana)
+            .json(&json!({ "podcastChartCountry": bad, "wifiOnly": true }))
+            .await;
+        res.assert_status_bad_request();
+        let body: Value = res.json();
+        assert_eq!(body["error"], "Invalid settings", "{bad}");
+        assert_eq!(
+            body["details"],
+            json!([{
+                "path": ["podcastChartCountry"],
+                "message": "podcastChartCountry must be null or a two-letter country code"
+            }]),
+            "{bad}"
+        );
+    }
+    let got: Value = server
+        .get("/api/settings")
+        .authorization_bearer(&ana)
+        .await
+        .json();
+    assert_eq!(got["podcastChartCountry"], "de");
+    assert_eq!(got["wifiOnly"], false, "a rejected body stores nothing");
+}
+
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn cleanup_stale_jobs_is_unrouted(pool: PgPool) {
     let state = common::state(pool);

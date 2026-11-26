@@ -34,11 +34,13 @@ const UNTOUCHED: [(&str, &str); 3] = [("playlist_items", "id"), ("jobs", "id"), 
 
 /// Columns later migrations add to these tables, each null on every existing row:
 /// `playlists.mix_id` (0063, M5b) on every playlist that is not a saved mix, and
-/// `user_settings.ui_locale`/`ui_theme` (0066, D-287) because no profile has chosen yet.
-const LATER_COLUMNS: [(&str, &str); 3] = [
+/// `user_settings.ui_locale`/`ui_theme` (0066, D-287) and `podcast_chart_country` (0069, D-319)
+/// because no profile has chosen yet.
+const LATER_COLUMNS: [(&str, &str); 4] = [
     ("playlists", "mix_id"),
     ("user_settings", "ui_locale"),
     ("user_settings", "ui_theme"),
+    ("user_settings", "podcast_chart_country"),
 ];
 
 /// After the complete migration set every `LATER_COLUMNS` column exists and stays null on

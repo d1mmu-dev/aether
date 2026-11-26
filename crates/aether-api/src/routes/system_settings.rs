@@ -190,14 +190,11 @@ fn changes(
             },
             Key::PodcastChartCountry => {
                 let bad = || invalid(format!("{} must be a two-letter country code", key.name()));
-                let s = value.as_str().ok_or_else(bad)?;
-                let normalized = s.trim().to_lowercase();
-                if normalized.chars().count() != 2
-                    || !normalized.chars().all(|c| c.is_ascii_lowercase())
-                {
-                    return Err(bad());
-                }
-                out.push(Change::Plain(key, Value::String(normalized)));
+                let country = value
+                    .as_str()
+                    .and_then(aether_podcast::country::Country::parse)
+                    .ok_or_else(bad)?;
+                out.push(Change::Plain(key, Value::String(country.to_string())));
             }
         }
     }

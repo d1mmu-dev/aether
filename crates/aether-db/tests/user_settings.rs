@@ -107,3 +107,97 @@ async fn row_cascades_with_user(pool: PgPool) {
         .unwrap();
     assert_eq!(rows(&pool).await, 0);
 }
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn podcast_chart_country_is_set_kept_and_cleared(pool: PgPool) {
+    let id = ProfileId::new(user(&pool, "ana").await);
+    assert_eq!(
+        user_settings::get(&pool, id)
+            .await
+            .unwrap()
+            .podcast_chart_country,
+        None
+    );
+    let set = user_settings::upsert(
+        &pool,
+        id,
+        Patch {
+            podcast_chart_country: Some(Some("pl".into())),
+            ..Patch::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(set.podcast_chart_country.as_deref(), Some("pl"));
+    let kept = user_settings::upsert(
+        &pool,
+        id,
+        Patch {
+            wifi_only: Some(true),
+            ..Patch::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept.podcast_chart_country.as_deref(), Some("pl"));
+    let cleared = user_settings::upsert(
+        &pool,
+        id,
+        Patch {
+            podcast_chart_country: Some(None),
+            ..Patch::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(cleared.podcast_chart_country, None);
+    assert!(cleared.wifi_only);
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn podcast_chart_country_column_takes_only_two_lowercase_letters(pool: PgPool) {
+    let id = ProfileId::new(user(&pool, "ana").await);
+    for bad in ["PL", "p", "pol", "p1", " pl", ""] {
+        let res = user_settings::upsert(
+            &pool,
+            id,
+            Patch {
+                podcast_chart_country: Some(Some(bad.into())),
+                ..Patch::default()
+            },
+        )
+        .await;
+        assert!(res.is_err(), "{bad:?} stored");
+    }
+    assert_eq!(rows(&pool).await, 0);
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn effective_chart_country_prefers_the_profile_then_the_server(pool: PgPool) {
+    use aether_db::podcasts::chart_country_for;
+    let a = ProfileId::new(user(&pool, "ana").await);
+    let b = ProfileId::new(user(&pool, "ben").await);
+    assert_eq!(chart_country_for(&pool, a).await.unwrap(), None);
+    sqlx::query("INSERT INTO settings_kv (key, value) VALUES ('podcastChartCountry', '\"de\"')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    user_settings::upsert(
+        &pool,
+        a,
+        Patch {
+            podcast_chart_country: Some(Some("pl".into())),
+            ..Patch::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        chart_country_for(&pool, a).await.unwrap().as_deref(),
+        Some("pl")
+    );
+    assert_eq!(
+        chart_country_for(&pool, b).await.unwrap().as_deref(),
+        Some("de")
+    );
+}

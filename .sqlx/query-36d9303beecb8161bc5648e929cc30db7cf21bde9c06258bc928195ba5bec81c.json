@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT COALESCE(\n               (SELECT podcast_chart_country FROM user_settings WHERE profile_id = $1),\n               (SELECT value #>> '{}' FROM settings_kv\n                WHERE key = 'podcastChartCountry' AND jsonb_typeof(value) = 'string')\n           ) AS \"value\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "36d9303beecb8161bc5648e929cc30db7cf21bde9c06258bc928195ba5bec81c"
+}

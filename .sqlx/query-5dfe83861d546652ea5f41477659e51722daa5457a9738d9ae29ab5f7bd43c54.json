@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT profile_id AS \"profile_id: ProfileId\", playback_quality, wifi_only, offline_enabled, max_cache_size_mb,\n                  share_live_listening, podcast_ai_filter, ui_locale, ui_theme\n           FROM user_settings WHERE profile_id = $1",
+  "query": "SELECT profile_id AS \"profile_id: ProfileId\", playback_quality, wifi_only, offline_enabled, max_cache_size_mb,\n                  share_live_listening, podcast_ai_filter, ui_locale, ui_theme,\n                  podcast_chart_country\n           FROM user_settings WHERE profile_id = $1",
   "describe": {
     "columns": [
       {
@@ -47,6 +47,11 @@
         "ordinal": 8,
         "name": "ui_theme",
         "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "podcast_chart_country",
+        "type_info": "Text"
       }
     ],
     "parameters": {
@@ -63,8 +68,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "aa7191bbfeaf442cf9f8403fa8c98c8f5b56386634643a5152626d6bc8624ef0"
+  "hash": "5dfe83861d546652ea5f41477659e51722daa5457a9738d9ae29ab5f7bd43c54"
 }

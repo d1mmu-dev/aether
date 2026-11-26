@@ -17,6 +17,9 @@ pub struct UserSettings {
     pub ui_locale: Option<String>,
     /// Interface theme id (`midnight-slate`, `graphite`, `daylight`), `None` until chosen (D-287).
     pub ui_theme: Option<String>,
+    /// Lowercase two-letter Apple chart country, `None` until chosen: the server-wide one then
+    /// applies (D-319).
+    pub podcast_chart_country: Option<String>,
 }
 
 /// The interface language and theme ids a profile may store (shared with the web client).
@@ -35,6 +38,7 @@ impl UserSettings {
             podcast_ai_filter: "hide".into(),
             ui_locale: None,
             ui_theme: None,
+            podcast_chart_country: None,
         }
     }
 }
@@ -52,6 +56,8 @@ pub struct Patch {
     pub ui_locale: Option<Option<String>>,
     /// `Some(None)` clears the choice back to "not chosen".
     pub ui_theme: Option<Option<String>>,
+    /// `Some(None)` clears the choice back to the server-wide country.
+    pub podcast_chart_country: Option<Option<String>>,
 }
 
 /// The profile's row, or the defaults when there is none. Writes nothing.
@@ -59,7 +65,8 @@ pub async fn get(pool: &PgPool, profile: ProfileId) -> sqlx::Result<UserSettings
     let row = sqlx::query_as!(
         UserSettings,
         r#"SELECT profile_id AS "profile_id: ProfileId", playback_quality, wifi_only, offline_enabled, max_cache_size_mb,
-                  share_live_listening, podcast_ai_filter, ui_locale, ui_theme
+                  share_live_listening, podcast_ai_filter, ui_locale, ui_theme,
+                  podcast_chart_country
            FROM user_settings WHERE profile_id = $1"#,
         profile.into_uuid()
     )
@@ -74,9 +81,9 @@ pub async fn upsert(pool: &PgPool, profile: ProfileId, patch: Patch) -> sqlx::Re
         UserSettings,
         r#"INSERT INTO user_settings
                (profile_id, playback_quality, wifi_only, offline_enabled, max_cache_size_mb,
-                share_live_listening, podcast_ai_filter, ui_locale, ui_theme)
+                share_live_listening, podcast_ai_filter, ui_locale, ui_theme, podcast_chart_country)
            VALUES ($1, COALESCE($2, 'original'), COALESCE($3, false), COALESCE($4, false),
-                   COALESCE($5, 10240), COALESCE($6, true), COALESCE($7, 'hide'), $9, $11)
+                   COALESCE($5, 10240), COALESCE($6, true), COALESCE($7, 'hide'), $9, $11, $13)
            ON CONFLICT (profile_id) DO UPDATE SET
                playback_quality = COALESCE($2, user_settings.playback_quality),
                wifi_only = COALESCE($3, user_settings.wifi_only),
@@ -85,9 +92,11 @@ pub async fn upsert(pool: &PgPool, profile: ProfileId, patch: Patch) -> sqlx::Re
                share_live_listening = COALESCE($6, user_settings.share_live_listening),
                podcast_ai_filter = COALESCE($7, user_settings.podcast_ai_filter),
                ui_locale = CASE WHEN $8 THEN $9 ELSE user_settings.ui_locale END,
-               ui_theme = CASE WHEN $10 THEN $11 ELSE user_settings.ui_theme END
+               ui_theme = CASE WHEN $10 THEN $11 ELSE user_settings.ui_theme END,
+               podcast_chart_country =
+                   CASE WHEN $12 THEN $13 ELSE user_settings.podcast_chart_country END
            RETURNING profile_id AS "profile_id: ProfileId", playback_quality, wifi_only, offline_enabled, max_cache_size_mb,
-                     share_live_listening, podcast_ai_filter, ui_locale, ui_theme"#,
+                     share_live_listening, podcast_ai_filter, ui_locale, ui_theme, podcast_chart_country"#,
         profile.into_uuid(),
         patch.playback_quality,
         patch.wifi_only,
@@ -98,7 +107,9 @@ pub async fn upsert(pool: &PgPool, profile: ProfileId, patch: Patch) -> sqlx::Re
         patch.ui_locale.is_some(),
         patch.ui_locale.clone().flatten(),
         patch.ui_theme.is_some(),
-        patch.ui_theme.clone().flatten()
+        patch.ui_theme.clone().flatten(),
+        patch.podcast_chart_country.is_some(),
+        patch.podcast_chart_country.clone().flatten()
     )
     .fetch_one(pool)
     .await
