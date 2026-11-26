@@ -238,7 +238,7 @@ mod tests {
         // Unknown is no claim of human origin, and no label speaks of age suitability.
         for l in Locale::ALL {
             assert!(!title.text(l).to_lowercase().contains("human"));
-            assert!(!title.text(l).contains("bez AI"));
+            assert!(!title.text(l).to_lowercase().contains("bez ai"));
         }
         for (label, source) in [
             (AiLabel::Ai, None),
@@ -260,10 +260,10 @@ mod tests {
     #[test]
     fn card_subtitles_name_known_labels_only() {
         assert_eq!(with_label(Locale::En, "Host", AiLabel::Ai), "Host · AI");
-        assert_eq!(with_label(Locale::En, "", AiLabel::Human), "human");
+        assert_eq!(with_label(Locale::En, "", AiLabel::Human), "Human");
         assert_eq!(
             with_label(Locale::Pl, "Host", AiLabel::Human),
-            "Host · bez AI"
+            "Host · Bez AI"
         );
         assert_eq!(with_label(Locale::Pl, "Host", AiLabel::Unknown), "Host");
     }
@@ -286,11 +286,11 @@ mod tests {
         );
         assert_eq!(
             pill_text(true).text(Locale::En),
-            "showing AI content · hide"
+            "Showing AI content · hide"
         );
         assert_eq!(
             pill_text(false).text(Locale::Pl),
-            "treści AI ukryte · pokaż"
+            "Treści AI ukryte · pokaż"
         );
         assert_eq!(hidden_text(Locale::En, 0), None);
         assert_eq!(

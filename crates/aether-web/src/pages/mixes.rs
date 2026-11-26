@@ -358,7 +358,7 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
             .player
             .play_queue(shuffled(queue.clone()), 0));
         dom! {
-            <button type="button" name="shuffle-mix" aria-label={label} title={ctx.prefs.hint(Msg::ShufflePlay)} on_click={click}
+            <button type="button" name="shuffle-mix" aria-label={label} title={ctx.prefs.text(Msg::ShufflePlay)} on_click={click}
                 class="h-11 w-11 rounded-full hover:bg-white/10 flex items-center justify-center text-[var(--text-secondary)] hover:text-white transition-all">
                 {icon("shuffle", "w-5 h-5")}
             </button>

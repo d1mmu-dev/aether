@@ -892,17 +892,17 @@ catalogue! {
         "Twoja biblioteka na mapie klimatu. Użyj pola wyszukiwania, aby otworzyć utwór z klawiatury.",
     ),
     ClearSearch => ("Clear search", "Wyczyść wyszukiwanie"),
-    VibeSearchPlaceholder => ("find a track, artist or a sound", "znajdź utwór, wykonawcę lub brzmienie"),
+    VibeSearchPlaceholder => ("Find a track, artist or a sound", "Znajdź utwór, wykonawcę lub brzmienie"),
     VibeSearchLabel => ("Search tracks, artists or sounds", "Szukaj utworów, wykonawców lub brzmień"),
     ListeningForSound => (
-        "listening for tracks that sound like it…",
-        "szukanie utworów o podobnym brzmieniu…",
+        "Listening for tracks that sound like it…",
+        "Szukanie utworów o podobnym brzmieniu…",
     ),
     SoundSearchOff => (
-        "sound search is not available on this server",
-        "wyszukiwanie po brzmieniu nie jest dostępne na tym serwerze",
+        "Sound search is not available on this server",
+        "Wyszukiwanie po brzmieniu nie jest dostępne na tym serwerze",
     ),
-    SoundsLikeIt => ("sounds like it", "podobne brzmienie"),
+    SoundsLikeIt => ("Sounds like it", "Podobne brzmienie"),
     MatchingTracks => ("Matching tracks", "Pasujące utwory"),
     MoodsInLibrary => ("Moods in your library", "Nastroje w Twojej bibliotece"),
     VibeHintTitle => ("This is your music, mapped by vibe.", "To Twoja muzyka na mapie klimatu."),
@@ -957,34 +957,34 @@ catalogue! {
     SyncLibraryAction => ("Sync Library", "Synchronizuj bibliotekę"),
     Logout => ("Logout", "Wyloguj"),
     // podcasts (show titles, descriptions, authors, categories and feed text stay as received)
-    PodcastsHeading => ("podcasts", "podcasty"),
+    PodcastsHeading => ("Podcasts", "Podcasty"),
     PodcastsSubtitle => (
-        "find shows by category, sample an episode, follow the ones you like",
-        "znajdź audycje według kategorii, posłuchaj odcinka i obserwuj te, które lubisz",
+        "Find shows by category, sample an episode, follow the ones you like",
+        "Znajdź audycje według kategorii, posłuchaj odcinka i obserwuj te, które lubisz",
     ),
-    RssFeedAddress => ("rss feed address", "adres kanału RSS"),
-    FollowRssFeed => ("follow rss feed", "obserwuj kanał RSS"),
+    RssFeedAddress => ("RSS feed address", "Adres kanału RSS"),
+    FollowRssFeed => ("Follow RSS feed", "Obserwuj kanał RSS"),
     /// Client-side check of the feed address before anything is sent.
-    InvalidFeedAddress => ("that isn't a valid address", "to nie jest prawidłowy adres"),
-    CheckForNewEpisodes => ("check for new episodes", "sprawdź nowe odcinki"),
-    CheckingEpisodes => ("checking", "sprawdzanie…"),
+    InvalidFeedAddress => ("That isn't a valid address", "To nie jest prawidłowy adres"),
+    CheckForNewEpisodes => ("Check for new episodes", "Sprawdź nowe odcinki"),
+    CheckingEpisodes => ("Checking", "Sprawdzanie…"),
     CheckedForNewEpisodes => ("Checked for new episodes", "Sprawdzono nowe odcinki"),
     NoSubscribedPodcasts => ("No subscribed podcasts", "Nie obserwujesz żadnych podcastów"),
-    ContinueListening => ("continue listening", "słuchaj dalej"),
-    NewFromYourShows => ("new from your shows", "nowe w Twoich audycjach"),
+    ContinueListening => ("Continue listening", "Słuchaj dalej"),
+    NewFromYourShows => ("New from your shows", "Nowe w Twoich audycjach"),
     NoShowsYet => ("No shows yet", "Nie masz jeszcze audycji"),
     NoShowsYetHint => (
         "Find shows by category below, sample an episode, follow the ones you like.",
         "Znajdź audycje według kategorii poniżej, posłuchaj odcinka i obserwuj te, które lubisz.",
     ),
-    YourShows => ("your shows", "Twoje audycje"),
-    BrowseByCategory => ("browse by category", "przeglądaj według kategorii"),
-    TopShows => ("top shows", "najpopularniejsze audycje"),
+    YourShows => ("Your shows", "Twoje audycje"),
+    BrowseByCategory => ("Browse by category", "Przeglądaj według kategorii"),
+    TopShows => ("Top shows", "Najpopularniejsze audycje"),
     TopShowsBecause => (
-        "what Apple Podcasts listeners follow",
-        "co obserwują słuchacze Apple Podcasts",
+        "What Apple Podcasts listeners follow",
+        "Co obserwują słuchacze Apple Podcasts",
     ),
-    TopShowsOnApple => ("top shows on Apple Podcasts", "najpopularniejsze audycje w Apple Podcasts"),
+    TopShowsOnApple => ("Top shows on Apple Podcasts", "Najpopularniejsze audycje w Apple Podcasts"),
     /// The profile's own chart country select (every profile, D-319).
     PodcastChartCountry => ("Chart country", "Kraj rankingów"),
     PodcastChartCountryHint => (
@@ -1006,30 +1006,30 @@ catalogue! {
         "Where podcast discovery looks for what's popular",
         "Skąd odkrywanie podcastów bierze popularne audycje",
     ),
-    CategoryFallback => ("category", "kategoria"),
+    CategoryFallback => ("Category", "Kategoria"),
     NoShows => ("No shows", "Brak audycji"),
     NoShowsInCategory => (
         "Apple lists no shows in this category.",
         "Apple nie podaje żadnych audycji w tej kategorii.",
     ),
-    MoreShows => ("more shows", "więcej audycji"),
-    PodcastSearchPlaceholder => ("search shows and episodes", "szukaj audycji i odcinków"),
-    PodcastSearching => ("searching…", "szukam…"),
-    PodcastSearchResults => ("search results", "wyniki wyszukiwania"),
-    PodcastSearchShows => ("shows", "audycje"),
-    PodcastSearchEpisodes => ("episodes", "odcinki"),
-    NothingFound => ("nothing found", "nic nie znaleziono"),
+    MoreShows => ("More shows", "Więcej audycji"),
+    PodcastSearchPlaceholder => ("Search shows and episodes", "Szukaj audycji i odcinków"),
+    PodcastSearching => ("Searching…", "Szukam…"),
+    PodcastSearchResults => ("Search results", "Wyniki wyszukiwania"),
+    PodcastSearchShows => ("Shows", "Audycje"),
+    PodcastSearchEpisodes => ("Episodes", "Odcinki"),
+    NothingFound => ("Nothing found", "Nic nie znaleziono"),
     /// The show page's eyebrow (the same word in both languages).
-    PodcastEyebrow => ("podcast", "podcast"),
-    Follow => ("follow", "obserwuj"),
-    Following => ("following", "obserwujesz"),
-    EpisodesHeading => ("episodes", "odcinki"),
-    LatestEpisodes => ("latest episodes", "najnowsze odcinki"),
-    SimilarShows => ("similar shows", "podobne audycje"),
-    NewestFirst => ("newest first", "od najnowszych"),
-    OldestFirst => ("oldest first", "od najstarszych"),
-    EpisodesPrevious => ("previous", "poprzednie"),
-    EpisodesNext => ("next", "następne"),
+    PodcastEyebrow => ("Podcast", "Podcast"),
+    Follow => ("Follow", "Obserwuj"),
+    Following => ("Following", "Obserwujesz"),
+    EpisodesHeading => ("Episodes", "Odcinki"),
+    LatestEpisodes => ("Latest episodes", "Najnowsze odcinki"),
+    SimilarShows => ("Similar shows", "Podobne audycje"),
+    NewestFirst => ("Newest first", "Od najnowszych"),
+    OldestFirst => ("Oldest first", "Od najstarszych"),
+    EpisodesPrevious => ("Previous", "Poprzednie"),
+    EpisodesNext => ("Next", "Następne"),
     EpisodePlayed => ("played", "odsłuchany"),
     // podcast AI-content labels: about how content was made, never about age suitability
     /// The "AI" badge (the same abbreviation in both languages).
@@ -1037,7 +1037,7 @@ catalogue! {
     HumanBadge => ("Human", "Bez AI"),
     UnlabelledBadge => ("Unlabelled", "Bez oznaczenia"),
     /// A card subtitle's tag for a human-labelled item.
-    HumanTag => ("human", "bez AI"),
+    HumanTag => ("Human", "Bez AI"),
     AiByAdmin => (
         "AI-generated content, confirmed by an admin",
         "Treści wygenerowane przez AI — potwierdził administrator",
@@ -1066,11 +1066,11 @@ catalogue! {
         "No AI disclosure: not known whether AI was used",
         "Brak deklaracji: nie wiadomo, czy użyto AI",
     ),
-    AiShownPill => ("showing AI content · hide", "treści AI widoczne · ukryj"),
-    AiHiddenPill => ("AI content hidden · show", "treści AI ukryte · pokaż"),
-    MarkAsAi => ("mark as AI", "oznacz jako AI"),
-    ConfirmHuman => ("confirm human", "potwierdź: bez AI"),
-    ClearLabel => ("clear label", "usuń oznaczenie"),
+    AiShownPill => ("Showing AI content · hide", "Treści AI widoczne · ukryj"),
+    AiHiddenPill => ("AI content hidden · show", "Treści AI ukryte · pokaż"),
+    MarkAsAi => ("Mark as AI", "Oznacz jako AI"),
+    ConfirmHuman => ("Confirm human", "Potwierdź: bez AI"),
+    ClearLabel => ("Clear label", "Usuń oznaczenie"),
     // unknown address
     PageNotFound => ("Page not found", "Nie znaleziono strony"),
     BackToLibrary => ("Back to the library", "Wróć do biblioteki"),
@@ -1148,8 +1148,8 @@ catalogue! {
         "Identyfikator wydania ustawiony przez użytkownika zostaje zachowany: zastosowanie go nie zastąpi.",
     ),
     IdentLastError => ("Last identification error", "Ostatni błąd identyfikacji"),
-    IdentYes => ("yes", "tak"),
-    IdentNo => ("no", "nie"),
+    IdentYes => ("Yes", "Tak"),
+    IdentNo => ("No", "Nie"),
     IdentStateNew => ("Not identified yet", "Jeszcze nieidentyfikowany"),
     IdentStateQueued => ("Queued", "W kolejce"),
     IdentStateSearching => ("Searching", "Wyszukiwanie"),
@@ -1206,11 +1206,6 @@ impl Msg {
             Locale::En => en,
             Locale::Pl => pl,
         }
-    }
-
-    /// The tooltip form (`title=`): the legacy UI writes tooltips in lower case.
-    pub fn hint(self, locale: Locale) -> String {
-        self.text(locale).to_lowercase()
     }
 }
 
@@ -1810,8 +1805,8 @@ pub fn vibe_name_matches(locale: Locale, count: usize, query: &str) -> String {
 /// A failed sound search; `reason` is the server's message as received.
 pub fn sound_search_failed(locale: Locale, reason: &str) -> String {
     match locale {
-        Locale::En => format!("sound search: {reason}"),
-        Locale::Pl => format!("wyszukiwanie po brzmieniu: {reason}"),
+        Locale::En => format!("Sound search: {reason}"),
+        Locale::Pl => format!("Wyszukiwanie po brzmieniu: {reason}"),
     }
 }
 
@@ -1897,8 +1892,8 @@ pub fn percent_played(locale: Locale, percent: i64) -> String {
 /// A for-you row's reason; `categories` are the category names as received.
 pub fn because_you_listen(locale: Locale, categories: &str) -> String {
     match locale {
-        Locale::En => format!("because you listen to {categories}"),
-        Locale::Pl => format!("bo słuchasz: {categories}"),
+        Locale::En => format!("Because you listen to {categories}"),
+        Locale::Pl => format!("Bo słuchasz: {categories}"),
     }
 }
 
@@ -2253,16 +2248,29 @@ mod tests {
     }
 
     #[test]
-    fn hints_are_lower_case_tooltips() {
-        assert_eq!(Msg::Home.hint(Locale::En), "home");
-        assert_eq!(
-            Msg::RepeatAllHint.hint(Locale::En),
-            "repeat: all (loop queue)"
-        );
-        assert_eq!(
-            Msg::SeekHint.hint(Locale::Pl),
-            "kliknij lub przeciągnij, aby przewinąć"
-        );
+    fn catalogue_sentences_start_with_a_capital() {
+        // Text is shown as written (no lowercasing stylesheet), so a sentence or a heading must be written
+        // capitalised. Exceptions: fragments used inside another sentence, the product name slskd, and
+        // abbreviations.
+        let inline = [
+            Msg::TheMusicDirectory,
+            Msg::UnknownError,
+            Msg::SlskdAddressPlaceholder,
+            Msg::EpisodePlayed, // the last part of an episode's `date · length · played` line
+        ];
+        for &m in Msg::ALL {
+            if inline.contains(&m) {
+                continue;
+            }
+            for l in Locale::ALL {
+                let t = m.text(l);
+                let first = t.chars().next().unwrap_or(' ');
+                assert!(
+                    !first.is_lowercase() || t.starts_with("slskd"),
+                    "{m:?} starts with a small letter in {l:?}: {t}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2503,11 +2511,11 @@ mod tests {
         assert_eq!(percent_played(Pl, 43), "odsłuchano 43%");
         assert_eq!(
             because_you_listen(En, "News, Comedy"),
-            "because you listen to News, Comedy"
+            "Because you listen to News, Comedy"
         );
         assert_eq!(
             because_you_listen(Pl, "News, Comedy"),
-            "bo słuchasz: News, Comedy"
+            "Bo słuchasz: News, Comedy"
         );
         assert_eq!(
             refresh_podcasts_failed(Pl, "Bad gateway"),

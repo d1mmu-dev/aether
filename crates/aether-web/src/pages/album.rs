@@ -128,7 +128,7 @@ pub(super) fn play_buttons(
         let label = ctx.prefs.format(move |l| i18n::play_mix(l, &name, false));
         let click = bind!(ctx, queue, |_| ctx.player.play_queue(queue.clone(), 0));
         dom! {
-            <button type="button" data-testid={testid} aria-label={label} title={ctx.prefs.hint(Msg::Play)} on_click={click} class={PLAY_BUTTON}>
+            <button type="button" data-testid={testid} aria-label={label} title={ctx.prefs.text(Msg::Play)} on_click={click} class={PLAY_BUTTON}>
                 {icon("play", "w-5 h-5 fill-current text-[var(--color-on-brand)] ml-0.5")}
             </button>
         }
@@ -141,7 +141,7 @@ pub(super) fn play_buttons(
             .play_queue(shuffled(queue.clone()), 0));
         let id = format!("{}-shuffle", testid.trim_end_matches("-play"));
         dom! {
-            <button type="button" data-testid={id} aria-label={label} title={ctx.prefs.hint(Msg::ShufflePlay)} on_click={click} class={SHUFFLE_BUTTON}>
+            <button type="button" data-testid={id} aria-label={label} title={ctx.prefs.text(Msg::ShufflePlay)} on_click={click} class={SHUFFLE_BUTTON}>
                 {icon("shuffle", "w-5 h-5")}
             </button>
         }

@@ -878,10 +878,10 @@ fn results_list(s: &Scene, r: &Results) -> DomNode {
                         <span class="block truncate text-sm text-[var(--text-primary)]">{title}</span>
                         <span class="block truncate text-xs text-white/60">{artist}<span class="ml-2 text-white/40">{via}</span></span>
                     </button>
-                    <button class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white" aria-label={prefs.text(Msg::Play)} title={prefs.hint(Msg::Play)} on_click={play}>
+                    <button class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white" aria-label={prefs.text(Msg::Play)} title={prefs.text(Msg::Play)} on_click={play}>
                         {icon("play", "h-3.5 w-3.5 fill-current")}
                     </button>
-                    <button class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white" aria-label={prefs.text(Msg::AddToQueue)} title={prefs.hint(Msg::AddToQueue)} on_click={queue}>
+                    <button class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white" aria-label={prefs.text(Msg::AddToQueue)} title={prefs.text(Msg::AddToQueue)} on_click={queue}>
                         {icon("list-plus", "h-4 w-4")}
                     </button>
                 </div>
@@ -1210,12 +1210,12 @@ fn match_rows(s: &Scene, id: &str, found: &SimilarResponse) -> DomNode {
             let similarity = logic::percent(t.similarity);
             dom! {
                 <div class="group flex items-center gap-1 rounded-lg hover:bg-white/[0.06]" data-vibe-match="true">
-                    <button class="min-w-0 flex-1 px-2 py-1.5 text-left" aria-label={prefs.text(Msg::Play)} title={prefs.hint(Msg::PlayFromHere)} on_click={play}>
+                    <button class="min-w-0 flex-1 px-2 py-1.5 text-left" aria-label={prefs.text(Msg::Play)} title={prefs.text(Msg::PlayFromHere)} on_click={play}>
                         <span class="block truncate text-xs text-[var(--text-primary)]">{title}</span>
                         <span class="block truncate text-[11px] text-white/55">{artist}</span>
                     </button>
-                    <span class="shrink-0 text-[11px] tabular-nums text-white/45" title={prefs.hint(Msg::SimilarityHint)}>{similarity}</span>
-                    <button class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white" aria-label={prefs.text(Msg::AddToQueue)} title={prefs.hint(Msg::AddToQueue)} on_click={queue}>
+                    <span class="shrink-0 text-[11px] tabular-nums text-white/45" title={prefs.text(Msg::SimilarityHint)}>{similarity}</span>
+                    <button class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white" aria-label={prefs.text(Msg::AddToQueue)} title={prefs.text(Msg::AddToQueue)} on_click={queue}>
                         {icon("list-plus", "h-4 w-4")}
                     </button>
                 </div>

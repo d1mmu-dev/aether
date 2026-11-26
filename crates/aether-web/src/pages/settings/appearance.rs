@@ -37,9 +37,8 @@ fn locale_button(ctx: &Ctx, locale: Locale) -> DomNode {
             }));
         }
     });
-    // Native names keep their own case; the body is lowercased by the base stylesheet.
     dom! {
-        <button type="button" class={CHOICE} style="text-transform: none" lang={locale.id()}
+        <button type="button" class={CHOICE} lang={locale.id()}
             data-locale={locale.id()} aria-pressed={pressed} disabled={flag(ctx.prefs.busy())} on_click={on_click}>{locale.native_name()}</button>
     }
 }

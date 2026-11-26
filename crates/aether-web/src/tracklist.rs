@@ -46,7 +46,7 @@ fn state_of(ctx: &Ctx, id: String) -> Computed<(bool, bool)> {
 fn queue_button(ctx: &Ctx, track: &Track, class: &'static str) -> DomNode {
     let (ctx, track) = (ctx.clone(), track.clone());
     let ctx_label = ctx.prefs.text(crate::i18n::Msg::AddToQueue);
-    let ctx_hint = ctx.prefs.hint(crate::i18n::Msg::AddToQueue);
+    let ctx_hint = ctx.prefs.text(crate::i18n::Msg::AddToQueue);
     let add = move |_: vertigo::ClickEvent| {
         ctx.player.enqueue(queue_item(&track));
         ctx.notify(crate::i18n::added_to_queue(
@@ -88,7 +88,7 @@ pub fn playlist_picker(ctx: &Ctx, button: PickerButton, on_pick: OnPick) -> DomN
     let open = Value::new(false);
     let toggle = bind!(open, |_| open.change(|o| *o = !*o));
     let menu_class = format!(
-        "absolute {} top-full mt-1 z-(--z-dropdown) w-56 max-h-64 overflow-y-auto rounded-lg border border-white/10 bg-[var(--bg-hover)] p-1 shadow-xl normal-case",
+        "absolute {} top-full mt-1 z-(--z-dropdown) w-56 max-h-64 overflow-y-auto rounded-lg border border-white/10 bg-[var(--bg-hover)] p-1 shadow-xl",
         button.menu_side
     );
     let picker = open.render_value(bind!(ctx, open, on_pick, menu_class, |is_open: bool| {
@@ -147,7 +147,7 @@ pub fn playlist_picker(ctx: &Ctx, button: PickerButton, on_pick: OnPick) -> DomN
         <div class="relative">
             <button type="button" name="add-to-playlist" data-testid={button.testid} class={button.class}
                 aria-disabled={aria_disabled}
-                title={ctx.prefs.hint(button.label)} aria-label={ctx.prefs.text(button.label)} on_click={toggle}>
+                title={ctx.prefs.text(button.label)} aria-label={ctx.prefs.text(button.label)} on_click={toggle}>
                 {icon_node}
             </button>
             {picker}

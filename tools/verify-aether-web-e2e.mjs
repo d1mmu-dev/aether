@@ -67,9 +67,6 @@ const send = (method, params = {}) => new Promise((r) => { const i = ++id; pendi
 const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails)); return r.result.result.value; };
 await send('Runtime.enable'); await send('Page.enable');
 await send('Runtime.addBinding', {name:'__reportAudioStart'});
-// aether-web copies the legacy `body { text-transform: lowercase }`, which makes innerText lowercase. The checks
-// below compare the real text, so switch the transform off in every document this run opens.
-await send('Page.addScriptToEvaluateOnNewDocument', { source: `setInterval(()=>{if(document.documentElement&&!document.getElementById('e2e-no-transform')){const s=document.createElement('style');s.id='e2e-no-transform';s.textContent='*{text-transform:none!important}';document.documentElement.appendChild(s)}},20)` });
 const goto = async (url) => { await send('Page.navigate', { url }); await sleep(2500); };
 const text = () => ev('document.body.innerText');
 const setInput = (name, v) => ev(`(()=>{const i=document.querySelector('input[name=${name}]');i.value=${JSON.stringify(v)};i.dispatchEvent(new Event('input',{bubbles:true}));return i.value})()`);

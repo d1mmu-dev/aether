@@ -162,9 +162,9 @@
 
 /* ── Type roles ───────────────────────────────────────────────────────────
  * Six roles cover every piece of text; size, weight and colour carry the
- * hierarchy. Nothing is capitalised: the body sets every page lowercase. Monospace
- * is only for machine strings (codes, tokens, URLs); aligned digits use tabular
- * figures instead. */
+ * hierarchy. Text is shown as written: names keep their tagged case and the
+ * interface its catalogue's. Monospace is only for machine strings (codes,
+ * tokens, URLs); aligned digits use tabular figures instead. */
 @layer components {
     /* The short status kicker above a page title. */
     .t-eyebrow {
@@ -205,10 +205,8 @@
         font-weight: 500;
     }
 
-    /* Machine strings only. <code> gets this for free, below. They keep their
-     * case, since a key or code has to be read exactly. */
+    /* Machine strings only. */
     .t-data {
-        text-transform: none;
         font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
             "Liberation Mono", monospace;
         font-size: 0.75rem;
@@ -378,19 +376,6 @@ body {
     font-family: "Montserrat", -apple-system, BlinkMacSystemFont,
         "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
     min-height: 100vh;
-    /* Every page is lowercase, as in Aether v2. Display only: typed, copied and
-     * submitted text keeps its case. */
-    text-transform: lowercase;
-}
-
-/* Browsers set form controls to text-transform: none; these follow the page. */
-button, input, textarea, select, optgroup, option {
-    text-transform: inherit;
-}
-
-/* Keys, codes and addresses are read exactly, so they keep their case. */
-code, pre, .font-mono {
-    text-transform: none;
 }
 
 /* Keyboard focus ring -- restores visibility removed by Tailwind outline-none.

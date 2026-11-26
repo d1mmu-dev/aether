@@ -549,7 +549,7 @@ mod tests {
 
     #[test]
     fn episode_order_labels_follow_the_order() {
-        assert_eq!(order_text(Order::Newest).text(Locale::Pl), "od najnowszych");
-        assert_eq!(order_text(Order::Oldest).text(Locale::En), "oldest first");
+        assert_eq!(order_text(Order::Newest).text(Locale::Pl), "Od najnowszych");
+        assert_eq!(order_text(Order::Oldest).text(Locale::En), "Oldest first");
     }
 }

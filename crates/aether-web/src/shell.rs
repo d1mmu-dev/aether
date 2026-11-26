@@ -93,7 +93,7 @@ fn vibe_button(ctx: &Ctx) -> DomNode {
         });
         dom! {
             <button class={class} disabled={disabled} on_click={open}
-                aria-label={ctx.prefs.text(Msg::MatchThisVibe)} title={ctx.prefs.hint(Msg::MatchThisVibeHint)}>
+                aria-label={ctx.prefs.text(Msg::MatchThisVibe)} title={ctx.prefs.text(Msg::MatchThisVibeHint)}>
                 {icon("audio-waveform", "w-4 h-4")}
             </button>
         }
@@ -332,7 +332,7 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>) -> DomNode {
             </div>
             <div class="flex-1 flex items-center justify-center gap-3 max-w-3xl mx-auto">
                 <a class="w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white hover:scale-105"
-                    aria-label={ctx.prefs.text(Msg::Home)} title={ctx.prefs.hint(Msg::Home)} href={Route::Home.to_string()}>
+                    aria-label={ctx.prefs.text(Msg::Home)} title={ctx.prefs.text(Msg::Home)} href={Route::Home.to_string()}>
                     {icon("house", "w-6 h-6")}
                 </a>
                 <form class="flex-1 max-w-md" on_submit={on_submit}>
@@ -346,10 +346,10 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>) -> DomNode {
             </div>
             <div class="w-72 flex items-center justify-end gap-2 px-2">
                 <button on_click={scan} disabled={flag(scan_disabled)} class={sync_class}
-                    aria-label={ctx.prefs.text(Msg::SyncLibrary)} title={ctx.prefs.hint(Msg::SyncLibrary)} name="scan">
+                    aria-label={ctx.prefs.text(Msg::SyncLibrary)} title={ctx.prefs.text(Msg::SyncLibrary)} name="scan">
                     {spin}
                 </button>
-                <a class={settings_class} aria-label={ctx.prefs.text(Msg::SettingsTitle)} title={ctx.prefs.hint(Msg::SettingsTitle)} href={Route::Settings.to_string()}>
+                <a class={settings_class} aria-label={ctx.prefs.text(Msg::SettingsTitle)} title={ctx.prefs.text(Msg::SettingsTitle)} href={Route::Settings.to_string()}>
                     {icon("settings", "w-5 h-5")}
                 </a>
                 {profile_switcher(ctx)}
@@ -369,7 +369,7 @@ fn top_bar_mobile(ctx: &Ctx) -> DomNode {
                 {icon("menu", "w-5 h-5")}
             </button>
             <a class="w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 mr-2 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white"
-                aria-label={ctx.prefs.text(Msg::Home)} title={ctx.prefs.hint(Msg::Home)} href={Route::Home.to_string()}>
+                aria-label={ctx.prefs.text(Msg::Home)} title={ctx.prefs.text(Msg::Home)} href={Route::Home.to_string()}>
                 {icon("house", "w-5 h-5")}
             </a>
             <form class="flex-1 min-w-0" on_submit={on_submit}>
@@ -549,7 +549,7 @@ fn playlist_stack(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                 </div>
                 <div class="relative">
                     <a class="w-6 h-6 flex items-center justify-center bg-[var(--bg-primary)] border-2 border-white/10 text-[var(--text-muted)] hover:text-brand hover:border-brand/50 hover:bg-brand/5 transition-all duration-200"
-                        aria-label={ctx.prefs.text(Msg::CreatePlaylist)} title={ctx.prefs.hint(Msg::CreatePlaylist)} href={Route::Playlists.to_string()}>
+                        aria-label={ctx.prefs.text(Msg::CreatePlaylist)} title={ctx.prefs.text(Msg::CreatePlaylist)} href={Route::Playlists.to_string()}>
                         {icon("plus", "w-3.5 h-3.5")}
                     </a>
                 </div>
@@ -656,7 +656,7 @@ fn side_panel(ctx: &Ctx, open: Value<bool>) -> DomNode {
         <div class="shrink-0 h-full relative z-(--z-raised) tablet:hidden" style={wrapper_style}>
             <div id="activity-panel" class="absolute inset-y-0 right-0 w-[380px] bg-[var(--bg-primary)] flex flex-col overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.25,1,0.5,1)] rounded-lg" style={panel_style}>
                 <button class="absolute left-0 top-0 bottom-0 w-12 flex items-center justify-center cursor-pointer hover:bg-[var(--bg-tertiary)] transition-colors duration-200 z-(--z-raised)"
-                    title={ctx.prefs.hint(Msg::OpenPanel)} aria-label={ctx.prefs.text(Msg::ToggleQueuePanel)} on_click={toggle.clone()}>
+                    title={ctx.prefs.text(Msg::OpenPanel)} aria-label={ctx.prefs.text(Msg::ToggleQueuePanel)} on_click={toggle.clone()}>
                     {icon("chevron-left", "w-5 h-5 text-[var(--text-muted)]")}
                 </button>
                 <div class={body_class}>
@@ -665,7 +665,7 @@ fn side_panel(ctx: &Ctx, open: Value<bool>) -> DomNode {
                             <div class="w-1.5 h-1.5 bg-brand rounded-full"></div>
                             <span class="t-eyebrow">{ctx.prefs.text(Msg::QueueEyebrow)}</span>
                         </div>
-                        <button class="p-1 hover:bg-white/10 transition-colors duration-200" title={ctx.prefs.hint(Msg::CollapsePanel)} on_click={toggle}>
+                        <button class="p-1 hover:bg-white/10 transition-colors duration-200" title={ctx.prefs.text(Msg::CollapsePanel)} on_click={toggle}>
                             {icon("chevron-right", "w-4 h-4 text-[var(--text-muted)]")}
                         </button>
                     </div>

@@ -196,7 +196,7 @@ pub fn library_page(
                 <div class="mb-8">
                     <div class="flex items-center gap-3 pb-4 border-b border-white/5">
                         {refine_panel(ctx, tab)}
-                        <button type="button" aria-label={prefs.text(Msg::ShuffleLibrary)} title={prefs.hint(Msg::ShuffleLibraryHint)} on_click={shuffle}
+                        <button type="button" aria-label={prefs.text(Msg::ShuffleLibrary)} title={prefs.text(Msg::ShuffleLibraryHint)} on_click={shuffle}
                             class="ml-auto p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[var(--color-brand)] hover:bg-[var(--color-brand-hover)] text-black transition-all hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand)]">
                             {icon("shuffle", "w-4 h-4")}
                         </button>
@@ -291,7 +291,7 @@ pub fn media_card(locale: Computed<Locale>, card: Card) -> DomNode {
         Some(on_play) => {
             let named = title.clone();
             let label = locale.map(move |l| play_named(l, &named));
-            let hint = locale.map(|l| Msg::Play.hint(l));
+            let hint = locale.map(|l| Msg::Play.text(l).to_owned());
             let click = move |event: vertigo::ClickEvent| {
                 event.prevent_default();
                 on_play();
@@ -305,7 +305,7 @@ pub fn media_card(locale: Computed<Locale>, card: Card) -> DomNode {
         }
         None => dom! { <span /> },
     };
-    let hover_title = title.to_lowercase();
+    let hover_title = title.clone();
     let style = format!("--i: {};", index.min(20));
     dom! {
         <a class="group block animate-rise [animation-delay:calc(var(--i)*45ms)]" href={href} style={style}>

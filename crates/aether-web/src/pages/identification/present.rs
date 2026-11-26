@@ -307,8 +307,8 @@ mod tests {
         assert_eq!(value_text(Locale::En, &json!([])), "—");
         assert_eq!(value_text(Locale::En, &json!("Title")), "Title");
         assert_eq!(value_text(Locale::En, &json!(2003)), "2003");
-        assert_eq!(value_text(Locale::Pl, &json!(true)), "tak");
-        assert_eq!(value_text(Locale::En, &json!(false)), "no");
+        assert_eq!(value_text(Locale::Pl, &json!(true)), "Tak");
+        assert_eq!(value_text(Locale::En, &json!(false)), "No");
         assert_eq!(
             value_text(Locale::En, &json!(["rock", "progressive rock"])),
             "rock, progressive rock"

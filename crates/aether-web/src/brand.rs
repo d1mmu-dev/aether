@@ -6,7 +6,7 @@
 /// The name shown in the title, header, login and onboarding.
 pub const PRODUCT_NAME: &str = "Aether";
 
-/// The document title (the body is lowercase, the tab title follows it).
+/// The document title: the product name written as the wordmark.
 pub const DOCUMENT_TITLE: &str = "aether";
 
 /// The footer line under the login and onboarding cards: the year and product name are fixed, only the

@@ -176,7 +176,7 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
         let (ctx, id, message, reload) = (ctx.clone(), id.clone(), message.clone(), reload.clone());
         let (label, hint) = (
             ctx.prefs.text(Msg::RemoveFromPlaylist),
-            ctx.prefs.hint(Msg::RemoveFromPlaylist),
+            ctx.prefs.text(Msg::RemoveFromPlaylist),
         );
         Rc::new(move |track: &Track| {
             let track_id = track.id.to_string();
@@ -322,7 +322,7 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
     };
     let shuffle_button = if tracks.len() > 1 {
         dom! {
-            <button title={prefs.hint(Msg::ShufflePlay)} aria-label={prefs.text(Msg::ShufflePlay)} on_click={shuffle_play}
+            <button title={prefs.text(Msg::ShufflePlay)} aria-label={prefs.text(Msg::ShufflePlay)} on_click={shuffle_play}
                 class="h-8 w-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-[var(--text-muted)] hover:text-white transition-all">
                 {icon("shuffle", "w-5 h-5")}
             </button>
@@ -338,8 +338,7 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
             "text-[var(--text-muted)] hover:text-white/60"
         }
     );
-    // Lower case for both title and label, as before (`hint`).
-    let visibility_title = prefs.hint(if is_public {
+    let visibility_title = prefs.text(if is_public {
         Msg::MakePrivate
     } else {
         Msg::MakePublic
@@ -407,7 +406,7 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
                     <button name="toggle-public" class={visibility_class} title={visibility_title.clone()} aria-label={visibility_title} on_click={toggle_public}>
                         {visibility_icon}
                     </button>
-                    <button name="delete-playlist" title={prefs.hint(Msg::DeletePlaylist)} aria-label={prefs.text(Msg::DeletePlaylist)} on_click={ask}
+                    <button name="delete-playlist" title={prefs.text(Msg::DeletePlaylist)} aria-label={prefs.text(Msg::DeletePlaylist)} on_click={ask}
                         class="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-danger-light transition-all">
                         {icon("trash-2", "w-5 h-5")}
                     </button>

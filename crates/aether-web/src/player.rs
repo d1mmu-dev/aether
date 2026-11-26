@@ -158,24 +158,17 @@ pub fn next_target(
 /// Sleep timer presets in minutes (as the legacy popover).
 pub const SLEEP_PRESETS: [u32; 6] = [15, 30, 45, 60, 90, 120];
 
-/// The play button's label and tooltip: they follow both the playing state and the language.
-fn play_texts(
-    playing: &Value<bool>,
-    locale: &Computed<Locale>,
-) -> (Computed<String>, Computed<String>) {
-    let label = {
-        let (playing, locale) = (playing.clone(), locale.clone());
-        Computed::from(move |ctx| {
-            let msg = if playing.get(ctx) {
-                Msg::Pause
-            } else {
-                Msg::Play
-            };
-            msg.text(locale.get(ctx)).to_owned()
-        })
-    };
-    let title = label.map(|l| l.to_lowercase());
-    (label, title)
+/// The play button's label, also its tooltip: it follows both the playing state and the language.
+fn play_label(playing: &Value<bool>, locale: &Computed<Locale>) -> Computed<String> {
+    let (playing, locale) = (playing.clone(), locale.clone());
+    Computed::from(move |ctx| {
+        let msg = if playing.get(ctx) {
+            Msg::Pause
+        } else {
+            Msg::Play
+        };
+        msg.text(locale.get(ctx)).to_owned()
+    })
 }
 
 /// `1h 05m`, `12:05` style countdown: `m:ss` under an hour, `h:mm:ss` above.
@@ -1286,10 +1279,9 @@ impl Player {
                 dom! { <span /> }
             };
             let expanded = open.to_string();
-            let title = label.to_lowercase();
             dom! {
                 <div class="relative">
-                    <button class={class} aria-label={label} aria-expanded={expanded} aria-haspopup="dialog" title={title} on_click={toggle}>
+                    <button class={class} aria-label={label.clone()} aria-expanded={expanded} aria-haspopup="dialog" title={label} on_click={toggle}>
                         {icon("timer", "w-4 h-4")}
                         {countdown}
                     </button>
@@ -1305,7 +1297,6 @@ impl Player {
     pub fn desktop_bar(&self, vibe: DomNode, locale: Computed<Locale>) -> DomNode {
         let me = self.clone();
         let t = |m: Msg| locale.map(move |l| m.text(l).to_owned());
-        let hint = |m: Msg| locale.map(move |l| m.hint(l));
         let current = self.current();
         let has_track = current.map(|i| i.is_some());
         let class_if = |on: Computed<bool>, yes: &'static str, no: &'static str| {
@@ -1384,7 +1375,7 @@ impl Player {
         let slider_value = self.0.position.map(|p| format!("{p}"));
         let stream_quality = self.quality_view(locale.clone(), "player-quality");
 
-        let (play_label, play_title) = play_texts(&self.0.playing, &locale);
+        let play_label = play_label(&self.0.playing, &locale);
         let play_icon = self.0.playing.render_value(|playing| {
             if playing {
                 icon("pause", "w-5 h-5 relative z-(--z-raised)")
@@ -1427,7 +1418,7 @@ impl Player {
                 } else {
                     Msg::Shuffle
                 };
-                msg.hint(locale.get(ctx))
+                msg.text(locale.get(ctx)).to_owned()
             })
         };
         let shuffle_disabled = flag({
@@ -1462,7 +1453,7 @@ impl Player {
                     Repeat::All => Msg::RepeatAllHint,
                     Repeat::One => Msg::RepeatOneHint,
                 };
-                msg.hint(locale.get(ctx))
+                msg.text(locale.get(ctx)).to_owned()
             })
         };
         let repeat_pressed = repeat_value.map(|r| (r != Repeat::Off).to_string());
@@ -1496,29 +1487,29 @@ impl Player {
                                     {icon("shuffle", "w-4 h-4")}
                                 </button>
                                 <button class="transition-all duration-200 hover:scale-110 relative disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100 text-[var(--text-secondary)] hover:text-white"
-                                    aria-label={t(Msg::Rewind30)} title={hint(Msg::Rewind30)} disabled={no_track.clone()}
+                                    aria-label={t(Msg::Rewind30)} title={t(Msg::Rewind30)} disabled={no_track.clone()}
                                     on_click={bind!(me, |_| me.skip_by(-30.0))}>
                                     {icon("rotate-ccw", "w-4 h-4")}
                                     <span class="absolute text-micro font-semibold top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">"30"</span>
                                 </button>
                                 <button class="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
-                                    aria-label={t(Msg::PreviousTrack)} title={hint(Msg::PreviousTrack)} disabled={no_track.clone()}
+                                    aria-label={t(Msg::PreviousTrack)} title={t(Msg::PreviousTrack)} disabled={no_track.clone()}
                                     on_click={bind!(me, |_| me.prev())}>
                                     {icon("skip-back", "w-5 h-5")}
                                 </button>
                                 <button class="w-10 h-10 rounded-full flex items-center justify-center transition-all duration-200 relative group bg-brand text-black hover:scale-110 disabled:bg-gray-700 disabled:text-[var(--text-muted)] disabled:cursor-not-allowed disabled:hover:scale-100"
-                                    aria-label={play_label.clone()} title={play_title} disabled={no_track.clone()}
+                                    aria-label={play_label.clone()} title={play_label} disabled={no_track.clone()}
                                     on_click={bind!(me, |_| me.toggle())}>
                                     <div class="absolute inset-0 rounded-full bg-brand blur-md opacity-0 group-hover:opacity-50 group-disabled:hidden transition-opacity duration-200"></div>
                                     <span>{play_icon}</span>
                                 </button>
                                 <button class="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
-                                    aria-label={t(Msg::NextTrack)} title={hint(Msg::NextTrack)} disabled={no_track.clone()}
+                                    aria-label={t(Msg::NextTrack)} title={t(Msg::NextTrack)} disabled={no_track.clone()}
                                     on_click={bind!(me, |_| me.next())}>
                                     {icon("skip-forward", "w-5 h-5")}
                                 </button>
                                 <button class="transition-all duration-200 hover:scale-110 relative disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100 text-[var(--text-secondary)] hover:text-white"
-                                    aria-label={t(Msg::Forward30)} title={hint(Msg::Forward30)} disabled={no_track.clone()}
+                                    aria-label={t(Msg::Forward30)} title={t(Msg::Forward30)} disabled={no_track.clone()}
                                     on_click={bind!(me, |_| me.skip_by(30.0))}>
                                     {icon("rotate-cw", "w-4 h-4")}
                                     <span class="absolute text-micro font-semibold top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">"30"</span>
@@ -1531,7 +1522,7 @@ impl Player {
                             </div>
                             <div class="w-full flex items-center gap-3">
                                 <span class={times_class}>{position_text}</span>
-                                <div class="relative rounded-full transition-all h-1 bg-white/[0.15] cursor-pointer group flex-1" title={hint(Msg::SeekHint)}>
+                                <div class="relative rounded-full transition-all h-1 bg-white/[0.15] cursor-pointer group flex-1" title={t(Msg::SeekHint)}>
                                     <div class={fill_class} style={fill}>
                                         <div class="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-brand rounded-full transition-opacity opacity-0 group-hover:opacity-100"></div>
                                     </div>
@@ -1585,8 +1576,8 @@ impl Player {
                 format!("width: {pct:.4}%;")
             })
         };
-        let (play_label, play_title) = play_texts(&self.0.playing, &locale);
-        self.current().render_value(bind!(me, progress, play_label, play_title, controls_label, locale, |item: Option<QueueItem>| {
+        let play_label = play_label(&self.0.playing, &locale);
+        self.current().render_value(bind!(me, progress, play_label, controls_label, locale, |item: Option<QueueItem>| {
             let play_icon = me.0.playing.render_value(|playing| {
                 if playing {
                     icon("pause", "w-5 h-5")
@@ -1625,7 +1616,7 @@ impl Player {
                                     </div>
                                     <div class="flex items-center gap-1.5 flex-shrink-0" role="group" aria-label={controls_label.clone()}>
                                         <button class="w-10 h-10 rounded-full flex items-center justify-center transition bg-brand text-black hover:scale-105"
-                                            aria-label={play_label.clone()} title={play_title.clone()} on_click={bind!(me, |_| me.toggle())}>
+                                            aria-label={play_label.clone()} title={play_label.clone()} on_click={bind!(me, |_| me.toggle())}>
                                             {play_icon}
                                         </button>
                                     </div>
@@ -1705,6 +1696,16 @@ mod tests {
 
     fn shown(p: &Player, current: &str) -> quality::Lookup {
         Player::read(&p.0.quality).shown_for(Some(current))
+    }
+
+    #[test]
+    fn the_play_button_tooltip_keeps_the_label_case() {
+        let playing = Value::new(false);
+        let label = play_label(&playing, &Value::new(Locale::En).to_computed());
+        let read = || vertigo::transaction(|ctx| label.get(ctx));
+        assert_eq!(read(), "Play");
+        playing.set(true);
+        assert_eq!(read(), "Pause");
     }
 
     #[test]

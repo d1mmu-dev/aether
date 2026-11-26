@@ -10,6 +10,8 @@ mod i18n;
 mod icons;
 #[rustfmt::skip]
 mod icons_data;
+#[cfg(test)]
+mod original_case;
 mod pages;
 mod player;
 mod position;
