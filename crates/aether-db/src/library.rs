@@ -140,7 +140,8 @@ fn is_well_capitalised(s: &str) -> bool {
 }
 
 /// Finds or creates the artist and album, then upserts the track by path, with its tag ids,
-/// ISRC and totals. A re-seen path clears `missing_since`. A file ISRC is stored with
+/// ISRC and totals. The album is the artist's row with the album's title key, whatever its
+/// year; it takes `album_year` (the scanner's album-wide election) unless it is autotagged. A re-seen path clears `missing_since`. A file ISRC is stored with
 /// `isrc_source = 'id3'`; a file without one clears an `id3` value and keeps any other. A new
 /// Various Artists row is created with its MBID and `enrichment_status = 'completed'`.
 pub async fn upsert_track(tx: &mut PgConnection, t: &ResolvedTrack) -> sqlx::Result<Upserted> {
@@ -165,8 +166,10 @@ pub async fn upsert_track(tx: &mut PgConnection, t: &ResolvedTrack) -> sqlx::Res
     let album = sqlx::query!(
         r#"INSERT INTO albums (id, artist_id, title, title_key, year, is_compilation)
            VALUES ($1, $2, $3, $4, $5, $6)
-           ON CONFLICT (artist_id, title_key, (COALESCE(year, -1))) DO UPDATE
-           SET is_compilation = albums.is_compilation OR EXCLUDED.is_compilation
+           ON CONFLICT (artist_id, title_key) DO UPDATE
+           SET is_compilation = albums.is_compilation OR EXCLUDED.is_compilation,
+               year = CASE WHEN albums.identity_source = 'autotag' THEN albums.year
+                           ELSE EXCLUDED.year END
            RETURNING id, (xmax = 0) AS "created!""#,
         Uuid::now_v7(),
         artist_id,
@@ -186,6 +189,63 @@ pub async fn upsert_track(tx: &mut PgConnection, t: &ResolvedTrack) -> sqlx::Res
         row_changed,
         album_created: album.created,
     })
+}
+
+/// The own years of the present tracks filed under these (artist key, album title key) pairs,
+/// except the tracks at `except` (the folder being stored): the rest of each album's vote in
+/// its year election. Answers (artist key, title key, year) per track.
+pub async fn album_years_elsewhere(
+    pool: &PgPool,
+    keys: &[(String, String)],
+    except: &[String],
+) -> sqlx::Result<Vec<(String, String, Option<i32>)>> {
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (artists, titles): (Vec<String>, Vec<String>) = keys.iter().cloned().unzip();
+    let rows = sqlx::query!(
+        r#"SELECT a.name_key, b.title_key, t.year
+           FROM tracks t
+           JOIN albums b ON b.id = t.album_id
+           JOIN artists a ON a.id = b.artist_id
+           WHERE t.missing_since IS NULL AND NOT (t.path = ANY($3))
+             AND (a.name_key, b.title_key) IN (SELECT * FROM unnest($1::text[], $2::text[]))"#,
+        &artists,
+        &titles,
+        except
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.name_key, r.title_key, r.year))
+        .collect())
+}
+
+/// Sets `guessed.yearConflict` of every track on these albums to whether its own year differs
+/// from the album's, touching only the rows whose flag changes. Locks the tracks in id order
+/// (the scanner's track-then-album order); the caller runs it before locking album rows.
+pub async fn refresh_year_conflicts(conn: &mut PgConnection, albums: &[Uuid]) -> sqlx::Result<u64> {
+    if albums.is_empty() {
+        return Ok(0);
+    }
+    let r = sqlx::query!(
+        r#"WITH due AS (
+               SELECT t.id, (t.year IS NOT NULL AND t.year IS DISTINCT FROM b.year) AS conflict
+               FROM tracks t JOIN albums b ON b.id = t.album_id
+               WHERE t.album_id = ANY($1)
+                 AND (t.guessed -> 'yearConflict')
+                     IS DISTINCT FROM to_jsonb(t.year IS NOT NULL AND t.year IS DISTINCT FROM b.year)
+               ORDER BY t.id
+               FOR NO KEY UPDATE OF t)
+           UPDATE tracks t SET guessed = jsonb_set(t.guessed, '{yearConflict}', to_jsonb(due.conflict)),
+                               updated_at = now()
+           FROM due WHERE due.id = t.id"#,
+        albums
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(r.rows_affected())
 }
 
 /// The album identity an autotag apply set (`albums.applied_identity`, spec §19.7): the keys

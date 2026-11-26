@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.name_key, b.title_key, t.year\n           FROM tracks t\n           JOIN albums b ON b.id = t.album_id\n           JOIN artists a ON a.id = b.artist_id\n           WHERE t.missing_since IS NULL AND NOT (t.path = ANY($3))\n             AND (a.name_key, b.title_key) IN (SELECT * FROM unnest($1::text[], $2::text[]))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name_key",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "title_key",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "year",
+        "type_info": "Int4"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "4e3ee5b049e72be775100182d868fdff051d09f19a1942ea9ac3bf1f7183c6e1"
+}

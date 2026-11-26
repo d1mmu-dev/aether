@@ -727,14 +727,13 @@ struct StoreResult {
 }
 
 /// The track agrees with its album's applied identity (spec §19.7): the same artist and title
-/// keys, and its own year equal to the applied one or missing.
+/// keys. The year is not part of an album's identity (owner decision 2026-11-26): a track whose
+/// own year differs stays on the row, flagged `yearConflict` against the applied year.
 ///
 /// The artist agrees when it is the one the album elected or the one the file names itself: a
 /// guest song sitting on an album a person applied stays there (D-164).
 fn agrees(id: &library::AppliedIdentity, t: &ResolvedTrack, own_key: &str) -> bool {
-    (id.artist_key == t.album_artist_key || id.artist_key == own_key)
-        && id.title_key == t.album_key
-        && (t.track_year.is_none() || t.track_year == id.year)
+    (id.artist_key == t.album_artist_key || id.artist_key == own_key) && id.title_key == t.album_key
 }
 
 /// Stores one file in its own transaction: the row with its tag ids, the file's genres, its
@@ -904,6 +903,9 @@ async fn refresh_touched_once(pool: &PgPool, touched: &Touched) -> sqlx::Result<
     let mut tx = pool.begin().await?;
     let mut albums: Vec<Uuid> = touched.albums.iter().copied().collect();
     albums.sort_unstable();
+    // Tracks first (the scanner's track-then-album order): the album's year may have moved
+    // with this folder, so its tracks in other folders get their conflict flag again.
+    library::refresh_year_conflicts(&mut tx, &albums).await?;
     for &album in &albums {
         library::refresh_album_mbids(&mut tx, album).await?;
     }
@@ -1092,9 +1094,9 @@ async fn merge_moved_overrides(
 }
 
 /// Reads and stores the changed files of one folder. `siblings` are the folder's other
-/// present rows, unchanged on disk; they count towards the album year, and any whose album
-/// year or conflict flag changes is re-read and stored too (unless it sits on an autotagged
-/// album whose applied year it agrees with: that year stands, spec §19.7). `known` holds every
+/// present rows, unchanged on disk; they count towards the album year (with the album's present
+/// tracks in other folders), and any whose album year or conflict flag changes is re-read and
+/// stored too (unless it sits on an autotagged album: the applied year stands, spec §19.7). `known` holds every
 /// row at a path of `changed`. `cause` applies to `changed`; a sibling is always a `Scan` read.
 async fn process_folder(
     ctx: &LibraryCtx,
@@ -1209,6 +1211,19 @@ async fn process_folder(
             .or_default()
             .push(s.track_year);
     }
+    // The album's present tracks in other folders vote too: one album has one year whatever
+    // folder each download landed in, and the election does not depend on the import order.
+    let keys: Vec<GroupKey> = groups.keys().cloned().collect();
+    let here: Vec<String> = prepared
+        .iter()
+        .map(|p| p.disk.rel.clone())
+        .chain(siblings.iter().map(|s| s.path.clone()))
+        .collect();
+    for (artist, title, year) in library::album_years_elsewhere(&ctx.pool, &keys, &here).await? {
+        if let Some(ys) = groups.get_mut(&(artist, title)) {
+            ys.push(year);
+        }
+    }
     let years: HashMap<GroupKey, Option<i32>> = groups
         .into_iter()
         .map(|(k, ys)| (k, mode_year(ys)))
@@ -1253,10 +1268,10 @@ async fn process_folder(
         if s.album_year == year && s.year_conflict == conflicts(s.track_year, year) {
             continue;
         }
-        // On an autotagged album whose applied identity is the row's own (`album_autotag`),
-        // with its own year agreeing: the store would pin it there and keep the applied year,
-        // so a re-read would change nothing.
-        if s.album_autotag && !s.year_conflict && !conflicts(s.track_year, s.album_year) {
+        // On an autotagged album whose applied identity is the row's own (`album_autotag`): the
+        // store would pin it there and keep the applied year (the row's), whatever the track's
+        // own year, so a re-read changes nothing while its flag already matches that year.
+        if s.album_autotag && s.year_conflict == conflicts(s.track_year, s.album_year) {
             continue;
         }
         let full = ctx.root.get().join(&s.path);

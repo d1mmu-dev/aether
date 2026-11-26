@@ -518,12 +518,7 @@ async fn collision_refused_under_lock(pool: PgPool) {
     let a: Applied = serde_json::from_value(r.applied.clone().unwrap()).unwrap();
     // The request-time check sees no collision; the album appears before the transaction.
     let mut conn = pool.acquire().await.unwrap();
-    assert_eq!(
-        find_collision(&mut conn, b, &keys(&a), Some(2001))
-            .await
-            .unwrap(),
-        None
-    );
+    assert_eq!(find_collision(&mut conn, b, &keys(&a)).await.unwrap(), None);
     drop(conn);
     let other = album(&pool, y, "Taken", Some(2001)).await;
     let before = row(&pool, b).await;
@@ -547,8 +542,7 @@ async fn collision_refused_under_lock(pool: PgPool) {
         .unwrap();
     assert_eq!(rec, None);
 
-    // Without a year the " (<year>)" part is left out; the album's own year counts when the
-    // applied year is unknown.
+    // Without a year the " (<year>)" part is left out. The year never decides a collision.
     let no_year = ConflictAlbum {
         album_id: other,
         artist: "A".into(),
@@ -570,7 +564,7 @@ async fn collision_refused_under_lock(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(
-        find_collision(&mut conn, b, &k, None)
+        find_collision(&mut conn, b, &k)
             .await
             .unwrap()
             .map(|c| c.album_id),
@@ -1602,4 +1596,65 @@ async fn apply_and_recording_claim_do_not_deadlock(pool: PgPool) {
     for t in [fresh, due] {
         assert_eq!(stage(&pool, t).await["status"], "done");
     }
+}
+
+/// Album identity is artist and title only (owner decision 2026-11-26): an apply or an undo
+/// onto another album's artist and title collides whatever either year is.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn collision_ignores_the_year(pool: PgPool) {
+    let x = artist(&pool, "Xavier").await;
+    let y = artist(&pool, "Yolanda").await;
+    let b = album(&pool, x, "Record", Some(1990)).await;
+    let t = track(&pool, b, "x/1.flac", false).await;
+    let other = album(&pool, y, "Taken", Some(1985)).await;
+    let r = run(
+        &pool,
+        b,
+        applied("Taken", "Yolanda", Some(2001), vec![at(t, Some(REC1))]),
+    )
+    .await;
+    let a: Applied = serde_json::from_value(r.applied.clone().unwrap()).unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    assert_eq!(
+        find_collision(&mut conn, b, &keys(&a))
+            .await
+            .unwrap()
+            .map(|c| c.album_id),
+        Some(other)
+    );
+    drop(conn);
+    let before = row(&pool, b).await;
+    let err = apply(&pool, &r).await.unwrap_err();
+    assert!(
+        matches!(err, IdentityError::Collision(ref c) if c.album_id == other),
+        "{err:?}"
+    );
+    assert_eq!(row(&pool, b).await, before);
+
+    // Undo back onto Xavier – Record, now held by a row of another year.
+    let r = run(
+        &pool,
+        b,
+        applied("Fresh", "Yolanda", Some(2001), vec![at(t, Some(REC1))]),
+    )
+    .await;
+    apply(&pool, &r).await.unwrap();
+    let taker = album(&pool, x, "Record", Some(1975)).await;
+    let stored = get_run(&pool, r.id).await.unwrap().unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    assert_eq!(
+        undo_collision(&mut conn, &stored)
+            .await
+            .unwrap()
+            .map(|c| c.album_id),
+        Some(taker)
+    );
+    drop(conn);
+    let applied_row = row(&pool, b).await;
+    let err = undo(&pool, r.id).await.unwrap_err();
+    assert!(
+        matches!(err, IdentityError::Collision(ref c) if c.album_id == taker),
+        "{err:?}"
+    );
+    assert_eq!(row(&pool, b).await, applied_row);
 }

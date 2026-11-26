@@ -146,11 +146,32 @@ async fn same_artist_case_insensitive_one_row(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
-async fn album_identity_includes_year(pool: PgPool) {
+async fn album_identity_ignores_year(pool: PgPool) {
+    // Artist and title key are the identity (owner decision 2026-11-26); the album takes the
+    // year the scanner elected for it, except an autotagged row, which keeps its applied year.
     upsert(&pool, &track("A", "Hits", Some(1999), "a", "/m/1")).await;
     upsert(&pool, &track("A", "Hits", Some(2009), "b", "/m/2")).await;
-    upsert(&pool, &track("A", "Hits", Some(1999), "c", "/m/3")).await;
-    assert_eq!(count(&pool, "albums").await, 2);
+    upsert(&pool, &track("A", "Hits", None, "c", "/m/3")).await;
+    upsert(&pool, &track("A", "Hits", Some(1999), "d", "/m/4")).await;
+    assert_eq!(count(&pool, "albums").await, 1);
+    let year: Option<i32> = sqlx::query_scalar("SELECT year FROM albums")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(year, Some(1999));
+    sqlx::query(
+        "UPDATE albums SET identity_source = 'autotag',
+                applied_identity = '{\"artistKey\": \"a\", \"titleKey\": \"hits\", \"year\": 1999}'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    upsert(&pool, &track("A", "Hits", Some(2009), "e", "/m/5")).await;
+    let year: Option<i32> = sqlx::query_scalar("SELECT year FROM albums")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!((count(&pool, "albums").await, year), (1, Some(1999)));
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
