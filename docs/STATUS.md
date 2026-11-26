@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Kraj rankingów podcastów (D-318):** wybór kraju nad rankingami podcastów i w Ustawieniach (administrator, ustawienie całego serwera); zmiana odświeża rankingi i rekomendacje. Prawdziwa przeglądarka 15/15 (USA → Polska).
+
 **Strony albumu i artysty (D-317):** karty albumów i wykonawców prowadzą do stron szczegółów (okładka, odtwarzanie, utwory z jakością, biografia, dyskografia). Funkcje oryginału bez zaplecza API pominięte i wypisane. Testy, przegląd 0C/0I i prawdziwa przeglądarka 15/15 przeszły.
 
 **Identyfikacja metadanych (D-315):** nowy ekran tylko do odczytu dla administratora (Ustawienia → Identyfikacja metadanych): lista albumów z problemami tagów, szczegóły z utworami i zapisanymi propozycjami. Bez wyszukiwania i zapisu. Testy, przegląd i prawdziwa przeglądarka 14/14 przeszły.
