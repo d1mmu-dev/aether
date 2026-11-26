@@ -13,7 +13,7 @@ use crate::error::ApiError;
 
 pub use cover::{CoverImage, cover};
 pub use remote_cover::{RemoteCover, RemoteCoverResult, remote_cover};
-pub use stream::{mime_for, resolve_track, serve_track};
+pub use stream::{effective_quality, mime_for, resolve_track, serve_track};
 
 /// A failure of the shared media code. Each front end maps it to its own error format.
 #[derive(Debug, thiserror::Error)]

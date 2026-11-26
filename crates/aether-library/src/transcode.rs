@@ -56,6 +56,16 @@ impl Quality {
         }
     }
 
+    /// What is actually served for this request: anything but `Original` needs a configured
+    /// transcoder with ffmpeg present, otherwise the original file is served (as upstream).
+    pub fn effective(self, transcoder_ready: bool) -> Quality {
+        if transcoder_ready {
+            self
+        } else {
+            Quality::Original
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Quality::Original => "original",
@@ -448,6 +458,24 @@ fn evict(inner: &Inner) {
             Ok(()) => total -= len,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => total -= len,
             Err(_) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Quality;
+
+    #[test]
+    fn effective_quality_falls_back_to_original_without_a_ready_transcoder() {
+        for q in [
+            Quality::Original,
+            Quality::High,
+            Quality::Medium,
+            Quality::Low,
+        ] {
+            assert_eq!(q.effective(false), Quality::Original, "{q:?}");
+            assert_eq!(q.effective(true), q, "{q:?}");
         }
     }
 }

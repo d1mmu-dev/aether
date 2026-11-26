@@ -526,3 +526,173 @@ async fn stream_unreadable_file_stays_a_500(pool: PgPool) {
         .await
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
 }
+
+// ---- stream-info: the quality the stream endpoint actually serves (D316) ----
+
+async fn set_source(pool: &PgPool, id: uuid::Uuid, codec: Option<&str>, bitrate: Option<i32>) {
+    sqlx::query("UPDATE tracks SET codec = $2, bitrate = $3 WHERE id = $1")
+        .bind(id)
+        .bind(codec)
+        .bind(bitrate)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+fn info_url(id: impl std::fmt::Display, quality: Option<&str>) -> String {
+    match quality {
+        Some(q) => format!("/api/library/tracks/{id}/stream-info?quality={q}"),
+        None => format!("/api/library/tracks/{id}/stream-info"),
+    }
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn stream_info_reports_the_original_source_without_a_transcoder(pool: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let id = track_with_file(&pool, root.path(), &bytes(100)).await;
+    set_source(&pool, id, Some("flac"), Some(1087)).await;
+    let state = setup(pool, root.path());
+    let (_, token) = common::user_with_token(&state, "ana").await;
+    let server = axum_test::TestServer::new(aether_api::router(state)).unwrap();
+    let original = serde_json::json!({
+        "quality": "original", "transcoded": false,
+        "format": "flac", "bitrateKbps": 1087,
+        "sourceFormat": "flac", "sourceBitrateKbps": 1087,
+    });
+    // The profile default (original) and an explicit transcode that cannot happen here: the
+    // stream would serve the original file, so that is what the answer names.
+    for q in [
+        None,
+        Some("original"),
+        Some("medium"),
+        Some("high"),
+        Some("low"),
+    ] {
+        let res = server
+            .get(&info_url(id, q))
+            .authorization_bearer(&token)
+            .await;
+        res.assert_status_ok();
+        res.assert_json(&original);
+    }
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn stream_info_reports_the_mp3_target_when_transcoding(pool: PgPool) {
+    if !common::require_ffmpeg() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let id = track_with_file(&pool, root.path(), &bytes(100)).await;
+    set_source(&pool, id, Some("flac"), Some(1087)).await;
+    let state =
+        setup(pool, root.path()).with_transcoder(Transcoder::new(cache.path(), 100 * 1024 * 1024));
+    let (_, token) = common::user_with_token(&state, "ana").await;
+    let server = axum_test::TestServer::new(aether_api::router(state)).unwrap();
+    let res = server
+        .get(&info_url(id, Some("medium")))
+        .authorization_bearer(&token)
+        .await;
+    res.assert_status_ok();
+    res.assert_json(&serde_json::json!({
+        "quality": "medium", "transcoded": true,
+        "format": "mp3", "bitrateKbps": 192,
+        "sourceFormat": "flac", "sourceBitrateKbps": 1087,
+    }));
+    // Without `quality` the profile setting decides, exactly as for the stream.
+    let res = server
+        .get(&info_url(id, None))
+        .authorization_bearer(&token)
+        .await;
+    res.assert_json(&serde_json::json!({
+        "quality": "original", "transcoded": false,
+        "format": "flac", "bitrateKbps": 1087,
+        "sourceFormat": "flac", "sourceBitrateKbps": 1087,
+    }));
+    server
+        .post("/api/settings")
+        .authorization_bearer(&token)
+        .json(&serde_json::json!({ "playbackQuality": "high" }))
+        .await
+        .assert_status_ok();
+    let res = server
+        .get(&info_url(id, None))
+        .authorization_bearer(&token)
+        .await;
+    res.assert_json(&serde_json::json!({
+        "quality": "high", "transcoded": true,
+        "format": "mp3", "bitrateKbps": 320,
+        "sourceFormat": "flac", "sourceBitrateKbps": 1087,
+    }));
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn stream_info_leaves_unknown_source_values_null(pool: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let id = track_with_file(&pool, root.path(), &bytes(100)).await;
+    let state = setup(pool.clone(), root.path());
+    let (_, token) = common::user_with_token(&state, "ana").await;
+    let server = axum_test::TestServer::new(aether_api::router(state)).unwrap();
+    // `codec` is NOT NULL in the schema; a blank one is as unknown as a missing bit rate.
+    let cases = [
+        ("", None, None),
+        (" ", Some(0), None),
+        ("mp3", Some(-5), Some("mp3")),
+    ];
+    for (codec, bitrate, format) in cases {
+        set_source(&pool, id, Some(codec), bitrate).await;
+        let res = server
+            .get(&info_url(id, None))
+            .authorization_bearer(&token)
+            .await;
+        res.assert_status_ok();
+        res.assert_json(&serde_json::json!({
+            "quality": "original", "transcoded": false,
+            "format": format, "bitrateKbps": null,
+            "sourceFormat": format, "sourceBitrateKbps": null,
+        }));
+    }
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn stream_info_is_authenticated_validated_and_404s_like_the_stream(pool: PgPool) {
+    let root = tempfile::tempdir().unwrap();
+    let id = track_with_file(&pool, root.path(), &bytes(100)).await;
+    let state = setup(pool.clone(), root.path());
+    let (_, token) = common::user_with_token(&state, "ana").await;
+    let server = axum_test::TestServer::new(aether_api::router(state)).unwrap();
+    server
+        .get(&info_url(id, None))
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    let bad = server
+        .get(&info_url(id, Some("ultra")))
+        .authorization_bearer(&token)
+        .await;
+    bad.assert_status(StatusCode::BAD_REQUEST);
+    bad.assert_json(&serde_json::json!({
+        "error": "quality must be original, high, medium or low"
+    }));
+    for other in [uuid::Uuid::now_v7().to_string(), "not-a-uuid".to_string()] {
+        server
+            .get(&info_url(other, None))
+            .authorization_bearer(&token)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+    }
+    // File gone: the stream would 404, so no quality is claimed either.
+    std::fs::remove_file(root.path().join("Artist/Album/1-1 Song.mp3")).unwrap();
+    server
+        .get(&info_url(id, None))
+        .authorization_bearer(&token)
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    std::fs::write(root.path().join("Artist/Album/1-1 Song.mp3"), bytes(100)).unwrap();
+    common::library::mark_missing(&pool, id).await;
+    server
+        .get(&info_url(id, None))
+        .authorization_bearer(&token)
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+}

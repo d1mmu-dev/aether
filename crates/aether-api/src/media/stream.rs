@@ -98,16 +98,11 @@ pub async fn serve_track(
     quality: Quality,
     headers: &HeaderMap,
 ) -> Result<Response, MediaError> {
-    // Upstream falls back to the original when ffmpeg is missing.
-    let transcoder = match (&state.transcoder, quality) {
-        (Some(t), q) if q != Quality::Original && ffmpeg_available() => Some(t),
-        _ => None,
-    };
-    let quality = if transcoder.is_some() {
-        quality
-    } else {
-        Quality::Original
-    };
+    let quality = effective_quality(state, quality);
+    let transcoder = state
+        .transcoder
+        .as_ref()
+        .filter(|_| quality != Quality::Original);
 
     for _ in 0..ATTEMPTS {
         let out = match (transcoder, quality) {
@@ -137,6 +132,14 @@ pub async fn serve_track(
         }
     }
     Err(unavailable())
+}
+
+/// The quality [`serve_track`] actually serves for `requested`: the original file when no
+/// transcoder is configured or ffmpeg is missing (upstream's fallback). Shared with stream-info so
+/// a label never names a transcode that would not happen.
+pub fn effective_quality(state: &AppState, requested: Quality) -> Quality {
+    let ready = requested != Quality::Original && state.transcoder.is_some() && ffmpeg_available();
+    requested.effective(ready)
 }
 
 fn ffmpeg_available() -> bool {
