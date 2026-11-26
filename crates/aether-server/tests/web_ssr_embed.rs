@@ -169,6 +169,8 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/identification",
         "/identification?album=0b1c2d3e",
         "/mix?id=deep-cuts-2026-11-22",
+        "/album?id=0b1c2d3e",
+        "/artist?id=0b1c2d3e",
         ASSETS[0],
         ASSETS[1],
     ] {
@@ -209,6 +211,8 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/soulseeks",
         "/identifications",
         "/mixes",
+        "/albums",
+        "/artists",
         "/collections",
         "/playlist",
         "/x/login",
@@ -464,6 +468,31 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
     assert_eq!(mix.status(), StatusCode::OK);
     let mix = mix.text().await.unwrap();
     assert!(mix.contains(r#"data-testid="mix-loading""#), "{mix}");
+
+    // M10 album and artist pages: public loading shells; the library data loads in the browser.
+    for (path, testid) in [
+        (
+            "/album?id=00000000-0000-0000-0000-000000000000",
+            "album-page",
+        ),
+        (
+            "/artist?id=00000000-0000-0000-0000-000000000000",
+            "artist-page",
+        ),
+    ] {
+        let page = reqwest::get(format!("{base}{path}")).await.unwrap();
+        assert_eq!(page.status(), StatusCode::OK, "{path}");
+        let page = page.text().await.unwrap();
+        assert!(
+            page.contains(&format!(r#"data-testid="{testid}""#)),
+            "{path}: {page}"
+        );
+        assert!(
+            page.contains(r#"data-testid="detail-loading""#),
+            "{path}: {page}"
+        );
+        assert!(!page.contains(r#"data-state="ready""#), "{path}: {page}");
+    }
 
     // The two files the page names are served through the proxy; others in the directory are not.
     let attr = |name: &str| -> String {
