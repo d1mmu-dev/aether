@@ -30,8 +30,10 @@ pub struct UserSettings {
     /// aether-only (D-287): the profile's interface theme id, `None` when not chosen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_theme: Option<String>,
-    /// aether-only (D-319): the profile's own podcast chart country, `None` when not chosen.
-    #[serde(default)]
+    /// aether-only (D-319): the profile's own podcast chart country, `None` when not chosen. Left out when
+    /// `None`, so a serialized DTO never posts `null` (which clears the choice); the server's own GET answer
+    /// is built separately and still says `null`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub podcast_chart_country: Option<String>,
     /// aether-only (D-319): the server-wide chart country that applies without a choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -84,5 +86,18 @@ mod tests {
         let s: UserSettings = serde_json::from_value(v).unwrap();
         assert_eq!(s.podcast_chart_country, None);
         assert_eq!(s.podcast_chart_country_default, None);
+    }
+
+    #[test]
+    fn an_unchosen_chart_country_is_not_serialized_as_null() {
+        // A serialized DTO must never carry `"podcastChartCountry": null`: posted back, the server
+        // reads that as "clear the profile's choice".
+        let s: UserSettings = serde_json::from_value(base()).unwrap();
+        let out = serde_json::to_value(&s).unwrap();
+        assert!(out.get("podcastChartCountry").is_none(), "{out}");
+        let mut v = base();
+        v["podcastChartCountry"] = json!("pl");
+        let out = serde_json::to_value(serde_json::from_value::<UserSettings>(v).unwrap()).unwrap();
+        assert_eq!(out["podcastChartCountry"], "pl");
     }
 }
