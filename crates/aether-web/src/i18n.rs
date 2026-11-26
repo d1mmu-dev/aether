@@ -1927,6 +1927,7 @@ mod tests {
         assert_eq!(
             same,
             vec![
+                Msg::StatsZeroTime, // "0 min" is the same unit in both languages.
                 Msg::NavRadio,
                 Msg::RoleAdministrator,
                 Msg::AvatarPanda,
