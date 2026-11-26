@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Strony albumu i artysty (D-317):** karty albumów i wykonawców prowadzą do stron szczegółów (okładka, odtwarzanie, utwory z jakością, biografia, dyskografia). Funkcje oryginału bez zaplecza API pominięte i wypisane. Testy, przegląd 0C/0I i prawdziwa przeglądarka 15/15 przeszły.
+
 **Identyfikacja metadanych (D-315):** nowy ekran tylko do odczytu dla administratora (Ustawienia → Identyfikacja metadanych): lista albumów z problemami tagów, szczegóły z utworami i zapisanymi propozycjami. Bez wyszukiwania i zapisu. Testy, przegląd i prawdziwa przeglądarka 14/14 przeszły.
 
 **Jakość audio (D-316):** listy utworów pokazują format i bitrate pliku źródłowego; odtwarzacz (desktop i mobile) pokazuje faktycznie strumieniowaną jakość, także po transkodowaniu do MP3. Etykieta i adres strumienia używają tej samej rozstrzygniętej jakości; błąd odczytu daje „nieznana jakość” bez przerywania odtwarzania. Testy zakresowe, przegląd 0C/0I i prawdziwe odtwarzanie na cichym wyjściu przeszły. Ekran identyfikacji metadanych wstrzymany (D-315 zarezerwowany).
