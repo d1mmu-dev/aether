@@ -1031,6 +1031,16 @@ catalogue! {
     // unknown address
     PageNotFound => ("Page not found", "Nie znaleziono strony"),
     BackToLibrary => ("Back to the library", "Wróć do biblioteki"),
+    // audio quality (D316)
+    QualityUnknown => ("Unknown quality", "Nieznana jakość"),
+    QualitySourceHint => (
+        "Source file format and bit rate (the file's average, from its metadata)",
+        "Format i przepływność pliku źródłowego (średnia z metadanych pliku)",
+    ),
+    QualityOriginalHint => (
+        "Playing the original file, not transcoded (bit rate: the file's average, from its metadata)",
+        "Odtwarzany jest oryginalny plik, bez transkodowania (przepływność: średnia z metadanych pliku)",
+    ),
 }
 
 impl Msg {
@@ -1686,6 +1696,14 @@ pub fn bitrate(locale: Locale, kbps: u64) -> String {
     match locale {
         Locale::En => format!("{kbps} kbps"),
         Locale::Pl => format!("{kbps} kb/s"),
+    }
+}
+
+/// The player's tooltip for a transcoded stream: `target` and `source` are quality labels.
+pub fn quality_transcoded_hint(locale: Locale, target: &str, source: &str) -> String {
+    match locale {
+        Locale::En => format!("Transcoded to {target} from the source file {source}"),
+        Locale::Pl => format!("Transkodowane do {target} z pliku źródłowego {source}"),
     }
 }
 

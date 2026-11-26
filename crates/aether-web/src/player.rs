@@ -14,7 +14,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 
-use aether_api_types::library::Track;
+use aether_api_types::library::{StreamInfo, Track};
 use aether_api_types::playback_state::{
     PlaybackState, QueueAlbum, QueueArtist, QueueItem, SavePlaybackState,
 };
@@ -28,6 +28,7 @@ use crate::auth::Session;
 use crate::i18n::{self, Locale, Msg};
 use crate::icons::icon;
 use crate::position;
+use crate::quality::{self, NowQuality};
 use crate::route::Route;
 use crate::station::{StationSession, is_last_in_play_order, trigger_key};
 use crate::ui::{cover_url, flag, format_time, rows_box};
@@ -42,6 +43,10 @@ const NOT_SAVED: f64 = -1000.0;
 /// How a station asks for its next batch of tracks (upstream `playStation`'s `fetchBatch`).
 pub type StationFetch =
     Rc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<Vec<QueueItem>, ApiError>>>>>;
+
+/// How the player asks which quality a library track's stream serves (`stream-info`, D316).
+pub type StreamInfoFetch =
+    Rc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<StreamInfo, ApiError>>>>>;
 
 /// The station playing in the queue: its session and its fetch.
 struct Station {
@@ -301,6 +306,9 @@ struct Inner {
     station_live: Value<bool>,
     /// The last queued track ended and playback stopped by itself (cleared when the playing entry changes).
     queue_ended: Cell<bool>,
+    /// The quality of the current `<audio>` generation, for the bars (D316).
+    quality: Value<NowQuality>,
+    stream_info: RefCell<StreamInfoFetch>,
 }
 
 /// Desired transport state and readiness belong to different transitions: a
@@ -334,6 +342,11 @@ pub struct Player(Rc<Inner>);
 
 impl Player {
     pub fn new(client: ApiClient, session: Session) -> Self {
+        let info_client = client.clone();
+        let stream_info: StreamInfoFetch = Rc::new(move |path: String| {
+            let client = info_client.clone();
+            Box::pin(async move { client.get::<StreamInfo>(&path).await })
+        });
         Player(Rc::new(Inner {
             client,
             session,
@@ -365,7 +378,28 @@ impl Player {
             station: RefCell::new(None),
             station_live: Value::new(false),
             queue_ended: Cell::new(false),
+            quality: Value::new(NowQuality::default()),
+            stream_info: RefCell::new(stream_info),
         }))
+    }
+
+    /// Asks which quality the library track `item_id` streams for `<audio>` generation
+    /// `generation`, records it for the bars and returns the `src` pinned to it (the
+    /// profile-default URL when the lookup fails). `None` once the generation is stale or the
+    /// session ended: nothing may then touch the element or the label.
+    async fn resolve_source(&self, generation: u64, item_id: &str) -> Option<String> {
+        let path = quality::info_path(item_id)?;
+        let fetch = self.0.stream_info.borrow().clone();
+        let info = fetch(path).await.ok();
+        if self.0.audio_generation.get() != generation {
+            return None;
+        }
+        let token = self.0.session.current_token()?;
+        let (src, lookup) = quality::audio_source(item_id, &token, info);
+        self.0.quality.change(|q| {
+            q.resolve(generation, lookup);
+        });
+        Some(src)
     }
 
     fn read<T: Clone + PartialEq + 'static>(value: &Value<T>) -> T {
@@ -855,6 +889,7 @@ impl Player {
         get_driver().spawn(async move {
             vertigo::transaction(|_| {
                 me.0.station_live.set(false);
+                me.0.quality.set(NowQuality::default());
                 me.0.queue.set(Vec::new());
                 me.0.index.set(0);
                 me.0.playing.set(false);
@@ -1087,8 +1122,13 @@ impl Player {
                 }
                 Some(item) => {
                     let token = me.0.session.current_token().unwrap_or_default();
-                    let element = dom_element! {
-                        <audio src={stream_url(&item.id, &token)} preload="auto" />
+                    // A library track gets its `src` only once its quality is resolved, pinned to
+                    // it (D316); an episode streams right away.
+                    let library = quality::info_path(&item.id).is_some();
+                    let element = if library {
+                        dom_element! { <audio preload="auto" /> }
+                    } else {
+                        dom_element! { <audio src={stream_url(&item.id, &token)} preload="auto" /> }
                     };
                     let mut intent = me.0.intent.get();
                     intent.replace_audio();
@@ -1105,13 +1145,32 @@ impl Player {
                     // returns, and before any playback (no native autoplay attribute).
                     // A stopped/replaced element must never be accessed by this task.
                     let mounted = me.clone();
+                    let item_id = item.id.clone();
                     get_driver().spawn(async move {
+                        if mounted.0.audio_generation.get() != generation {
+                            return;
+                        }
+                        mounted
+                            .0
+                            .quality
+                            .set(NowQuality::begin(generation, &item_id));
                         get_driver().sleep(50).await;
                         if mounted.0.audio_generation.get() != generation
                             || mounted.0.audio.borrow().as_ref() != Some(&audio)
                             || mounted.0.session.current_token().as_deref() != Some(&token)
                         {
                             return;
+                        }
+                        if library {
+                            // Not initialized meanwhile: a Pause or skip during the lookup wins.
+                            let Some(src) = mounted.resolve_source(generation, &item_id).await
+                            else {
+                                return;
+                            };
+                            if mounted.0.audio.borrow().as_ref() != Some(&audio) {
+                                return;
+                            }
+                            audio.dom_access().set("src", JsJson::String(src)).exec();
                         }
                         let volume = Self::read(&mounted.0.volume);
                         audio
@@ -1126,6 +1185,32 @@ impl Player {
                     element.into()
                 }
             }))
+    }
+
+    /// The current stream's format and bit rate (D316) for a bar; `testid` names the bar. Nothing
+    /// while the lookup runs or for an episode; "unknown" when the lookup failed.
+    fn quality_view(&self, locale: Computed<Locale>, testid: &'static str) -> DomNode {
+        let (now, current) = (self.0.quality.clone(), self.current());
+        let state = Computed::from(move |ctx| {
+            let id = current.get(ctx).map(|i| i.id);
+            (now.get(ctx).shown_for(id.as_deref()), locale.get(ctx))
+        });
+        state.render_value(move |(lookup, l)| {
+            let class = "block text-micro tabular-nums font-medium text-[var(--text-muted)] truncate leading-tight mt-0.5";
+            match lookup {
+                quality::Lookup::Known(info) => {
+                    let text = quality::stream_label(l, &info);
+                    let hint = quality::stream_hint(l, &info);
+                    let name = info.quality.clone();
+                    dom! { <span class={class} data-testid={testid} data-quality={name} data-quality-state="known" title={hint}>{text}</span> }
+                }
+                quality::Lookup::Unknown => {
+                    let text = Msg::QualityUnknown.text(l);
+                    dom! { <span class={class} data-testid={testid} data-quality-state="unknown" title={text}>{text}</span> }
+                }
+                quality::Lookup::Hidden | quality::Lookup::Loading => dom! { <span /> },
+            }
+        })
     }
 
     fn cover(&self, item: &QueueItem, size: u32) -> Option<String> {
@@ -1297,6 +1382,7 @@ impl Player {
         );
         let slider_max = self.0.duration.map(|d| format!("{}", d.max(1.0)));
         let slider_value = self.0.position.map(|p| format!("{p}"));
+        let stream_quality = self.quality_view(locale.clone(), "player-quality");
 
         let (play_label, play_title) = play_texts(&self.0.playing, &locale);
         let play_icon = self.0.playing.render_value(|playing| {
@@ -1399,6 +1485,7 @@ impl Player {
                             <div class="flex-1 min-w-0">
                                 <h4 class="text-white font-semibold truncate text-sm" data-testid="player-title">{title}</h4>
                                 <p class="text-xs text-[var(--text-secondary)] truncate">{artist}</p>
+                                {stream_quality}
                             </div>
                             {sleep}
                         </div>
@@ -1499,7 +1586,7 @@ impl Player {
             })
         };
         let (play_label, play_title) = play_texts(&self.0.playing, &locale);
-        self.current().render_value(bind!(me, progress, play_label, play_title, controls_label, |item: Option<QueueItem>| {
+        self.current().render_value(bind!(me, progress, play_label, play_title, controls_label, locale, |item: Option<QueueItem>| {
             let play_icon = me.0.playing.render_value(|playing| {
                 if playing {
                     icon("pause", "w-5 h-5")
@@ -1516,6 +1603,7 @@ impl Player {
             };
             let title = item.title.clone();
             let artist = item.artist.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+            let stream_quality = me.quality_view(locale.clone(), "mini-player-quality");
             dom! {
                 <div class="fixed left-2 right-2 z-(--z-player) min-[1025px]:hidden" style="bottom: calc(var(--nav-h) + 8px);">
                     <div class="pointer-events-none absolute bottom-full inset-x-4 h-6 rounded-t-full bg-gradient-to-b from-transparent to-(--bg-primary)/85"></div>
@@ -1532,6 +1620,7 @@ impl Player {
                                         <p class="text-white text-sm font-medium truncate leading-tight">{title}</p>
                                         <div>
                                             <p class="text-gray-300/70 text-xs truncate leading-tight mt-0.5">{artist}</p>
+                                            {stream_quality}
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-1.5 flex-shrink-0" role="group" aria-label={controls_label.clone()}>
@@ -1567,6 +1656,139 @@ mod tests {
     fn player() -> Player {
         let session = Session::new(Rc::new(crate::auth::MemoryStorage::default()));
         Player::new(ApiClient::new(session.token(), || {}), session)
+    }
+
+    /// A stream-info fetch answering from `gate` by hand; records the requested paths.
+    fn gated_info(
+        gate: Rc<RefCell<Option<Result<StreamInfo, ApiError>>>>,
+        paths: Rc<RefCell<Vec<String>>>,
+    ) -> StreamInfoFetch {
+        Rc::new(move |path| {
+            paths.borrow_mut().push(path);
+            let gate = gate.clone();
+            Box::pin(std::future::poll_fn(move |_| {
+                match gate.borrow_mut().take() {
+                    Some(answer) => std::task::Poll::Ready(answer),
+                    None => std::task::Poll::Pending,
+                }
+            }))
+        })
+    }
+
+    fn stream_info(quality: &str, format: &str, kbps: i32) -> StreamInfo {
+        StreamInfo {
+            quality: quality.into(),
+            transcoded: quality != "original",
+            format: Some(format.into()),
+            bitrate_kbps: Some(kbps),
+            source_format: Some("flac".into()),
+            source_bitrate_kbps: Some(1087),
+        }
+    }
+
+    /// A signed-in player whose stream-info answers through `gate`.
+    fn info_player(
+        gate: &Rc<RefCell<Option<Result<StreamInfo, ApiError>>>>,
+        paths: &Rc<RefCell<Vec<String>>>,
+    ) -> Player {
+        let p = player();
+        p.0.session.sign_in("tok");
+        *p.0.stream_info.borrow_mut() = gated_info(gate.clone(), paths.clone());
+        p
+    }
+
+    /// What `audio_view` does when it creates generation `generation` for `item`.
+    fn new_audio(p: &Player, generation: u64, item: &str) {
+        p.0.audio_generation.set(generation);
+        p.0.quality.set(NowQuality::begin(generation, item));
+    }
+
+    fn shown(p: &Player, current: &str) -> quality::Lookup {
+        Player::read(&p.0.quality).shown_for(Some(current))
+    }
+
+    #[test]
+    fn the_audio_src_is_pinned_to_the_quality_the_label_names() {
+        let (gate, paths) = Default::default();
+        let p = info_player(&gate, &paths);
+        new_audio(&p, 1, "t1");
+        let mut pending = Box::pin(p.resolve_source(1, "t1"));
+        assert!(poll_once(&mut pending).is_pending());
+        assert_eq!(shown(&p, "t1"), quality::Lookup::Loading);
+        let medium = stream_info("medium", "mp3", 192);
+        *gate.borrow_mut() = Some(Ok(medium.clone()));
+        assert_eq!(
+            poll_ready(&mut pending).as_deref(),
+            Some("/api/library/tracks/t1/stream?quality=medium&token=tok")
+        );
+        assert_eq!(*paths.borrow(), ["/api/library/tracks/t1/stream-info"]);
+        assert_eq!(shown(&p, "t1"), quality::Lookup::Known(medium));
+    }
+
+    #[test]
+    fn a_late_stream_info_never_sources_or_labels_the_next_track() {
+        let (gate, paths) = Default::default();
+        let p = info_player(&gate, &paths);
+        new_audio(&p, 1, "a");
+        let mut late = Box::pin(p.resolve_source(1, "a"));
+        assert!(poll_once(&mut late).is_pending());
+        // Rapid skip: the next track's `<audio>` exists before a's answer lands.
+        new_audio(&p, 2, "b");
+        *gate.borrow_mut() = Some(Ok(stream_info("high", "mp3", 320)));
+        assert_eq!(poll_ready(&mut late), None);
+        assert_eq!(shown(&p, "b"), quality::Lookup::Loading);
+        assert_eq!(shown(&p, "a"), quality::Lookup::Hidden);
+    }
+
+    #[test]
+    fn signing_out_while_stream_info_is_pending_drops_the_answer() {
+        let (gate, paths) = Default::default();
+        let p = info_player(&gate, &paths);
+        p.play_queue(vec![plain_item("a")], 0);
+        new_audio(&p, 1, "a");
+        let mut late = Box::pin(p.resolve_source(1, "a"));
+        assert!(poll_once(&mut late).is_pending());
+        p.stop();
+        *gate.borrow_mut() = Some(Ok(stream_info("low", "mp3", 128)));
+        assert_eq!(poll_ready(&mut late), None);
+        assert!(!matches!(shown(&p, "a"), quality::Lookup::Known(_)));
+    }
+
+    #[test]
+    fn a_failed_stream_info_keeps_playback_on_the_default_url_with_an_unknown_label() {
+        let (gate, paths) = Default::default();
+        let p = info_player(&gate, &paths);
+        new_audio(&p, 1, "t1");
+        let mut pending = Box::pin(p.resolve_source(1, "t1"));
+        *gate.borrow_mut() = Some(Err(ApiError {
+            status: Some(500),
+            message: "boom".into(),
+        }));
+        assert_eq!(
+            poll_ready(&mut pending).as_deref(),
+            Some("/api/library/tracks/t1/stream?token=tok")
+        );
+        assert_eq!(shown(&p, "t1"), quality::Lookup::Unknown);
+    }
+
+    #[test]
+    fn a_restored_queue_item_without_quality_metadata_is_looked_up_by_id() {
+        let (gate, paths) = Default::default();
+        let p = info_player(&gate, &paths);
+        // `/api/playback-state` restores bare queue items (no codec or bit rate).
+        p.apply_saved_state(vec![plain_item("x"), plain_item("r")], 1, false, Some(12.0));
+        new_audio(&p, 7, "r");
+        let mut pending = Box::pin(p.resolve_source(7, "r"));
+        let original = stream_info("original", "flac", 1087);
+        *gate.borrow_mut() = Some(Ok(original.clone()));
+        assert_eq!(
+            poll_ready(&mut pending).as_deref(),
+            Some("/api/library/tracks/r/stream?quality=original&token=tok")
+        );
+        assert_eq!(*paths.borrow(), ["/api/library/tracks/r/stream-info"]);
+        assert_eq!(shown(&p, "r"), quality::Lookup::Known(original));
+        // The restore stays paused: nothing was asked to play.
+        assert!(!p.0.intent.get().wants_play);
     }
 
     fn ids(player: &Player) -> Vec<String> {

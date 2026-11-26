@@ -13,6 +13,7 @@ mod pages;
 mod player;
 mod position;
 mod prefs;
+mod quality;
 mod route;
 mod shell;
 mod station;

@@ -12,6 +12,7 @@ use crate::api::client::load;
 use crate::i18n::{Locale, Msg, added_to_playlist};
 use crate::icons::icon;
 use crate::player::queue_item;
+use crate::quality;
 use crate::route::Route;
 use crate::ui::{Ctx, cover_url, format_time, resource_view, rows_box};
 
@@ -147,6 +148,19 @@ fn cover_box(ctx: &Ctx, t: &Track, size: u32, class: &'static str) -> DomNode {
     dom! { <div class={class}>{inner}</div> }
 }
 
+/// The source file's format and bit rate (D316), on every row; `data-testid="track-quality"`.
+fn quality_badge(ctx: &Ctx, t: &Track) -> DomNode {
+    let (format, kbps) = (t.codec.clone(), t.bitrate);
+    let text = ctx
+        .prefs
+        .format(move |l| quality::label(l, format.as_deref(), kbps));
+    let hint = ctx.prefs.format(quality::source_hint);
+    dom! {
+        <span data-testid="track-quality" title={hint}
+            class="shrink-0 text-micro tabular-nums font-medium whitespace-nowrap text-[var(--text-muted)] border border-white/10 rounded px-1.5 py-px">{text}</span>
+    }
+}
+
 const ROW_ACTION: &str = "w-10 h-10 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all duration-150 border border-transparent hover:border-white/20";
 
 /// The collection page's rows: `# | cover, title, artist | album | actions, duration`.
@@ -191,6 +205,7 @@ pub fn library_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
             let queue = queue_button(ctx, t, ROW_ACTION);
             let add = add_to_playlist(ctx, t.id.to_string(), ROW_ACTION);
             let cover = cover_box(ctx, t, 80, "relative w-11 h-11 bg-(--bg-tertiary) rounded border border-white/10 flex items-center justify-center overflow-hidden shrink-0");
+            let badge = quality_badge(ctx, t);
             let style = format!("--i: {};", i.min(20));
             dom! {
                 <div data-track-row="true" class={row_class} style={style}>
@@ -205,7 +220,10 @@ pub fn library_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
                         {cover}
                         <div class="min-w-0">
                             <h3 class={title_class}>{title}</h3>
-                            <p class="text-xs tabular-nums text-[var(--text-muted)] truncate">{artist}</p>
+                            <div class="flex items-center gap-2 min-w-0">
+                                <p class="text-xs tabular-nums text-[var(--text-muted)] truncate">{artist}</p>
+                                {badge}
+                            </div>
                         </div>
                     </div>
                     <div class="hidden md:block min-w-0">
@@ -256,6 +274,7 @@ pub fn compact_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
             let len = format_time(t.duration as f64);
             let n = (i + 1).to_string();
             let cover = cover_box(ctx, t, 80, "w-10 h-10 bg-(--bg-tertiary) rounded overflow-hidden flex-shrink-0 relative");
+            let badge = quality_badge(ctx, t);
             let add = add_to_playlist(ctx, t.id.to_string(), "w-8 h-8 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all");
             dom! {
                 <div data-track-row="true" class="flex items-center gap-3 p-2 rounded-md group transition-colors hover:bg-white/5">
@@ -272,6 +291,7 @@ pub fn compact_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
                             <a class="hover:underline hover:text-white" href={album_href}>{album_title}</a>
                         </p>
                     </div>
+                    {badge}
                     {add}
                     <span class="text-sm text-[var(--text-secondary)] flex-shrink-0">{len}</span>
                 </div>
@@ -305,6 +325,7 @@ pub fn playlist_rows(ctx: &Ctx, tracks: Vec<Track>, extra: RowExtra) -> DomNode 
             let cover = cover_box(ctx, t, 80, "relative w-10 h-10 bg-[var(--bg-primary)] rounded-lg shrink-0 overflow-hidden border border-white/10");
             let queue = queue_button(ctx, t, "w-11 h-11 md:w-9 md:h-9 flex items-center justify-center rounded-lg hover:bg-white/10 text-[var(--text-muted)] hover:text-white transition-all");
             let more = extra(t);
+            let badge = quality_badge(ctx, t);
             dom! {
                 <div data-track-row="true" class="grid grid-cols-[40px_minmax(0,1fr)_96px] md:grid-cols-[64px_minmax(0,2fr)_minmax(0,1fr)_56px_160px] gap-2 md:gap-4 px-4 py-2 rounded-lg hover:bg-white/[0.03] transition-all group cursor-pointer border border-transparent hover:border-white/5 touch-manipulation">
                     <div class="flex items-center justify-center gap-1">
@@ -317,7 +338,10 @@ pub fn playlist_rows(ctx: &Ctx, tracks: Vec<Track>, extra: RowExtra) -> DomNode 
                         {cover}
                         <div class="min-w-0">
                             <p class={title_class}>{title}</p>
-                            <p class="text-xs tabular-nums text-[var(--text-muted)] truncate">{artist}<span class="md:hidden">{len_mobile}</span></p>
+                            <div class="flex items-center gap-2 min-w-0">
+                                <p class="text-xs tabular-nums text-[var(--text-muted)] truncate">{artist}<span class="md:hidden">{len_mobile}</span></p>
+                                {badge}
+                            </div>
                         </div>
                     </div>
                     <p class="hidden md:block self-center text-xs tabular-nums text-[var(--text-muted)] truncate">{album_title}</p>
