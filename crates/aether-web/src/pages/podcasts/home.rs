@@ -5,12 +5,14 @@
 
 use std::rc::Rc;
 
+use aether_api_types::auth::MeResponse;
 use aether_api_types::podcasts::{
     Category, DiscoveryItem, FollowedShow, ForYouRow, Listening, ListeningRow, RefreshAll,
 };
-use vertigo::{Computed, DomNode, Value, bind, dom, get_driver};
+use vertigo::{Computed, DomNode, Resource, Value, bind, dom, get_driver};
 
 use super::ai::{hidden_note, labelled, pill, show_ai_state, visible, when_known};
+use super::country::{self, Generation, fenced};
 use super::{
     ShowInfo, category_rows, discovery_card, episode_item, heading, image_url, resume_point,
 };
@@ -266,6 +268,54 @@ fn categories_view(prefs: &Prefs, categories: Rc<Vec<Category>>, shown: Vec<i32>
     dom! { <section>{header}<div class="flex flex-wrap gap-2">{..chips}</div></section> }
 }
 
+/// The chart-dependent sections (for-you rows, top shows, categories): loaded together and loaded
+/// again after the chart country changes. Only the newest generation's replies are written.
+#[derive(Clone)]
+struct Charts {
+    generation: Generation,
+    for_you: Value<Resource<Rc<Vec<ForYouRow>>>>,
+    top: Value<Resource<Rc<Vec<DiscoveryItem>>>>,
+    categories: Value<Resource<Rc<Vec<Category>>>>,
+}
+
+impl Charts {
+    fn new() -> Self {
+        Charts {
+            generation: Generation::default(),
+            for_you: Value::new(Resource::Loading),
+            top: Value::new(Resource::Loading),
+            categories: Value::new(Resource::Loading),
+        }
+    }
+
+    /// Starts a generation. `reset` shows the sections loading again (not allowed while rendering,
+    /// where they already are).
+    fn load(&self, ctx: &Ctx, reset: bool) {
+        let ticket = self.generation.begin();
+        if reset {
+            self.for_you.set(Resource::Loading);
+            self.top.set(Resource::Loading);
+            self.categories.set(Resource::Loading);
+        }
+        if !get_driver().is_browser() {
+            return;
+        }
+        let (g, target) = (self.generation.clone(), self.for_you.clone());
+        get_driver().spawn(bind!(ctx, async move {
+            fenced(g, ticket, target, api::for_you(&ctx.client)).await
+        }));
+        let (g, target) = (self.generation.clone(), self.top.clone());
+        get_driver().spawn(bind!(ctx, async move {
+            let fetch = api::chart(&ctx.client, None, 0, 24, true, true);
+            fenced(g, ticket, target, fetch).await
+        }));
+        let (g, target) = (self.generation.clone(), self.categories.clone());
+        get_driver().spawn(bind!(ctx, async move {
+            fenced(g, ticket, target, api::categories(&ctx.client)).await
+        }));
+    }
+}
+
 pub fn render(ctx: &Ctx) -> DomNode {
     // Bumped after following a feed or checking every show, so the lists refetch.
     let rev = Value::new(0u32);
@@ -372,13 +422,25 @@ pub fn render(ctx: &Ctx) -> DomNode {
         dom! { <div class="section-stack">{listening}{followed}</div> }
     }));
 
-    let for_you = load(bind!(ctx, async move { api::for_you(&ctx.client).await }));
-    let top = load(bind!(ctx, async move {
-        api::chart(&ctx.client, None, 0, 24, true, true).await
+    let charts = Charts::new();
+    charts.load(ctx, false);
+    let for_you = charts.for_you.to_computed();
+    let top = charts.top.to_computed();
+    let categories = charts.categories.to_computed();
+    // Admin on the main profile only (members get no select and no system-settings request); a
+    // saved country starts a new chart generation.
+    let me = load(bind!(ctx, async move {
+        ctx.client.get::<MeResponse>("/api/auth/me").await
     }));
-    let categories = load(bind!(
+    let reload: Rc<dyn Fn()> = Rc::new(bind!(ctx, charts, || charts.load(&ctx, true)));
+    let chart_country = me.map(|me| country::visible(&me)).render_value(bind!(
         ctx,
-        async move { api::categories(&ctx.client).await }
+        reload,
+        |shown: bool| if shown {
+            country::picker(&ctx, "podcast-chart-country", reload.clone())
+        } else {
+            dom! { <span class="hidden" /> }
+        }
     ));
 
     // Three independent requests: a failing one (e.g. Apple down for for-you) hides only its own
@@ -431,8 +493,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
             )))
         }),
     );
-    let discover =
-        dom! { <div class="section-stack">{for_you_view}{top_view}{categories_view}</div> };
+    let discover = dom! { <div class="section-stack">{chart_country}{for_you_view}{top_view}{categories_view}</div> };
 
     let head = heading(
         ctx.prefs.text(Msg::NavPodcasts),

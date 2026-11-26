@@ -984,6 +984,19 @@ catalogue! {
         "co obserwują słuchacze Apple Podcasts",
     ),
     TopShowsOnApple => ("top shows on Apple Podcasts", "najpopularniejsze audycje w Apple Podcasts"),
+    /// The server-wide chart country select (admin on the main profile only; upstream Settings > Podcasts).
+    PodcastChartCountry => ("Chart country", "Kraj rankingów"),
+    PodcastChartCountryHint => (
+        "Top shows, category charts and recommendations come from Apple Podcasts' charts for this country. This is a server-wide setting: it changes the charts for every profile.",
+        "Najpopularniejsze audycje, rankingi kategorii i rekomendacje pochodzą z rankingów Apple Podcasts dla tego kraju. To ustawienie całego serwera: zmienia rankingi dla wszystkich profili.",
+    ),
+    PodcastChartCountrySaving => ("Saving the chart country…", "Zapisywanie kraju rankingów…"),
+    PodcastChartCountrySaved => ("Chart country saved", "Zapisano kraj rankingów"),
+    SectionPodcasts => ("Podcasts", "Podcasty"),
+    PodcastsSettingsIntro => (
+        "Where podcast discovery looks for what's popular",
+        "Skąd odkrywanie podcastów bierze popularne audycje",
+    ),
     CategoryFallback => ("category", "kategoria"),
     NoShows => ("No shows", "Brak audycji"),
     NoShowsInCategory => (

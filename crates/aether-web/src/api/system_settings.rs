@@ -99,6 +99,35 @@ pub fn drops_saved_key(saved: &SlskdSaved, form: &SlskdForm) -> bool {
     saved.has_key && !form.clear_key && form.fresh_key().is_none() && form.url.trim() != saved.url
 }
 
+/// The server-wide podcast chart country as stored (`GET`), lowercase; the server's default when
+/// absent or blank.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ChartCountry {
+    #[serde(rename = "podcastChartCountry", default)]
+    pub code: String,
+}
+
+impl ChartCountry {
+    pub fn normalized(&self) -> String {
+        let code = self.code.trim().to_lowercase();
+        if code.is_empty() {
+            crate::country::DEFAULT.to_owned()
+        } else {
+            code
+        }
+    }
+}
+
+/// The POST body that changes only the chart country.
+pub fn chart_country_body(code: &str) -> Value {
+    let mut body = Map::new();
+    body.insert(
+        "podcastChartCountry".into(),
+        Value::String(code.trim().to_lowercase()),
+    );
+    Value::Object(body)
+}
+
 #[derive(Deserialize)]
 struct TestAnswer {
     #[serde(default)]
@@ -112,6 +141,19 @@ pub async fn load(client: &ApiClient) -> Result<SlskdSaved, ApiError> {
 /// Saves. The reply carries unrelated fields, so callers read the stored state back with [`load`].
 pub async fn save(client: &ApiClient, form: &SlskdForm) -> Result<(), ApiError> {
     client.post::<_, Value>(PATH, &save_body(form)).await?;
+    Ok(())
+}
+
+pub async fn load_chart_country(client: &ApiClient) -> Result<String, ApiError> {
+    let stored: ChartCountry = client.get(PATH).await?;
+    Ok(stored.normalized())
+}
+
+/// Saves the chart country; its reply carries unrelated fields and is not read.
+pub async fn save_chart_country(client: &ApiClient, code: &str) -> Result<(), ApiError> {
+    client
+        .post::<_, Value>(PATH, &chart_country_body(code))
+        .await?;
     Ok(())
 }
 
@@ -258,5 +300,33 @@ mod tests {
         assert_eq!(PATH, "/api/system-settings");
         assert_eq!(TEST_SOULSEEK_PATH, "/api/system-settings/test-soulseek");
         assert!(!PATH.contains('?') && !TEST_SOULSEEK_PATH.contains('?'));
+    }
+
+    #[test]
+    fn chart_country_is_read_lowercase_with_the_server_default() {
+        let read = |v: serde_json::Value| {
+            serde_json::from_value::<ChartCountry>(v)
+                .unwrap()
+                .normalized()
+        };
+        assert_eq!(
+            read(json!({"podcastChartCountry": "pl", "slskdUrl": ""})),
+            "pl"
+        );
+        assert_eq!(read(json!({"podcastChartCountry": " DE "})), "de");
+        assert_eq!(read(json!({"podcastChartCountry": ""})), "us");
+        assert_eq!(read(json!({"registrationOpen": true})), "us");
+    }
+
+    #[test]
+    fn chart_country_save_sends_only_that_field_lowercase() {
+        assert_eq!(
+            chart_country_body(" PL "),
+            json!({"podcastChartCountry": "pl"})
+        );
+        assert_eq!(
+            chart_country_body("gb"),
+            json!({"podcastChartCountry": "gb"})
+        );
     }
 }

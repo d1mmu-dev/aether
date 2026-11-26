@@ -67,6 +67,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
     let show_form = Value::new(false);
     let soulseek_section = soulseek::section(ctx, me.clone());
     let identification_section = identification_section(ctx, me.clone());
+    let podcasts_section = podcasts_section(ctx, me.clone());
     let signed_in = resource_view(
         &ctx.prefs,
         me.clone(),
@@ -164,6 +165,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
                         </section>
                         {profile_section}
                         {apps_section}
+                        {podcasts_section}
                         {soulseek_section}
                         {identification_section}
                     </div>
@@ -199,6 +201,36 @@ fn identification_section(
                         dom! { <p class="text-xs text-[var(--text-muted)] mt-0.5">{ctx.prefs.text(Msg::IdentSettingsHint)}</p> },
                         dom! { <a href={href} class={BUTTON} data-testid="settings-identification-link">{ctx.prefs.text(Msg::IdentOpen)}</a> },
                     )}
+                    <div class="border-t border-white/5 mt-8 mb-8"></div>
+                </section>
+            }
+        }))
+}
+
+/// Upstream's Settings > Podcasts: the server-wide chart country, admin role AND the main profile
+/// only (the same picker as on the podcasts page; the server's route is admin-only too).
+fn podcasts_section(
+    ctx: &Ctx,
+    me: vertigo::Computed<vertigo::Resource<std::rc::Rc<MeResponse>>>,
+) -> DomNode {
+    use crate::pages::podcasts::country;
+    me.map(|me| country::visible(&me))
+        .render_value(bind!(ctx, |shown: bool| {
+            if !shown {
+                return dom! { <span class="hidden" /> };
+            }
+            let picker = country::picker(&ctx, "settings-podcast-chart-country", std::rc::Rc::new(|| {}));
+            dom! {
+                <section id="podcasts" class="scroll-mt-24 animate-rise" data-settings="podcasts">
+                    <div class="mb-4">
+                        <div class="flex items-center gap-3 mb-1">
+                            <span aria-hidden="true" class="w-1 rounded-full shrink-0 h-6 bg-brand"></span>
+                            <h2 class="font-bold tracking-tight text-white text-lg">{ctx.prefs.text(Msg::SectionPodcasts)}</h2>
+                            <span class="flex-1 border-t border-white/10"></span>
+                        </div>
+                        <p class="text-sm text-[var(--text-muted)]">{ctx.prefs.text(Msg::PodcastsSettingsIntro)}</p>
+                    </div>
+                    <div class="py-3">{picker}</div>
                     <div class="border-t border-white/5 mt-8 mb-8"></div>
                 </section>
             }

@@ -4,6 +4,7 @@
 
 pub mod ai;
 pub mod category;
+pub mod country;
 pub mod home;
 pub mod search;
 pub mod show;

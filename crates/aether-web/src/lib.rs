@@ -5,6 +5,7 @@ mod app;
 mod auth;
 mod brand;
 mod components;
+mod country;
 mod i18n;
 mod icons;
 #[rustfmt::skip]
