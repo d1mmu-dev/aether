@@ -71,6 +71,14 @@ pub enum Route {
     Mix {
         id: String,
     },
+    /// `/album?id=<uuid>`: one library album (upstream `app/album/[id]/page.tsx`).
+    Album {
+        id: String,
+    },
+    /// `/artist?id=<uuid>`: one library artist (upstream `app/artist/[id]/page.tsx`).
+    Artist {
+        id: String,
+    },
     NotFound,
 }
 
@@ -134,6 +142,14 @@ impl Route {
             "/identification" => param("album")
                 .map_or(Route::NotFound, |album| Route::Identification { album }),
             "/vibe" => param("track").map_or(Route::NotFound, |track| Route::Vibe { track }),
+            "/album" => match param("id") {
+                Ok(Some(id)) => Route::Album { id },
+                _ => Route::NotFound,
+            },
+            "/artist" => match param("id") {
+                Ok(Some(id)) => Route::Artist { id },
+                _ => Route::NotFound,
+            },
             "/podcasts/show" => match (param("id"), raw(query, "itunesId")) {
                 (Ok(Some(id)), _) => Route::PodcastShow { id },
                 (Ok(None), Some(itunes)) if is_number(itunes) => Route::PodcastPreview {
@@ -210,6 +226,8 @@ impl fmt::Display for Route {
             Route::Identification { album: None } => f.write_str("/identification"),
             Route::Identification { album: Some(id) } => write!(f, "/identification?album={id}"),
             Route::Mix { id } => write!(f, "/mix?id={id}"),
+            Route::Album { id } => write!(f, "/album?id={id}"),
+            Route::Artist { id } => write!(f, "/artist?id={id}"),
             Route::NotFound => f.write_str("/404"),
         }
     }
@@ -444,6 +462,38 @@ mod tests {
         assert_eq!(album.page(), album);
         assert_ne!(album.page(), Route::Tracks { album: None }.page());
         assert_eq!(Route::Artists.page(), Route::Artists);
+    }
+
+    #[test]
+    fn album_and_artist_pages_take_a_uuid_query_param() {
+        let album = Route::Album { id: ID.into() };
+        assert_eq!(album.to_string(), format!("/album?id={ID}"));
+        assert_eq!(Route::new(&format!("/album?id={ID}")), album);
+        assert_eq!(Route::new(&format!("/album/?id={ID}#x")), album);
+        let artist = Route::Artist { id: ID.into() };
+        assert_eq!(artist.to_string(), format!("/artist?id={ID}"));
+        assert_eq!(Route::new(&format!("/artist?x=1&id={ID}")), artist);
+        for route in [&album, &artist] {
+            assert!(route.requires_auth(), "{route}");
+            assert_eq!(&route.page(), route, "{route}");
+            assert_eq!(&Route::from(route.to_string()), route);
+        }
+        for url in [
+            "/album",
+            "/album?id=",
+            "/album?id=<script>",
+            "/album?id=a/b",
+            "/album?id=%2F",
+            "/album/x",
+            "/albums",
+            "/artist",
+            "/artist?id=",
+            "/artist?id=../x",
+            "/artist?id=zażółć",
+            "/artists",
+        ] {
+            assert_eq!(Route::new(url), Route::NotFound, "{url}");
+        }
     }
 
     #[test]

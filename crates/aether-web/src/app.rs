@@ -136,6 +136,8 @@ pub fn render() -> DomNode {
                 Route::Soulseek => pages::soulseek::render(&ctx),
                 Route::Identification { .. } => pages::identification::render(&ctx),
                 Route::Mix { id } => pages::mixes::mix_page(&ctx, id),
+                Route::Album { id } => pages::album::render(&ctx, id),
+                Route::Artist { id } => pages::artist::render(&ctx, id),
                 Route::NotFound => pages::not_found(&ctx.prefs),
             }
         }))

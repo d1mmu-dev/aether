@@ -834,6 +834,27 @@ catalogue! {
         "Serwer nie odpowiedział. Spróbuj ponownie za chwilę.",
     ),
     MixEyebrow => ("Mix", "Miks"),
+    // album and artist pages
+    AlbumEyebrow => ("Album", "Album"),
+    ArtistEyebrow => ("Artist", "Wykonawca"),
+    AlbumNotFound => ("Album not found", "Nie znaleziono albumu"),
+    AlbumGone => (
+        "This album isn't in your library.",
+        "Tego albumu nie ma w Twojej bibliotece.",
+    ),
+    AlbumLoadFailed => ("Couldn't load this album", "Nie udało się wczytać tego albumu"),
+    ArtistNotFound => ("Artist not found", "Nie znaleziono wykonawcy"),
+    ArtistGone => (
+        "This artist isn't in your library.",
+        "Tego wykonawcy nie ma w Twojej bibliotece.",
+    ),
+    ArtistLoadFailed => ("Couldn't load this artist", "Nie udało się wczytać tego wykonawcy"),
+    ArtistAbout => ("About", "O wykonawcy"),
+    Discography => ("Discography", "Dyskografia"),
+    ArtistNoAlbums => (
+        "No albums by this artist in your library yet.",
+        "W Twojej bibliotece nie ma jeszcze albumów tego wykonawcy.",
+    ),
     MixAlreadySaved => (
         "You've already saved this mix as a playlist.",
         "Ten miks jest już zapisany jako playlista.",
@@ -1662,6 +1683,47 @@ pub fn play_mix(locale: Locale, name: &str, shuffle: bool) -> String {
     }
 }
 
+/// An album's disc header (upstream `Disc N -- subtitle`); `subtitle` is the tag text as received.
+pub fn disc_label(locale: Locale, disc: i32, subtitle: Option<&str>) -> String {
+    let label = match locale {
+        Locale::En => format!("Disc {disc}"),
+        Locale::Pl => format!("Płyta {disc}"),
+    };
+    match subtitle {
+        Some(subtitle) => format!("{label} — {subtitle}"),
+        None => label,
+    }
+}
+
+/// The album hero's facts after the artist: `2004 • 6 songs, 2 min` (each part only when known, the length only
+/// after a nonzero song count).
+pub fn album_facts(locale: Locale, year: Option<i32>, songs: i64, seconds: i64) -> String {
+    let count = (songs > 0).then(|| {
+        let songs = song_count(locale, songs);
+        if seconds > 0 {
+            format!("{songs}, {}", total_duration(locale, seconds))
+        } else {
+            songs
+        }
+    });
+    dot_joined(year, count)
+}
+
+/// `year • rest`, either part only when present.
+fn dot_joined(year: Option<i32>, rest: Option<String>) -> String {
+    let parts: Vec<String> = year
+        .map(|y| y.to_string())
+        .into_iter()
+        .chain(rest)
+        .collect();
+    parts.join(" • ")
+}
+
+/// A discography card's subtitle: `2004 • 6 tracks` (upstream `[year, plural(trackCount, "track")]`).
+pub fn album_card_line(locale: Locale, year: Option<i32>, tracks: i64) -> String {
+    dot_joined(year, (tracks > 0).then(|| track_count(locale, tracks)))
+}
+
 /// A row's "add to queue" label; `title` is the track's own title.
 pub fn add_named_to_queue(locale: Locale, title: &str) -> String {
     match locale {
@@ -2047,6 +2109,7 @@ mod tests {
                 Msg::AvatarRobot,
                 Msg::NavSoulseek,
                 Msg::ColumnAlbum,
+                Msg::AlbumEyebrow,
                 Msg::PodcastEyebrow,
                 Msg::AiBadge,
             ]
@@ -2347,5 +2410,50 @@ mod tests {
             refresh_podcasts_failed(En, "Bad gateway"),
             "Couldn't refresh your podcasts: Bad gateway"
         );
+    }
+
+    #[test]
+    fn disc_headers_name_the_disc_and_its_subtitle() {
+        assert_eq!(disc_label(Locale::En, 2, None), "Disc 2");
+        assert_eq!(disc_label(Locale::En, 1, Some("Live")), "Disc 1 — Live");
+        assert_eq!(disc_label(Locale::Pl, 2, None), "Płyta 2");
+        assert_eq!(disc_label(Locale::Pl, 3, Some("Demo")), "Płyta 3 — Demo");
+    }
+
+    #[test]
+    fn album_facts_show_only_what_is_known() {
+        assert_eq!(
+            album_facts(Locale::En, Some(2004), 6, 120),
+            "2004 • 6 songs, 2 min"
+        );
+        assert_eq!(
+            album_facts(Locale::En, None, 1, 3600 + 300),
+            "1 song, 1 hr 5 min"
+        );
+        assert_eq!(
+            album_facts(Locale::Pl, Some(1999), 5, 0),
+            "1999 • 5 utworów"
+        );
+        assert_eq!(
+            album_facts(Locale::Pl, Some(1999), 2, 61),
+            "1999 • 2 utwory, 1 min"
+        );
+        assert_eq!(album_facts(Locale::En, Some(2004), 0, 120), "2004");
+        assert_eq!(album_facts(Locale::En, None, 0, 0), "");
+    }
+
+    #[test]
+    fn discography_cards_show_year_and_track_count() {
+        assert_eq!(
+            album_card_line(Locale::En, Some(2004), 6),
+            "2004 • 6 tracks"
+        );
+        assert_eq!(album_card_line(Locale::En, None, 1), "1 track");
+        assert_eq!(album_card_line(Locale::Pl, Some(2004), 0), "2004");
+        assert_eq!(
+            album_card_line(Locale::Pl, Some(2004), 22),
+            "2004 • 22 utwory"
+        );
+        assert_eq!(album_card_line(Locale::En, None, 0), "");
     }
 }

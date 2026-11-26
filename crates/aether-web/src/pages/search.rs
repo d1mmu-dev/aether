@@ -153,8 +153,8 @@ fn groups(ctx: &Ctx, found: &SearchResponse) -> DomNode {
                 media_card(
                     locale.clone(),
                     Card {
-                        href: Route::Albums {
-                            artist: Some(a.id.to_string()),
+                        href: Route::Artist {
+                            id: a.id.to_string(),
                         }
                         .to_string(),
                         covers: Vec::new(),
@@ -196,8 +196,8 @@ fn groups(ctx: &Ctx, found: &SearchResponse) -> DomNode {
                 media_card(
                     locale.clone(),
                     Card {
-                        href: Route::Tracks {
-                            album: Some(a.id.to_string()),
+                        href: Route::Album {
+                            id: a.id.to_string(),
                         }
                         .to_string(),
                         covers: cover_url(&a.cover_art, 300, token.as_deref())

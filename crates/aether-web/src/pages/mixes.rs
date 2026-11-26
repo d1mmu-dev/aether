@@ -295,7 +295,7 @@ fn page_message(ctx: &Ctx, title: Msg, text: Msg, action: DomNode) -> DomNode {
 }
 
 /// Fisher-Yates with the browser's random source.
-fn shuffled(
+pub(crate) fn shuffled(
     mut queue: Vec<aether_api_types::playback_state::QueueItem>,
 ) -> Vec<aether_api_types::playback_state::QueueItem> {
     for i in (1..queue.len()).rev() {

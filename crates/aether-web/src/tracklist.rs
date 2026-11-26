@@ -165,6 +165,12 @@ const ROW_ACTION: &str = "w-10 h-10 rounded-lg flex items-center justify-center 
 
 /// The collection page's rows: `# | cover, title, artist | album | actions, duration`.
 pub fn library_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
+    library_rows_with(ctx, tracks, Vec::new())
+}
+
+/// [`library_rows`] with section headers (the album page's discs): each `(index, node)` goes before row
+/// `index`. Playing a row still queues the whole list from that row.
+pub fn library_rows_with(ctx: &Ctx, tracks: Vec<Track>, headers: Vec<(usize, DomNode)>) -> DomNode {
     let tracks = Rc::new(tracks);
     let rows: Vec<DomNode> = tracks
         .iter()
@@ -249,9 +255,23 @@ pub fn library_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
                 <div class="hidden md:block text-xs font-semibold text-[var(--text-muted)]">{ctx.prefs.text(Msg::ColumnAlbum)}</div>
                 <div class="w-[140px] text-right pr-2 text-xs font-semibold text-[var(--text-muted)]">{ctx.prefs.text(Msg::ColumnDuration)}</div>
             </div>
-            <div class="space-y-1">{..rows}</div>
+            <div class="space-y-1">{..with_headers(rows, headers)}</div>
         </div>
     }
+}
+
+/// `rows` with each header placed before its row index (headers past the end go last).
+fn with_headers<T>(rows: Vec<T>, headers: Vec<(usize, T)>) -> Vec<T> {
+    let mut headers = headers.into_iter().peekable();
+    let mut out = Vec::with_capacity(rows.len());
+    for (i, row) in rows.into_iter().enumerate() {
+        while let Some(header) = headers.next_if(|(at, _)| *at <= i) {
+            out.push(header.1);
+        }
+        out.push(row);
+    }
+    out.extend(headers.map(|(_, header)| header));
+    out
 }
 
 /// The search page's compact rows: `n | cover | title, artist • album | duration`.
@@ -272,8 +292,8 @@ pub fn compact_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
             let title = t.title.clone();
             let artist = t.artist.name.clone();
             let album_title = t.album.title.clone();
-            let artist_href = Route::Albums { artist: Some(t.artist.id.to_string()) }.to_string();
-            let album_href = Route::Tracks { album: Some(t.album.id.to_string()) }.to_string();
+            let artist_href = Route::Artist { id: t.artist.id.to_string() }.to_string();
+            let album_href = Route::Album { id: t.album.id.to_string() }.to_string();
             let len = format_time(t.duration as f64);
             let n = (i + 1).to_string();
             let cover = cover_box(ctx, t, 80, "w-10 h-10 bg-(--bg-tertiary) rounded overflow-hidden flex-shrink-0 relative");
@@ -382,6 +402,17 @@ mod tests {
             duplicates: i64::from(added == 0),
             rejected: vec![],
         }
+    }
+
+    #[test]
+    fn headers_go_before_their_rows() {
+        let rows = vec!["r0", "r1", "r2", "r3"];
+        assert_eq!(
+            with_headers(rows.clone(), vec![(0, "d1"), (2, "d2")]),
+            ["d1", "r0", "r1", "d2", "r2", "r3"]
+        );
+        assert_eq!(with_headers(rows.clone(), vec![]), rows);
+        assert_eq!(with_headers(vec!["r0"], vec![(5, "late")]), ["r0", "late"]);
     }
 
     #[test]

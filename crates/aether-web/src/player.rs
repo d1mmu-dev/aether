@@ -1322,7 +1322,7 @@ impl Player {
                 let album = i.album.as_ref()?;
                 Some(match episode_ids(&i.id) {
                     Some(_) => Route::PodcastShow { id: album.id.clone() }.to_string(),
-                    None => Route::Tracks { album: Some(album.id.clone()) }.to_string(),
+                    None => Route::Album { id: album.id.clone() }.to_string(),
                 })
             });
             let tile = dom! {

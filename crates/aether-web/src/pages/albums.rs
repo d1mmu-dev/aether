@@ -91,7 +91,7 @@ fn page(ctx: &Ctx, artist: Option<String>, refine: Refine) -> DomNode {
                                     Rc::new(move || play_album(&ctx, id.clone()))
                                 };
                                 media_card(locale.clone(), Card {
-                                    href: Route::Tracks { album: Some(id) }.to_string(),
+                                    href: Route::Album { id }.to_string(),
                                     covers: cover_url(&a.cover_art, 300, token.as_deref())
                                         .into_iter()
                                         .collect(),

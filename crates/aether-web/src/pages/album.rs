@@ -1,0 +1,281 @@
+//! `/album?id=<uuid>`: one library album (upstream `app/album/[id]/page.tsx`, functional subset: hero with cover,
+//! title, artist link, year, song count and length; Play and Shuffle; the track list grouped by disc).
+//!
+//! The answer of `GET /api/library/albums/{id}` already carries every track, so the page makes one request. It is
+//! fenced: a late answer of a retried request or of an unmounted page is dropped.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use aether_api_types::library::Track;
+use vertigo::{DomElement, DomNode, DropResource, Value, bind, dom, get_driver};
+
+use crate::api::library::{self, AlbumDetail};
+use crate::i18n::{self, Msg};
+use crate::icons::icon;
+use crate::pages::identification::present::Fence;
+use crate::pages::library_detail::{DetailState, album_title, album_year, disc_headers};
+use crate::pages::mixes::shuffled;
+use crate::player::queue_item;
+use crate::route::Route;
+use crate::tracklist::library_rows_with;
+use crate::ui::{Ctx, cover_url, empty_state};
+
+/// Small secondary buttons and links of the page messages.
+pub(super) const SMALL_BUTTON: &str = "inline-flex items-center justify-center gap-2 min-h-[44px] rounded-lg font-semibold transition-colors duration-200 bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-white border border-white/10 hover:border-white/20 px-4 text-sm";
+const PLAY_BUTTON: &str = "h-12 w-12 rounded-full bg-brand hover:scale-105 active:scale-95 flex items-center justify-center transition-all";
+const SHUFFLE_BUTTON: &str = "h-11 w-11 rounded-full hover:bg-white/10 flex items-center justify-center text-[var(--text-secondary)] hover:text-white transition-all";
+
+/// One detail page instance: its state, its fence and the request it repeats on retry.
+#[derive(Clone)]
+pub(super) struct Loader<T: 'static> {
+    pub state: Value<DetailState<T>>,
+    pub fence: Fence,
+    pub alive: Rc<Cell<bool>>,
+}
+
+impl<T: 'static> Loader<T> {
+    pub fn new() -> Self {
+        let alive = Rc::new(Cell::new(true));
+        Loader {
+            state: Value::new(DetailState::Loading),
+            fence: Fence::new(alive.clone()),
+            alive,
+        }
+    }
+
+    /// Starts `fetch` (browser only); only the newest request of a mounted page writes its answer.
+    pub fn start<F>(&self, fetch: F)
+    where
+        F: std::future::Future<Output = Result<T, crate::api::client::ApiError>> + 'static,
+    {
+        if !get_driver().is_browser() || !self.alive.get() {
+            return;
+        }
+        let ticket = self.fence.begin();
+        let (state, fence) = (self.state.clone(), self.fence.clone());
+        get_driver().spawn(async move {
+            let answer = fetch.await;
+            if fence.current(ticket) {
+                state.set(DetailState::from_result(answer));
+            }
+        });
+    }
+
+    /// The page root: `testid` plus a drop resource that retires every pending answer when the page goes.
+    pub fn root(&self, testid: &'static str) -> DomElement {
+        let root = DomElement::new("div")
+            .attr_static("class", "min-h-screen")
+            .attr_static("data-testid", testid);
+        let alive = self.alive.clone();
+        root.append_drop_resource(DropResource::new(move || alive.set(false)));
+        root
+    }
+}
+
+/// Upstream `PageMessage`: a title, one line and an action.
+pub(super) fn page_message(
+    ctx: &Ctx,
+    state: &'static str,
+    title: Msg,
+    text: Msg,
+    action: DomNode,
+) -> DomNode {
+    let (title, text) = (ctx.prefs.text(title), ctx.prefs.text(text));
+    dom! {
+        <div class="page-shell py-16 flex flex-col items-center text-center gap-3" data-testid="detail-message" data-state={state}>
+            <h1 class="text-2xl font-bold text-white">{title}</h1>
+            <p class="text-sm text-[var(--text-secondary)] max-w-md">{text}</p>
+            {action}
+        </div>
+    }
+}
+
+pub(super) fn loading_view() -> DomNode {
+    dom! {
+        <div class="flex items-center justify-center min-h-[50vh]" data-testid="detail-loading" data-state="loading">
+            {icon("loader-circle", "w-8 h-8 animate-spin text-brand")}
+        </div>
+    }
+}
+
+/// The retry action of a failed load; `message` (the server's, as received) rides in the title.
+pub(super) fn retry_button(ctx: &Ctx, message: String, again: impl Fn() + 'static) -> DomNode {
+    let click = move |_| again();
+    dom! {
+        <button type="button" class={SMALL_BUTTON} data-testid="detail-retry" title={message} on_click={click}>
+            {ctx.prefs.text(Msg::TryAgain)}
+        </button>
+    }
+}
+
+/// Play and Shuffle for `tracks` (nothing to play: no buttons; one track: no shuffle).
+pub(super) fn play_buttons(
+    ctx: &Ctx,
+    name: &str,
+    tracks: &[Track],
+    testid: &'static str,
+) -> DomNode {
+    if tracks.is_empty() {
+        return dom! { <span class="hidden" /> };
+    }
+    let queue: Vec<_> = tracks.iter().map(queue_item).collect();
+    let play = {
+        let name = name.to_owned();
+        let label = ctx.prefs.format(move |l| i18n::play_mix(l, &name, false));
+        let click = bind!(ctx, queue, |_| ctx.player.play_queue(queue.clone(), 0));
+        dom! {
+            <button type="button" data-testid={testid} aria-label={label} title={ctx.prefs.hint(Msg::Play)} on_click={click} class={PLAY_BUTTON}>
+                {icon("play", "w-5 h-5 fill-current text-[var(--color-on-brand)] ml-0.5")}
+            </button>
+        }
+    };
+    let shuffle = if queue.len() > 1 {
+        let name = name.to_owned();
+        let label = ctx.prefs.format(move |l| i18n::play_mix(l, &name, true));
+        let click = bind!(ctx, queue, |_| ctx
+            .player
+            .play_queue(shuffled(queue.clone()), 0));
+        let id = format!("{}-shuffle", testid.trim_end_matches("-play"));
+        dom! {
+            <button type="button" data-testid={id} aria-label={label} title={ctx.prefs.hint(Msg::ShufflePlay)} on_click={click} class={SHUFFLE_BUTTON}>
+                {icon("shuffle", "w-5 h-5")}
+            </button>
+        }
+    } else {
+        dom! { <span class="hidden" /> }
+    };
+    dom! { <div class="flex items-center gap-4">{play}{shuffle}</div> }
+}
+
+/// The hero both pages share: art, eyebrow, title, a meta line.
+pub(super) fn hero(
+    art: DomNode,
+    eyebrow: Msg,
+    eyebrow_dot: &'static str,
+    ctx: &Ctx,
+    title: String,
+    meta: DomNode,
+) -> DomNode {
+    let dot = format!("w-1.5 h-1.5 rounded-full {eyebrow_dot}");
+    dom! {
+        <div class="relative pt-10 md:pt-16 pb-6 page-shell bg-gradient-to-b from-(--bg-hover)/60 to-transparent">
+            <div class="flex flex-col sm:flex-row sm:items-end gap-5 md:gap-6">
+                {art}
+                <div class="flex-1 min-w-0 pb-1">
+                    <p class="t-eyebrow mb-2 flex items-center gap-2">
+                        <span aria-hidden="true" class={dot}></span>
+                        {ctx.prefs.text(eyebrow)}
+                    </p>
+                    <h1 class="text-2xl md:text-4xl lg:text-5xl font-bold text-white leading-tight line-clamp-2 mb-2 break-words">{title}</h1>
+                    {meta}
+                </div>
+            </div>
+        </div>
+    }
+}
+
+/// `/album?id=<id>`.
+pub fn render(ctx: &Ctx, id: String) -> DomNode {
+    let loader: Loader<AlbumDetail> = Loader::new();
+    let load = {
+        let (ctx, id, loader) = (ctx.clone(), id.clone(), loader.clone());
+        Rc::new(move || {
+            let (client, id) = (ctx.client.clone(), id.clone());
+            loader.start(async move { library::album(&client, &id).await });
+        })
+    };
+    // A synchronous write in render is refused: start after it.
+    get_driver().spawn(bind!(load, async move { load() }));
+
+    let body = loader.state.render_value(bind!(ctx, loader, load, |s: DetailState<AlbumDetail>| match s {
+        DetailState::Loading => loading_view(),
+        DetailState::Missing => page_message(
+            &ctx,
+            "missing",
+            Msg::AlbumNotFound,
+            Msg::AlbumGone,
+            dom! { <a class={SMALL_BUTTON} href={Route::Albums { artist: None }.to_string()}>{ctx.prefs.text(Msg::TabAlbums)}</a> },
+        ),
+        DetailState::Failed(message) => {
+            let again = bind!(loader, load, || {
+                loader.state.set(DetailState::Loading);
+                load();
+            });
+            page_message(&ctx, "error", Msg::AlbumLoadFailed, Msg::ServerNoAnswer, retry_button(&ctx, message, again))
+        }
+        DetailState::Ready(detail) => album_body(&ctx, &detail),
+    }));
+    loader.root("album-page").child(body).into()
+}
+
+fn album_body(ctx: &Ctx, detail: &Rc<AlbumDetail>) -> DomNode {
+    let album = &detail.album;
+    let token = ctx.session.current_token();
+    let title = album_title(album).to_owned();
+    let art = match cover_url(&album.cover_art, 600, token.as_deref()) {
+        Some(src) => {
+            let alt = title.clone();
+            dom! { <img alt={alt} decoding="async" class="absolute inset-0 w-full h-full object-cover" src={src} /> }
+        }
+        None => icon("music", "w-14 h-14 text-[var(--text-muted)]"),
+    };
+    let art = dom! {
+        <div class="relative flex items-center justify-center w-[160px] h-[160px] md:w-[220px] md:h-[220px] bg-(--bg-hover) rounded-lg shrink-0 overflow-hidden shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
+            {art}
+        </div>
+    };
+    let artist_href = Route::Artist {
+        id: album.artist.id.to_string(),
+    }
+    .to_string();
+    let artist_name = album.artist.name.clone();
+    let (year, songs, seconds) = (album_year(album), album.track_count, album.duration);
+    let facts = ctx
+        .prefs
+        .format(move |l| i18n::album_facts(l, year, songs, seconds));
+    let separator = facts.map(|f| {
+        if f.is_empty() {
+            String::new()
+        } else {
+            "•".to_owned()
+        }
+    });
+    let meta = dom! {
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[var(--text-secondary)]">
+            <a class="font-medium text-white hover:underline" data-testid="album-artist" href={artist_href}>{artist_name}</a>
+            <span aria-hidden="true">{separator}</span>
+            <span data-testid="album-facts">{facts}</span>
+        </div>
+    };
+
+    let list = if detail.tracks.is_empty() {
+        empty_state(
+            "music",
+            ctx.prefs.text(Msg::NoTracks),
+            ctx.prefs.text(Msg::AlbumHasNoTracks),
+        )
+    } else {
+        let headers = disc_headers(&detail.tracks)
+            .into_iter()
+            .map(|(at, disc, subtitle)| {
+                let label = ctx.prefs.format(move |l| i18n::disc_label(l, disc, subtitle.as_deref()));
+                let node = dom! {
+                    <h2 data-testid="album-disc" class="flex items-center gap-2 pt-4 pb-1 px-1 text-sm font-semibold text-[var(--text-secondary)]">
+                        {icon("library", "w-4 h-4")}
+                        {label}
+                    </h2>
+                };
+                (at, node)
+            })
+            .collect();
+        library_rows_with(ctx, detail.tracks.clone(), headers)
+    };
+    dom! {
+        <div data-state="ready">
+            {hero(art, Msg::AlbumEyebrow, "bg-type-album", ctx, title.clone(), meta)}
+            <div class="page-shell py-4">{play_buttons(ctx, &title, &detail.tracks, "album-play")}</div>
+            <div class="page-shell page-end" data-testid="album-tracks">{list}</div>
+        </div>
+    }
+}

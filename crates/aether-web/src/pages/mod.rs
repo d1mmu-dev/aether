@@ -1,8 +1,11 @@
 //! One module per page.
 
+pub mod album;
 pub mod albums;
+pub mod artist;
 pub mod artists;
 pub mod identification;
+pub mod library_detail;
 pub mod login;
 pub mod mixes;
 pub mod onboarding;

@@ -37,6 +37,8 @@ fn is_collection(route: &Route) -> bool {
             | Route::Artists
             | Route::Albums { .. }
             | Route::Tracks { .. }
+            | Route::Album { .. }
+            | Route::Artist { .. }
             | Route::Mix { .. }
     )
 }

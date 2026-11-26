@@ -64,8 +64,8 @@ fn page(ctx: &Ctx, refine: Refine) -> DomNode {
                             .map(|(i, a)| {
                                 let albums = a.album_count;
                                 media_card(locale.clone(), Card {
-                                    href: Route::Albums {
-                                        artist: Some(a.id.to_string()),
+                                    href: Route::Artist {
+                                        id: a.id.to_string(),
                                     }
                                     .to_string(),
                                     covers: a

@@ -1104,14 +1104,14 @@ fn head_view(
     };
     let artist = match artist_id {
         Some(id) => {
-            let href = Route::Albums { artist: Some(id) }.to_string();
+            let href = Route::Artist { id }.to_string();
             dom! { <a href={href} class="block truncate text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline-offset-2 hover:underline">{artist}</a> }
         }
         None => dom! { <p class="truncate text-xs text-[var(--text-secondary)]">{artist}</p> },
     };
     let album = match album_id {
         Some(id) => {
-            let href = Route::Tracks { album: Some(id) }.to_string();
+            let href = Route::Album { id }.to_string();
             dom! { <a href={href} class="mt-0.5 inline-block text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] underline-offset-2 hover:underline">{prefs.text(Msg::OpenAlbum)}</a> }
         }
         None => dom! { <span /> },
