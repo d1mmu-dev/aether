@@ -166,6 +166,8 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/radio",
         "/stats",
         "/soulseek",
+        "/identification",
+        "/identification?album=0b1c2d3e",
         "/mix?id=deep-cuts-2026-11-22",
         ASSETS[0],
         ASSETS[1],
@@ -205,6 +207,7 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/radios",
         "/statistics",
         "/soulseeks",
+        "/identifications",
         "/mixes",
         "/collections",
         "/playlist",
@@ -432,6 +435,16 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
     assert!(stats.contains("Listening statistics"), "{stats}");
     assert!(stats.contains(r#"data-stats="loading""#), "{stats}");
     assert!(!stats.contains(r#"data-stats="ready""#), "{stats}");
+
+    // M10 identification review: a public read-only shell; who may read stored proposals is decided in
+    // the browser (and by the server's admin-only routes), so nothing about the library is rendered here.
+    let review = reqwest::get(format!("{base}/identification")).await.unwrap();
+    assert_eq!(review.status(), StatusCode::OK);
+    let review = review.text().await.unwrap();
+    assert!(review.contains(r#"data-testid="identification-page""#), "{review}");
+    assert!(review.contains(r#"data-testid="identification-readonly""#), "{review}");
+    assert!(review.contains("Metadata identification"), "{review}");
+    assert!(!review.contains(r#"data-testid="identification-row""#), "{review}");
 
     // A mix's page (M5b Phase F): its public shell (the mix loads in the browser)).
     let mix = reqwest::get(format!("{base}/mix?id=deep-cuts-2026-11-22"))
