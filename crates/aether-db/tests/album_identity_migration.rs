@@ -442,6 +442,124 @@ async fn upgrade_merges_year_split_albums_and_keeps_every_reference(pool: PgPool
 }
 
 #[sqlx::test(migrations = false)]
+async fn upgrade_preserves_canonical_autotag_decisions_from_merged_jobs(pool: PgPool) {
+    migrator_upto(VERSION - 1).run(&pool).await.unwrap();
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO autotag_albums (album_id, state) VALUES ('{}', 'skipped');
+         INSERT INTO jobs (id, queue, payload, state, locked_until)
+         VALUES ('{}', 'library', '{{\"albumId\":\"{}\"}}', 'running', now() + interval '1 hour');",
+            id(20),
+            id(74),
+            id(21)
+        ),
+    )
+    .await;
+    let original_jobs = rows(
+        &pool,
+        &format!(
+            "SELECT * FROM jobs WHERE id IN ('{}', '{}')",
+            id(72),
+            id(74)
+        ),
+    )
+    .await;
+    aether_db::MIGRATOR.run(&pool).await.unwrap();
+    assert_eq!(
+        scalar::<String>(
+            &pool,
+            &format!(
+                "SELECT state FROM autotag_albums WHERE album_id = '{}'",
+                id(20)
+            )
+        )
+        .await,
+        "skipped"
+    );
+    assert_eq!(
+        scalar::<i64>(
+            &pool,
+            &format!(
+                "SELECT count(*) FROM jobs WHERE id IN ('{}', '{}') AND state = 'failed'
+         AND finished_at IS NOT NULL AND locked_until IS NULL
+         AND last_error = 'album merged by migration 0068'
+         AND payload ->> 'albumId' = '{}'",
+                id(72),
+                id(74),
+                id(21)
+            )
+        )
+        .await,
+        2,
+        "discarded jobs must not run against the canonical album"
+    );
+    let archived: Value = scalar(
+        &pool,
+        &format!(
+            "SELECT displaced -> 'jobs' FROM album_merge_archive WHERE merged_album_id = '{}'",
+            id(21)
+        ),
+    )
+    .await;
+    let mut expected = original_jobs.as_array().unwrap().clone();
+    expected.sort_by_key(Value::to_string);
+    let mut actual = archived.as_array().unwrap().clone();
+    actual.sort_by_key(Value::to_string);
+    assert_eq!(
+        actual, expected,
+        "archive preserves jobs before cancellation"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn upgrade_archives_canonical_metadata_before_overwriting_it(pool: PgPool) {
+    migrator_upto(VERSION - 1).run(&pool).await.unwrap();
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE albums SET image_source = 'user' WHERE id = '{}'",
+            id(21)
+        ),
+    )
+    .await;
+    let before: Value = scalar(
+        &pool,
+        &format!(
+            "SELECT to_jsonb(a) - 'search' FROM albums a WHERE id = '{}'",
+            id(20)
+        ),
+    )
+    .await;
+    aether_db::MIGRATOR.run(&pool).await.unwrap();
+    assert_eq!(
+        scalar::<String>(
+            &pool,
+            &format!("SELECT image_path FROM albums WHERE id = '{}'", id(20))
+        )
+        .await,
+        "x2.jpg",
+        "user cover wins over the derived canonical cover"
+    );
+    let archived: Value = scalar(
+        &pool,
+        &format!(
+            "SELECT COALESCE(displaced -> 'canonical_before', '[]'::jsonb)
+         FROM album_merge_archive WHERE merged_album_id = '{}'",
+            id(21)
+        ),
+    )
+    .await;
+    assert_eq!(
+        archived,
+        json!([before]),
+        "keep the original canonical cover, year and metadata"
+    );
+}
+
+#[sqlx::test(migrations = false)]
 async fn upgrade_refuses_two_autotagged_albums_of_one_identity(pool: PgPool) {
     migrator_upto(VERSION - 1).run(&pool).await.unwrap();
     let sql = format!(

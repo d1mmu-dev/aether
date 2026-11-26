@@ -132,9 +132,25 @@ UPDATE autotag_candidates c SET album_id = s.canonical
 FROM autotag_source s WHERE s.album = c.album_id AND s.album <> s.canonical;
 UPDATE autotag_albums x SET album_id = s.canonical
 FROM autotag_source s WHERE s.album = x.album_id AND s.album <> s.canonical;
+-- Only an autotag job whose state moved may follow its album. Otherwise it could replace
+-- a canonical album's skipped/chosen state. Preserve then cancel displaced jobs instead.
+INSERT INTO displaced
+SELECT g.home, 'jobs', to_jsonb(j)
+FROM jobs j JOIN album_group g ON j.payload ->> 'albumId' = g.album::text
+WHERE g.rank > 1 AND j.state IN ('queued', 'running')
+  AND NOT (j.queue = 'autotag'
+           AND EXISTS (SELECT 1 FROM autotag_source s WHERE s.album = g.album));
+UPDATE jobs j SET state = 'failed', last_error = 'album merged by migration 0068',
+                  finished_at = now(), locked_until = NULL
+FROM album_group g
+WHERE g.rank > 1 AND j.state IN ('queued', 'running') AND j.payload ->> 'albumId' = g.album::text
+  AND NOT (j.queue = 'autotag'
+           AND EXISTS (SELECT 1 FROM autotag_source s WHERE s.album = g.album));
 UPDATE jobs j SET payload = jsonb_set(j.payload, '{albumId}', to_jsonb(g.canonical::text))
 FROM album_group g
-WHERE g.rank > 1 AND j.state IN ('queued', 'running') AND j.payload ->> 'albumId' = g.album::text;
+WHERE g.rank > 1 AND j.state IN ('queued', 'running') AND j.payload ->> 'albumId' = g.album::text
+  AND j.queue = 'autotag'
+  AND EXISTS (SELECT 1 FROM autotag_source s WHERE s.album = g.album);
 
 -- Album-artist vote cache: the canonical row's, else the first merged row's.
 CREATE TEMP TABLE vote_source ON COMMIT DROP AS
@@ -163,6 +179,12 @@ WHERE o.album_ids && ARRAY(SELECT album FROM album_group WHERE rank > 1);
 -- Tracks: re-parented only; their file data, tags and ML state are untouched.
 UPDATE tracks t SET album_id = g.canonical, updated_at = now()
 FROM album_group g WHERE g.album = t.album_id AND g.rank > 1;
+
+-- Archive the canonical row too: its derived cover, IDs and year may be replaced below.
+INSERT INTO displaced
+SELECT g.home, 'canonical_before', to_jsonb(a) - 'search'
+FROM album_group g JOIN albums a ON a.id = g.album
+WHERE g.rank = 1;
 
 -- Empty fields of the canonical row take the first merged row's value; a person's choice
 -- (source 'user') replaces a value the person did not choose. Value and source move together.
