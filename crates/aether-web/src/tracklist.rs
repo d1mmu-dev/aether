@@ -220,9 +220,9 @@ pub fn library_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
                         {cover}
                         <div class="min-w-0">
                             <h3 class={title_class}>{title}</h3>
-                            <div class="flex items-center gap-2 min-w-0">
+                            <div class="flex flex-col md:flex-row md:items-center gap-0.5 md:gap-2 min-w-0">
                                 <p class="text-xs tabular-nums text-[var(--text-muted)] truncate">{artist}</p>
-                                {badge}
+                                <div class="min-w-0 overflow-hidden">{badge}</div>
                             </div>
                         </div>
                     </div>
