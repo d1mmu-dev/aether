@@ -61,6 +61,11 @@ pub enum Route {
     /// `/soulseek`: Soulseek search and downloads through slskd (admin on the main profile; the page
     /// itself checks, the route is only signed-in).
     Soulseek,
+    /// `/identification`, optionally `?album=<uuid>`: the administrator's read-only review of stored
+    /// metadata identification proposals (admin on the main profile; the page itself checks).
+    Identification {
+        album: Option<String>,
+    },
     /// `/mix?id=<mix id>`: one Home mix (upstream `app/mix/[id]/page.tsx`). Mix ids are generated per day and
     /// profile (`deep-cuts-2026-11-22`, `genre-<uuid>-<day>`, `your-mood-mix-<ms>`), not UUIDs.
     Mix {
@@ -75,6 +80,7 @@ impl Route {
     pub fn page(&self) -> Route {
         match self {
             Route::Vibe { .. } => Route::Vibe { track: None },
+            Route::Identification { .. } => Route::Identification { album: None },
             other => other.clone(),
         }
     }
@@ -125,6 +131,8 @@ impl Route {
             "/radio" => Route::Radio,
             "/stats" => Route::Stats,
             "/soulseek" => Route::Soulseek,
+            "/identification" => param("album")
+                .map_or(Route::NotFound, |album| Route::Identification { album }),
             "/vibe" => param("track").map_or(Route::NotFound, |track| Route::Vibe { track }),
             "/podcasts/show" => match (param("id"), raw(query, "itunesId")) {
                 (Ok(Some(id)), _) => Route::PodcastShow { id },
@@ -199,6 +207,8 @@ impl fmt::Display for Route {
             Route::Radio => f.write_str("/radio"),
             Route::Stats => f.write_str("/stats"),
             Route::Soulseek => f.write_str("/soulseek"),
+            Route::Identification { album: None } => f.write_str("/identification"),
+            Route::Identification { album: Some(id) } => write!(f, "/identification?album={id}"),
             Route::Mix { id } => write!(f, "/mix?id={id}"),
             Route::NotFound => f.write_str("/404"),
         }
@@ -223,6 +233,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn identification_is_an_authenticated_page_with_an_optional_album() {
+        for url in ["/identification", "/identification/", "/identification?q=x"] {
+            let route = Route::new(url);
+            assert_eq!(route, Route::Identification { album: None }, "{url}");
+            assert_eq!(route.to_string(), "/identification");
+            assert!(route.requires_auth());
+        }
+        let selected = Route::new(&format!("/identification?album={ID}"));
+        assert_eq!(selected, Route::Identification { album: Some(ID.into()) });
+        assert_eq!(selected.to_string(), format!("/identification?album={ID}"));
+        // Choosing another album keeps the same page mounted (its list, filter and page survive).
+        assert_eq!(selected.page(), Route::Identification { album: None });
+        for bad in ["/identification?album=../x", "/identification?album=%2F", "/identifications"] {
+            assert_eq!(Route::new(bad), Route::NotFound, "{bad}");
+        }
+    }
 
     const ID: &str = "01a1aad3-f0c4-710b-b701-36f9f6b6972e";
 
