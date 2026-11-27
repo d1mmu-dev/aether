@@ -115,6 +115,7 @@ catalogue! {
     Recommended => ("Recommended", "Polecane"),
     LocalEngine => ("Local engine", "Lokalny silnik"),
     ShowAll => ("Show all", "Pokaż wszystko"),
+    PopularPodcasts => ("Popular podcasts", "Popularne podcasty"),
     RadioStations => ("Radio stations", "Stacje radiowe"),
     RadioRowRetry => ("Didn't load. Try again", "Nie wczytano. Spróbuj ponownie"),
     // mood mixer

@@ -5,6 +5,7 @@
 //! send them through [`ApiClient`].
 
 use aether_api_types::library::Artist;
+use aether_api_types::podcasts::DiscoveryItem;
 use aether_api_types::radio::RadioRowReply;
 use aether_api_types::recommendations::{ForYouReply, RecommendedArtist};
 use serde::Deserialize;
@@ -28,6 +29,12 @@ pub fn recently_added_path() -> String {
 /// `GET /api/recommendations/for-you?limit=10`: artists like the ones this profile plays most.
 pub fn for_you_path() -> String {
     format!("/api/recommendations/for-you?limit={ROW_LIMIT}")
+}
+
+/// `GET /api/podcasts/charts?limit=10&offset=0`: Apple's overall chart (upstream `getPodcastChart(null, 10)`, in its
+/// `URLSearchParams` order; no `ai=`, so the profile's own AI-label setting applies).
+pub fn popular_podcasts_path() -> String {
+    format!("/api/podcasts/charts?limit={ROW_LIMIT}&offset=0")
 }
 
 /// `GET /api/library/radio/row?scope=home&tz=<zone>`: Home's own selection of stations (upstream
@@ -110,6 +117,13 @@ pub async fn for_you(client: &ApiClient) -> Result<Vec<RecommendedArtist>, ApiEr
         .map(|r| r.artists)
 }
 
+pub async fn popular_podcasts(client: &ApiClient) -> Result<Vec<DiscoveryItem>, ApiError> {
+    let mut shows: Vec<DiscoveryItem> = client.get(&popular_podcasts_path()).await?;
+    // Upstream `.slice(0, 10)`.
+    shows.truncate(ROW_LIMIT as usize);
+    Ok(shows)
+}
+
 pub async fn home_radio_stations(client: &ApiClient, tz: &str) -> Result<RadioRowReply, ApiError> {
     client.get(&home_radio_stations_path(tz)).await
 }
@@ -134,6 +148,10 @@ mod tests {
             "/api/library/recently-added?limit=10"
         );
         assert_eq!(for_you_path(), "/api/recommendations/for-you?limit=10");
+        assert_eq!(
+            popular_podcasts_path(),
+            "/api/podcasts/charts?limit=10&offset=0"
+        );
         assert_eq!(
             home_radio_row_path("Europe/Warsaw"),
             "/api/library/radio/row?scope=home&tz=Europe%2FWarsaw"
@@ -183,6 +201,16 @@ mod tests {
         assert_eq!(reply.artists.len(), 1);
         assert_eq!(reply.artists[0].name, "Faraway Band");
         assert_eq!(reply.artists[0].album_count, 2);
+    }
+
+    #[test]
+    fn popular_podcasts_decode_the_servers_chart() {
+        let shows: Vec<DiscoveryItem> = serde_json::from_str(include_str!(
+            "../../../aether-api-types/tests/fixtures/podcasts_charts_response.json"
+        ))
+        .unwrap();
+        assert!(!shows.is_empty());
+        assert!(shows.iter().all(|s| !s.title.is_empty()));
     }
 
     #[test]

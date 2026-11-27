@@ -397,6 +397,7 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
             && home.contains(r#"data-testid="home-recently-added""#)
             && home.contains(r#"data-testid="home-made-for-you""#)
             && home.contains(r#"data-testid="home-recommended""#)
+            && home.contains(r#"data-testid="home-popular-podcasts""#)
             && home.contains("Made For You"),
         "{home}"
     );

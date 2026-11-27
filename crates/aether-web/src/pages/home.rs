@@ -1,14 +1,14 @@
 //! `/`: the Home page (upstream `app/page.tsx` with `features/home/**`).
 //!
 //! A greeting, then one section per request, each on its own: Library radio, Continue listening, Recently added,
-//! Made for you and Recommended. A section shows card blanks while its request runs; once it answers, it shows its
-//! cards in a [`carousel`](crate::carousel), and a failed or empty answer hides it, as upstream (React Query leaves no
-//! data, so `visible` is false). Library radio is the exception: like upstream, it stays and offers a tile that asks
-//! again (and asks again by itself every 30 s while the page is open).
+//! Made For You (with the Mood Mixer), Recommended and Popular podcasts. A section shows card blanks while its
+//! request runs; once it answers, it shows its cards in a [`carousel`](crate::carousel), and a failed or empty answer
+//! hides it, as upstream (React Query leaves no data, so `visible` is false). Library radio is the exception: like
+//! upstream, it stays and offers a tile that asks again (and asks again by itself every 30 s while the page is open).
 //!
 //! Every reply is fenced: a page that has gone, or a newer request of the same section (Refresh against the first
-//! load), wins over a late answer. Upstream's other sections (Popular artists, Featured playlists, Popular podcasts,
-//! Audiobooks) and its query cache are follow-ups (see the module's divergence notes in `docs/DIVERGENCES.md`).
+//! load), wins over a late answer. Upstream's Popular artists, Featured playlists and Audiobooks need backends aether
+//! does not have yet; they and upstream's query cache are follow-ups (D-323).
 
 use std::cell::Cell;
 use std::future::Future;
@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use aether_api_types::library::Artist;
 use aether_api_types::mixes::{Mix, MixesRefreshReply};
+use aether_api_types::podcasts::DiscoveryItem;
 use aether_api_types::recommendations::RecommendedArtist;
 use vertigo::{Computed, DomElement, DomNode, DropResource, Value, bind, dom, get_driver};
 
@@ -30,7 +31,7 @@ use crate::icons::icon;
 use crate::pages::identification::present::Fence;
 use crate::pages::mixes::{SMALL_BUTTON, mix_covers};
 use crate::pages::mood_mixer;
-use crate::pages::podcasts::image_url;
+use crate::pages::podcasts::{discovery_card, image_url};
 use crate::pages::radio::data::{RadioRow, build_radio_row, covers_from, merge_covers};
 use crate::pages::radio::{Covers, station_card};
 use crate::route::Route;
@@ -341,23 +342,14 @@ fn row_section<T: 'static>(
     testid: &'static str,
     head: Rc<dyn Fn() -> DomNode>,
     state: &Value<Section<T>>,
-    tiles: fn(&T, Option<&str>) -> Option<Tile>,
+    cards: fn(&Ctx, &[T]) -> Vec<DomNode>,
 ) -> DomNode {
     let ctx = ctx.clone();
     state.render_value(move |s| {
         let body = match s {
             Section::Hidden => return dom! { <span class="hidden" /> },
             Section::Loading => placeholder(&ctx),
-            Section::Ready(list) => {
-                let token = ctx.session.current_token();
-                let cards = list
-                    .iter()
-                    .filter_map(|item| tiles(item, token.as_deref()))
-                    .enumerate()
-                    .map(|(i, tile)| tile_card(&ctx, &tile, i))
-                    .collect();
-                carousel(&ctx.prefs, cards)
-            }
+            Section::Ready(list) => carousel(&ctx.prefs, cards(&ctx, &list)),
         };
         dom! {
             <section data-testid={testid}>
@@ -366,6 +358,28 @@ fn row_section<T: 'static>(
             </section>
         }
     })
+}
+
+/// The cards of a row of [`Tile`]s.
+fn tile_cards<T>(
+    ctx: &Ctx,
+    list: &[T],
+    tiles: fn(&T, Option<&str>) -> Option<Tile>,
+) -> Vec<DomNode> {
+    let token = ctx.session.current_token();
+    list.iter()
+        .filter_map(|item| tiles(item, token.as_deref()))
+        .enumerate()
+        .map(|(i, tile)| tile_card(ctx, &tile, i))
+        .collect()
+}
+
+/// Upstream `PodcastShelf`: each chart show opens its preview, the author under its title.
+fn podcast_cards(ctx: &Ctx, list: &[DiscoveryItem]) -> Vec<DomNode> {
+    list.iter()
+        .enumerate()
+        .map(|(i, show)| carousel_item(discovery_card(ctx, show, i)))
+        .collect()
 }
 
 /// Starts a section's request (browser only) under a new ticket of its fence.
@@ -669,6 +683,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
     let listened: Value<Section<ListenedItem>> = Value::new(Section::Loading);
     let added: Value<Section<Artist>> = Value::new(Section::Loading);
     let recommended: Value<Section<RecommendedArtist>> = Value::new(Section::Loading);
+    let podcasts: Value<Section<DiscoveryItem>> = Value::new(Section::Loading);
     {
         let client = ctx.client.clone();
         start(&Fence::new(alive.clone()), &listened, async move {
@@ -681,6 +696,10 @@ pub fn render(ctx: &Ctx) -> DomNode {
         let client = ctx.client.clone();
         start(&Fence::new(alive.clone()), &recommended, async move {
             home::for_you(&client).await
+        });
+        let client = ctx.client.clone();
+        start(&Fence::new(alive.clone()), &podcasts, async move {
+            home::popular_podcasts(&client).await
         });
     }
 
@@ -696,7 +715,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
             Some(Route::Artists),
         ),
         &listened,
-        listened_tile,
+        |ctx, list| tile_cards(ctx, list, listened_tile),
     );
     let added = row_section(
         ctx,
@@ -709,7 +728,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
             Some(Route::Artists),
         ),
         &added,
-        |a, token| Some(artist_tile(a, token)),
+        |ctx, list| tile_cards(ctx, list, |a, token| Some(artist_tile(a, token))),
     );
     let (mixes, mixer) = made_for_you(ctx, &alive);
     let recommended = row_section(
@@ -724,7 +743,20 @@ pub fn render(ctx: &Ctx) -> DomNode {
             None,
         ),
         &recommended,
-        |a, token| Some(recommended_tile(a, token)),
+        |ctx, list| tile_cards(ctx, list, |a, token| Some(recommended_tile(a, token))),
+    );
+    let podcasts = row_section(
+        ctx,
+        "home-popular-podcasts",
+        simple_head(
+            ctx,
+            "bg-type-podcast",
+            Msg::PopularPodcasts,
+            None,
+            Some(Route::Podcasts),
+        ),
+        &podcasts,
+        podcast_cards,
     );
 
     let root = DomElement::new("div")
@@ -739,6 +771,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
             {added}
             {mixes}
             {recommended}
+            {podcasts}
         </div>
     });
     root.child(mixer).into()
