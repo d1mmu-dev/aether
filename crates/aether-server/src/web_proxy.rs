@@ -35,6 +35,7 @@ pub const WEB_ROUTES: &[&str] = &[
     "/mix",
     "/album",
     "/artist",
+    "/changelog",
 ];
 
 /// Pages matched by the exact path only. `/` is `aether-web`'s home (`Route::new` maps it to the artists
@@ -182,6 +183,7 @@ mod tests {
             "/mix",
             "/album",
             "/artist",
+            "/changelog",
         ] {
             assert!(is_web_route(ok), "{ok}");
         }
@@ -198,6 +200,8 @@ mod tests {
             "/identifications",
             "/albums",
             "/artists",
+            "/changelogs",
+            "/api/whats-new/changelog",
             "/albumx",
             "/api/library/albums",
             "/api/library/artists",

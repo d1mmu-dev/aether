@@ -171,6 +171,7 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/mix?id=deep-cuts-2026-11-22",
         "/album?id=0b1c2d3e",
         "/artist?id=0b1c2d3e",
+        "/changelog",
         ASSETS[0],
         ASSETS[1],
     ] {
@@ -213,6 +214,7 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/mixes",
         "/albums",
         "/artists",
+        "/changelogs",
         "/collections",
         "/playlist",
         "/x/login",
@@ -493,6 +495,20 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
         );
         assert!(!page.contains(r#"data-state="ready""#), "{path}: {page}");
     }
+
+    // M10 changelog: a public loading shell; the releases load in the browser.
+    let changelog = reqwest::get(format!("{base}/changelog")).await.unwrap();
+    assert_eq!(changelog.status(), StatusCode::OK);
+    let changelog = changelog.text().await.unwrap();
+    assert!(
+        changelog.contains(r#"data-testid="changelog-page""#),
+        "{changelog}"
+    );
+    assert!(changelog.contains(r#"data-state="loading""#), "{changelog}");
+    assert!(
+        !changelog.contains(r#"data-testid="changelog-entry""#),
+        "{changelog}"
+    );
 
     // The two files the page names are served through the proxy; others in the directory are not.
     let attr = |name: &str| -> String {
