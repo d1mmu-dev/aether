@@ -16,6 +16,7 @@ use crate::i18n::{Locale, Msg, track_count};
 use crate::icons::icon;
 use crate::prefs::Prefs;
 use crate::route::Route;
+use crate::shortcuts::{Focus, Press, prevents_default, shortcut};
 use crate::style::BRAND_GRADIENT;
 use crate::ui::{Ctx, flag, flag_now};
 use crate::whats_new::{self, WhatsNew};
@@ -100,6 +101,63 @@ fn vibe_button(ctx: &Ctx) -> DomNode {
     }))
 }
 
+/// The global playback shortcuts (upstream `useKeyboardShortcuts`): a document-wide key listener that
+/// lives as long as the signed-in frame. Keys typed into fields are left alone.
+fn shortcut_listener(ctx: &Ctx) -> DomNode {
+    let player = ctx.player.clone();
+    vertigo::DomElement::new("span")
+        .attr_static("hidden", "")
+        .hook_key_down(move |event: vertigo::KeyDownEvent| {
+            let (tag, editable, role) = focused_element();
+            let press = Press {
+                key: &event.key,
+                shift: event.shift_key,
+                ctrl: event.ctrl_key,
+                alt: event.alt_key,
+                meta: event.meta_key,
+            };
+            let focus = Focus {
+                tag: &tag,
+                editable,
+                role: &role,
+            };
+            match shortcut(&press, &focus, player.is_episode()) {
+                Some(action) if player.apply_shortcut(action) => prevents_default(&event.key),
+                _ => false,
+            }
+        })
+        .into()
+}
+
+/// The focused element's tag name, `isContentEditable` and `role` (the body when nothing has focus).
+fn focused_element() -> (String, bool, String) {
+    let found = get_driver()
+        .dom_access()
+        .root("window")
+        .call(
+            "eval",
+            vec![vertigo::JsJson::String(
+                "(() => { const e = document.activeElement; return e ? [e.tagName, e.isContentEditable === true, e.getAttribute('role') || ''] : ['BODY', false, '']; })()".to_owned(),
+            )],
+        )
+        .fetch();
+    match found {
+        vertigo::JsJson::List(items) => match items.as_slice() {
+            [
+                vertigo::JsJson::String(tag),
+                editable,
+                vertigo::JsJson::String(role),
+            ] => (
+                tag.clone(),
+                matches!(editable, vertigo::JsJson::True),
+                role.clone(),
+            ),
+            _ => ("BODY".to_owned(), false, String::new()),
+        },
+        _ => ("BODY".to_owned(), false, String::new()),
+    }
+}
+
 /// The current route as a computed value.
 fn route_of(ctx: &Ctx) -> Computed<Route> {
     let router = ctx.router.clone();
@@ -132,6 +190,8 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
             <div class="contents" inert={inert}>
             <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-(--z-panel) focus:px-4 focus:py-2 focus:bg-white focus:text-black focus:rounded-lg focus:font-medium">{ctx.prefs.text(Msg::SkipToContent)}</a>
             {ctx.player.audio_view()}
+            {ctx.player.media_bridge(ctx.prefs.locale.to_computed())}
+            {shortcut_listener(ctx)}
             {top_bar_desktop(ctx, route.clone(), version_chip(&ctx.prefs, &wn, open_whats_new.clone()))}
             {top_bar_mobile(ctx, route.clone())}
             {drawer(ctx, &wn, open_whats_new)}

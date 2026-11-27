@@ -987,6 +987,24 @@ catalogue! {
     ClearQueueQuestion => ("Clear the queue?", "Wyczyścić kolejkę?"),
     ShowQueue => ("Show queue", "Pokaż kolejkę"),
     CloseQueue => ("Close queue", "Zamknij kolejkę"),
+    // OS media controls (fallbacks only; tags are shown as received)
+    UnknownArtist => ("Unknown artist", "Nieznany wykonawca"),
+    UnknownAlbum => ("Unknown album", "Nieznany album"),
+    PodcastAlbum => ("Podcast", "Podcast"),
+    // keyboard shortcuts (upstream KeyboardShortcutsTooltip)
+    KeyboardShortcuts => ("Keyboard shortcuts", "Skróty klawiszowe"),
+    KeySpace => ("Space", "Spacja"),
+    ShortcutPlayPause => ("Play / pause", "Odtwórz / wstrzymaj"),
+    ShortcutSeekForward => ("Seek forward 10s", "Przewiń do przodu o 10 s"),
+    ShortcutSeekBackward => ("Seek backward 10s", "Przewiń do tyłu o 10 s"),
+    ShortcutVolumeUp => ("Volume up 10%", "Głośniej o 10%"),
+    ShortcutVolumeDown => ("Volume down 10%", "Ciszej o 10%"),
+    ShortcutMute => ("Toggle mute", "Wycisz lub przywróć dźwięk"),
+    ShortcutShuffle => ("Toggle shuffle", "Włącz lub wyłącz losowanie"),
+    ShortcutsNote => (
+        "Shortcuts work anywhere except when typing in text fields.",
+        "Skróty działają wszędzie poza polami tekstowymi.",
+    ),
     CollapsePanel => ("Collapse panel", "Zwiń panel"),
     QuickLinks => ("Quick Links", "Na skróty"),
     DrawerActions => ("Actions", "Działania"),
@@ -2556,6 +2574,7 @@ mod tests {
                 Msg::NavSoulseek,
                 Msg::ColumnAlbum,
                 Msg::AlbumEyebrow,
+                Msg::PodcastAlbum, // the lock screen's album line for an episode
                 Msg::PodcastEyebrow,
                 Msg::AiBadge,
             ]

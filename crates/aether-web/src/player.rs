@@ -19,18 +19,20 @@ use aether_api_types::playback_state::{
     PlaybackState, QueueAlbum, QueueArtist, QueueItem, SavePlaybackState,
 };
 use vertigo::{
-    Computed, DomElementRef, DomNode, DropResource, JsJson, JsJsonNumber, Value, bind, dom,
-    dom_element, get_driver, js,
+    Computed, DomElement, DomElementRef, DomNode, DropResource, JsJson, JsJsonNumber, Value, bind,
+    dom, dom_element, get_driver, js,
 };
 
 use crate::api::client::{ApiClient, ApiError};
 use crate::auth::Session;
 use crate::i18n::{self, Locale, Msg};
 use crate::icons::icon;
+use crate::media_session::{self, MediaAction};
 use crate::position;
 use crate::quality::{self, NowQuality};
 use crate::queue_edit;
 use crate::route::Route;
+use crate::shortcuts::Shortcut;
 use crate::station::{StationSession, is_last_in_play_order, trigger_key};
 use crate::ui::{cover_url, flag, format_time, rows_box};
 
@@ -306,6 +308,8 @@ struct Inner {
     /// Where "add to queue" inserts next, and the playing index it was set for (upstream `upNextInsertRef`):
     /// right after the playing track, advancing with each add, restarting when the playing track changes.
     up_next_at: Cell<(usize, usize)>,
+    /// When the OS media controls last got the position (milliseconds since the epoch).
+    media_position_at: Cell<u64>,
 }
 
 /// Desired transport state and readiness belong to different transitions: a
@@ -378,6 +382,7 @@ impl Player {
             quality: Value::new(NowQuality::default()),
             stream_info: RefCell::new(stream_info),
             up_next_at: Cell::new((0, 0)),
+            media_position_at: Cell::new(0),
         }))
     }
 
@@ -881,6 +886,7 @@ impl Player {
         self.0.queue_ended.set(false);
         self.0.episode_marks.borrow_mut().clear();
         self.0.sleep_deadline.set(None);
+        media_session::run(media_session::metadata_script(None));
         *self.0.audio.borrow_mut() = None;
         *self.0.ticker.borrow_mut() = None;
         let me = self.clone();
@@ -930,6 +936,7 @@ impl Player {
         });
         self.save_position(position);
         self.save_progress(position, duration, paused || ended, ended);
+        self.push_media_position(position, duration, !paused && !ended);
         let index = Self::read(&self.0.index);
         let episode = self
             .0
@@ -974,6 +981,16 @@ impl Player {
                 self.refill_station();
             }
         }
+    }
+
+    /// The lock screen's scrubber, every 5 s while playing (upstream's throttle).
+    fn push_media_position(&self, position: f64, duration: f64, playing: bool) {
+        let now = get_driver().utc_now();
+        if !playing || now.saturating_sub(self.0.media_position_at.get()) < 5_000 {
+            return;
+        }
+        self.0.media_position_at.set(now);
+        media_session::run(media_session::position_script(duration, position));
     }
 
     /// Writes the position of the current `<audio>` to storage once it moved by a second.
@@ -1143,6 +1160,52 @@ impl Player {
         });
     }
 
+    /// Applies a keyboard shortcut; `false` when nothing is loaded (upstream ignores keys then).
+    pub fn apply_shortcut(&self, shortcut: Shortcut) -> bool {
+        if self.current_item().is_none() {
+            return false;
+        }
+        match shortcut {
+            Shortcut::TogglePlay => self.toggle(),
+            Shortcut::SeekBy(secs) => self.skip_by(secs),
+            Shortcut::VolumeBy(step) => self.set_volume(Self::read(&self.0.volume) + step),
+            Shortcut::ToggleMute => self.toggle_mute(),
+            Shortcut::Next => self.next(),
+            Shortcut::Previous => self.prev(),
+            Shortcut::ToggleShuffle => self.toggle_shuffle(),
+        }
+        true
+    }
+
+    /// Whether the playing entry is a podcast episode (its keys seek instead of skipping).
+    pub fn is_episode(&self) -> bool {
+        self.current_item()
+            .is_some_and(|item| episode_ids(&item.id).is_some())
+    }
+
+    /// Applies an OS media-session action (lock screen, media keys). An episode's previous / next seek
+    /// 30 s, as upstream.
+    pub fn apply_media(&self, action: MediaAction) {
+        if self.current_item().is_none() {
+            return;
+        }
+        let episode = self.is_episode();
+        match action {
+            MediaAction::Play => {
+                if !Self::read(&self.0.playing) {
+                    self.toggle();
+                }
+            }
+            MediaAction::Pause => self.pause(),
+            MediaAction::Previous if episode => self.skip_by(-30.0),
+            MediaAction::Next if episode => self.skip_by(30.0),
+            MediaAction::Previous => self.prev(),
+            MediaAction::Next => self.next(),
+            MediaAction::SeekBy(secs) => self.skip_by(secs),
+            MediaAction::SeekTo(secs) => self.skip_by(secs - Self::read(&self.0.position)),
+        }
+    }
+
     /// `0..=100`.
     fn set_volume(&self, percent: f64) {
         let percent = percent.clamp(0.0, 100.0);
@@ -1254,6 +1317,127 @@ impl Player {
                     element.into()
                 }
             }))
+    }
+
+    /// The OS media controls: the hidden input their handlers write commands into, plus the metadata and
+    /// playback state kept in step with the player. Mounted once in the signed-in shell.
+    pub fn media_bridge(&self, locale: Computed<Locale>) -> DomNode {
+        let me = self.clone();
+        let input = DomElement::new("input")
+            .attr_static("type", "hidden")
+            .attr_static("id", media_session::BRIDGE_ID)
+            .attr_static("data-testid", "media-session-bridge")
+            .on_input(bind!(me, |command: String| {
+                if let Some(action) = media_session::parse_command(&command) {
+                    me.apply_media(action);
+                }
+            }));
+        if !get_driver().is_browser() {
+            return input.into();
+        }
+        media_session::run(media_session::handlers_script());
+        let shown = {
+            let (current, locale) = (self.current(), locale);
+            let me = me.clone();
+            Computed::from(move |ctx| {
+                let item = current.get(ctx)?;
+                Some(media_session::metadata(
+                    &item,
+                    me.cover(&item, 512),
+                    locale.get(ctx),
+                ))
+            })
+        };
+        input.append_drop_resource(shown.subscribe(|meta: Option<media_session::Metadata>| {
+            media_session::run(media_session::metadata_script(meta.as_ref()));
+        }));
+        let state = {
+            let (current, playing) = (self.current(), self.0.playing.clone());
+            Computed::from(move |ctx| match current.get(ctx) {
+                None => "none",
+                Some(_) if playing.get(ctx) => "playing",
+                Some(_) => "paused",
+            })
+        };
+        input.append_drop_resource(state.subscribe(|state: &'static str| {
+            media_session::run(media_session::state_script(state));
+        }));
+        input.into()
+    }
+
+    /// The keyboard-shortcuts help next to the volume (upstream `KeyboardShortcutsTooltip`): a hover or a
+    /// press shows it.
+    fn shortcuts_help(&self, locale: Computed<Locale>) -> DomNode {
+        let open = Value::new(false);
+        let rows = [
+            (Some(Msg::KeySpace), "", Msg::ShortcutPlayPause),
+            (None, "→", Msg::ShortcutSeekForward),
+            (None, "←", Msg::ShortcutSeekBackward),
+            (None, "↑", Msg::ShortcutVolumeUp),
+            (None, "↓", Msg::ShortcutVolumeDown),
+            (None, "M", Msg::ShortcutMute),
+            (None, "N", Msg::NextTrack),
+            (None, "P", Msg::PreviousTrack),
+            (None, "S", Msg::ShortcutShuffle),
+        ];
+        let state = {
+            let (open, locale) = (open.clone(), locale.clone());
+            Computed::from(move |ctx| (open.get(ctx), locale.get(ctx)))
+        };
+        let popover = state.render_value(move |(shown, locale): (bool, Locale)| {
+            if !shown {
+                return dom! { <span /> };
+            }
+            let items: Vec<DomNode> = rows
+                .iter()
+                .map(|(named, key, action)| {
+                    let key = named.map_or(*key, |m| m.text(locale)).to_owned();
+                    dom! {
+                        <div class="flex items-center justify-between text-xs">
+                            <span class="text-[var(--text-secondary)]">{action.text(locale)}</span>
+                            <kbd class="px-2 py-1 bg-white/5 border border-white/10 rounded text-white tabular-nums text-xs min-w-[40px] text-center">{key}</kbd>
+                        </div>
+                    }
+                })
+                .collect();
+            dom! {
+                <div role="tooltip" id="keyboard-shortcuts" data-testid="keyboard-shortcuts"
+                    class="animate-panel-up absolute bottom-full right-0 mb-2 w-64 bg-[var(--bg-hover)] border border-white/10 rounded-lg p-4 z-(--z-dropdown) backdrop-blur-xl">
+                    <h3 class="text-white font-bold text-sm mb-3 flex items-center gap-2">
+                        {icon("info", "w-4 h-4")}
+                        {Msg::KeyboardShortcuts.text(locale)}
+                    </h3>
+                    <div class="space-y-2">{..items}</div>
+                    <div class="mt-3 pt-3 border-t border-white/10">
+                        <p class="text-micro text-[var(--text-muted)] leading-relaxed">{Msg::ShortcutsNote.text(locale)}</p>
+                    </div>
+                </div>
+            }
+        });
+        let label = locale.map(|l| Msg::KeyboardShortcuts.text(l).to_owned());
+        let expanded = open.map(|o| o.to_string());
+        let button = DomElement::new("button")
+            .attr_static("type", "button")
+            .attr_static("aria-describedby", "keyboard-shortcuts")
+            .attr_static("data-testid", "keyboard-shortcuts-button")
+            .attr_static(
+                "class",
+                "p-1.5 rounded transition-colors text-[var(--text-secondary)] hover:text-white",
+            )
+            .attr("aria-label", label.clone())
+            .attr("title", label)
+            .attr("aria-expanded", expanded)
+            .on_click(bind!(open, |_| open.change(|o| *o = !*o)))
+            .on_mouse_enter(bind!(open, || open.set(true)))
+            .on_mouse_leave(bind!(open, || open.set(false)))
+            .on_blur(bind!(open, || open.set(false)))
+            .child(icon("info", "w-3.5 h-3.5"));
+        dom! {
+            <div class="relative">
+                {button}
+                {popover}
+            </div>
+        }
     }
 
     /// The current stream's format and bit rate (D316) for a bar; `testid` names the bar. Nothing
@@ -1541,6 +1725,7 @@ impl Player {
             }
         });
         let sleep = self.sleep_timer(locale.clone());
+        let shortcuts_help = self.shortcuts_help(locale.clone());
 
         dom! {
             <div class="relative flex-shrink-0 tablet:hidden">
@@ -1614,7 +1799,8 @@ impl Player {
                                 <span class={total_class}>{duration_text}</span>
                             </div>
                         </div>
-                        <div class="flex items-center gap-3 w-52 justify-end">
+                        <div class="flex items-center gap-3 w-60 justify-end">
+                            {shortcuts_help}
                             <button class="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110" aria-label={t(Msg::Mute)}
                                 on_click={bind!(me, |_| me.toggle_mute())}>
                                 {mute_icon}
@@ -2479,5 +2665,56 @@ mod tests {
         assert!(p.0.station.borrow().is_none());
         assert!(!Player::read(&p.0.playing));
         assert!(!p.0.intent.get().wants_play);
+    }
+
+    #[test]
+    fn shortcuts_drive_the_player_only_while_something_is_loaded() {
+        let p = player();
+        assert!(!p.apply_shortcut(Shortcut::VolumeBy(10.0)));
+        assert_eq!(Player::read(&p.0.volume), 50.0);
+        p.play_queue(vec![plain_item("a"), plain_item("b")], 0);
+        assert!(p.apply_shortcut(Shortcut::VolumeBy(10.0)));
+        assert_eq!(Player::read(&p.0.volume), 60.0);
+        p.apply_shortcut(Shortcut::VolumeBy(-100.0));
+        assert_eq!(Player::read(&p.0.volume), 0.0);
+        p.apply_shortcut(Shortcut::VolumeBy(10.0));
+        p.apply_shortcut(Shortcut::ToggleMute);
+        assert_eq!(Player::read(&p.0.volume), 0.0);
+        p.apply_shortcut(Shortcut::ToggleMute);
+        assert_eq!(Player::read(&p.0.volume), 10.0);
+        p.apply_shortcut(Shortcut::Next);
+        assert_eq!(Player::read(&p.0.index), 1);
+        p.apply_shortcut(Shortcut::Previous);
+        assert_eq!(Player::read(&p.0.index), 0);
+        p.apply_shortcut(Shortcut::ToggleShuffle);
+        assert!(Player::read(&p.0.shuffle));
+        assert!(Player::read(&p.0.playing));
+        p.apply_shortcut(Shortcut::TogglePlay);
+        assert!(!Player::read(&p.0.playing));
+        assert!(!p.0.intent.get().wants_play);
+    }
+
+    #[test]
+    fn media_session_actions_drive_the_player() {
+        let p = player();
+        p.play_queue(vec![plain_item("a"), plain_item("b")], 0);
+        p.apply_media(MediaAction::Pause);
+        assert!(!p.0.intent.get().wants_play);
+        assert!(!Player::read(&p.0.playing));
+        p.apply_media(MediaAction::Play);
+        assert!(p.0.intent.get().wants_play);
+        p.apply_media(MediaAction::Next);
+        assert_eq!(Player::read(&p.0.index), 1);
+        p.apply_media(MediaAction::Previous);
+        assert_eq!(Player::read(&p.0.index), 0);
+    }
+
+    #[test]
+    fn media_keys_do_not_skip_out_of_an_episode() {
+        let p = player();
+        let episode = plain_item(&episode_item_id("show", "ep"));
+        p.play_queue(vec![episode, plain_item("b")], 0);
+        p.apply_media(MediaAction::Next);
+        assert_eq!(Player::read(&p.0.index), 0, "an episode seeks 30 s instead");
     }
 }

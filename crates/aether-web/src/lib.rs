@@ -13,6 +13,7 @@ mod icons;
 mod icons_data;
 #[cfg(test)]
 mod original_case;
+mod media_session;
 mod pages;
 mod player;
 mod position;
@@ -22,6 +23,7 @@ mod queue_edit;
 mod queue_panel;
 mod route;
 mod shell;
+mod shortcuts;
 mod station;
 mod style;
 mod theme;
