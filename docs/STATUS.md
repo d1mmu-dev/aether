@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Co nowego i przycisk Home (D-324):** przycisk Home podświetlony na stronie głównej; znacznik wersji otwiera okno „Co nowego” przy nieprzeczytanym wydaniu, inaczej listę zmian. Prawdziwa przeglądarka 12/12.
+
 **Strona główna (D-323):** sekcje jak w oryginale tam, gdzie Aether ma dane: radio z biblioteki, słuchaj dalej, ostatnio dodane, dla Ciebie z mikserem nastrojów, polecane, popularne podcasty; karuzele ze strzałkami. Prawdziwa przeglądarka 16/16.
 
 **Lista zmian (D-322):** ekran `/changelog` z wersjami i opisem zmian; wejście przez znacznik wersji i menu na telefonie. Katalog wydań Aether jest na razie pusty. Prawdziwa przeglądarka 12/12.
