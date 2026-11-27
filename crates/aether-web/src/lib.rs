@@ -4,6 +4,7 @@ mod api;
 mod app;
 mod auth;
 mod brand;
+mod carousel;
 mod components;
 mod country;
 mod i18n;

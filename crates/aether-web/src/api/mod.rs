@@ -3,6 +3,7 @@
 pub mod app_tokens;
 pub mod client;
 pub mod codec;
+pub mod home;
 pub mod identification;
 pub mod library;
 pub mod mixes;

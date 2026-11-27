@@ -320,10 +320,10 @@ async function main() {
     { name: 'playlists', legacy: '/playlists', web: '/playlists', auth: true },
     { name: 'playlist', legacy: `/playlist/${pl.id}`, web: `/playlists/${pl.id}`, auth: true },
     { name: 'settings', legacy: '/settings', web: '/settings', auth: true },
-    // M5b: Home root (aether-web: artists collection under the Made For You row, owner 2026-11-22; upstream: the full
-    // Home page), so the whole page differs by decision and the row itself is compared as `home:made-for-you`.
+    // M10: the Home page; upstream also lists sections aether has no backend for yet (popular artists, featured
+    // playlists, podcasts, audiobooks), so the Made For You row is also compared alone as `home:made-for-you`.
     { name: 'home', legacy: '/', web: '/', auth: true,
-      crop: { name: 'made-for-you', legacy: 'section[data-tv-section="made-for-you"]', web: 'section[data-testid="made-for-you"]' } },
+      crop: { name: 'made-for-you', legacy: 'section[data-tv-section="made-for-you"]', web: 'section[data-testid="home-made-for-you"]' } },
     // The page body without the app shell (rail/sidebar widths differ until M10), cut at the viewport's bottom.
     ...(mixId ? [{ name: 'mix', legacy: `/mix/${encodeURIComponent(mixId)}`, web: `/mix?id=${encodeURIComponent(mixId)}`, auth: true,
       crop: { name: 'body', legacy: 'div.min-h-screen:has(> div.page-shell h1)', web: '[data-testid="mix-page"]' } }] : []),

@@ -31,7 +31,7 @@ use crate::ui::{Ctx, cover_url, flag};
 use data::{RadioRow, RadioStation, build_radio_row, covers_from, merge_covers};
 
 /// Each shown tile's cover by station id; `None` (or absent) keeps the tile's colour wash.
-type Covers = Rc<HashMap<String, Option<String>>>;
+pub(crate) type Covers = Rc<HashMap<String, Option<String>>>;
 
 /// What every tile reads: the covers lent so far and the station being started.
 #[derive(Clone)]
@@ -272,7 +272,7 @@ fn skeleton() -> DomNode {
 
 /// Upstream `StationCard` on `TileCard`: the cover of a song it plays washed in the station's colour, its name and
 /// line over the bottom, a play badge on hover, a spinner while it starts.
-fn station_card(
+pub(crate) fn station_card(
     ctx: &Ctx,
     station: &RadioStation,
     covers: &Value<Covers>,

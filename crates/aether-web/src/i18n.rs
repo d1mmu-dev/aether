@@ -102,6 +102,21 @@ catalogue! {
     NavPlaylists => ("Playlists", "Playlisty"),
     NavPodcasts => ("Podcasts", "Podcasty"),
     NavVibe => ("Vibe", "Klimat"),
+    // carousel
+    ScrollLeft => ("Scroll left", "Przewiń w lewo"),
+    ScrollRight => ("Scroll right", "Przewiń w prawo"),
+    // home
+    GoodMorning => ("Good morning", "Dzień dobry"),
+    GoodAfternoon => ("Good afternoon", "Dzień dobry"),
+    GoodEvening => ("Good evening", "Dobry wieczór"),
+    HomeTagline => ("Your library at a glance", "Twoja biblioteka w skrócie"),
+    LibraryRadio => ("Library radio", "Radio z biblioteki"),
+    RecentlyAdded => ("Recently added", "Ostatnio dodane"),
+    Recommended => ("Recommended", "Polecane"),
+    LocalEngine => ("Local engine", "Lokalny silnik"),
+    ShowAll => ("Show all", "Pokaż wszystko"),
+    RadioStations => ("Radio stations", "Stacje radiowe"),
+    RadioRowRetry => ("Didn't load. Try again", "Nie wczytano. Spróbuj ponownie"),
     // header
     Home => ("Home", "Strona główna"),
     SearchPlaceholder => ("What do you want to play?", "Czego chcesz posłuchać?"),
@@ -822,8 +837,6 @@ catalogue! {
     Refresh => ("Refresh", "Odśwież"),
     Refreshing => ("Refreshing...", "Odświeżanie…"),
     MixesRefreshFailed => ("Failed to refresh mixes", "Nie udało się odświeżyć miksów"),
-    MixesLoadFailed => ("Could not load your mixes.", "Nie udało się wczytać Twoich miksów."),
-    RetryMixes => ("Retry loading your mixes", "Ponów wczytywanie miksów"),
     MixNotFound => ("Mix not found", "Nie znaleziono miksu"),
     MixGone => (
         "This mix no longer exists. Rebuilding mixes replaces them with new ones.",

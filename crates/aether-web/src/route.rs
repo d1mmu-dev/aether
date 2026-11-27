@@ -2,8 +2,8 @@
 //!
 //! Login, setup (onboarding), the library browse root with its albums / tracks drill-downs, search,
 //! playlists (list and detail), settings and podcasts (home, a followed show or an Apple preview,
-//! a category's chart), the vibe map, radio, Soulseek downloads, and the Home root `/` (the artists collection with the "Made for you"
-//! mixes above it) with a mix's page `/mix?id=<mix id>`.
+//! a category's chart), the vibe map, radio, Soulseek downloads, and the Home page `/` with a mix's page
+//! `/mix?id=<mix id>`.
 
 use std::fmt;
 
@@ -12,8 +12,8 @@ pub enum Route {
     Login,
     Setup,
     Profiles,
-    /// `/`: the artists collection with the "Made for you" mixes above it (owner 2026-11-22: no separate Home page
-    /// until M10).
+    /// `/`: the Home page (greeting, Library radio, Continue listening, Recently added, Made for you,
+    /// Recommended; upstream `app/page.tsx`).
     Home,
     /// `/collection`: the browse root (artists).
     Artists,

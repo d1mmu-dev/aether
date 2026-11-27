@@ -1,9 +1,5 @@
-//! Home's "Made for you" row and a mix's page (upstream `app/page.tsx` "Made For You" with
-//! `features/home/components/MixesGrid.tsx`, and `app/mix/[id]/page.tsx`).
-//!
-//! aether-web has no Home page yet (owner 2026-11-22: a proper Home is M10), so `/` shows the row above the artists
-//! collection. The row has its own request, loading, error and empty states: a failing `/api/mixes` never hides the
-//! artists below it. A mix plays as an ordinary queue (`Player::play_queue`), not a station.
+//! A mix's page (upstream `app/mix/[id]/page.tsx`); Home's "Made for you" row lives in [`super::home`]. A mix plays
+//! as an ordinary queue (`Player::play_queue`), not a station.
 
 use std::rc::Rc;
 
@@ -13,10 +9,8 @@ use vertigo::{Computed, DomNode, Reactive, Value, bind, dom, get_driver};
 use crate::api::client::ApiError;
 use crate::api::mixes::{self, MixSaved, mix_item};
 use crate::api::radio::browser_time_zone;
-use crate::components::{Card, Kind, media_card};
 use crate::i18n::{self, Locale, Msg};
 use crate::icons::icon;
-use crate::pages::artists;
 use crate::route::Route;
 use crate::ui::{Ctx, cover_url, flag, format_time};
 
@@ -80,170 +74,7 @@ impl MixState {
     }
 }
 
-/// `/`: the "Made for you" row above the artists collection.
-pub fn home(ctx: &Ctx) -> DomNode {
-    let row = made_for_you(ctx);
-    let collection = artists::render(ctx);
-    dom! {
-        <div data-testid="home-page">
-            <div class="page-shell pt-6">{row}</div>
-            {collection}
-        </div>
-    }
-}
-
-/// Upstream `SectionHeader` (type track) with the row's actions on the right.
-fn row_header(title: Computed<String>, action: DomNode) -> DomNode {
-    dom! {
-        <div class="flex items-center gap-3 mb-4">
-            <span aria-hidden="true" class="w-1 rounded-full shrink-0 h-7 bg-type-track"></span>
-            <h2 class="font-bold tracking-tight text-white text-xl">{title}</h2>
-            <span class="flex-1 border-t border-white/10"></span>
-            {action}
-        </div>
-    }
-}
-
-const SMALL_BUTTON: &str = "inline-flex items-center justify-center gap-2 min-h-[36px] rounded-lg font-semibold transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-white border border-white/10 hover:border-white/20 px-3 text-xs group";
-
-fn load_mixes(ctx: &Ctx, state: &Value<RowState>) {
-    if !get_driver().is_browser() {
-        return;
-    }
-    let (ctx, state) = (ctx.clone(), state.clone());
-    get_driver().spawn(async move {
-        let answer = mixes::mixes(&ctx.client, &browser_time_zone()).await;
-        state.set(match answer {
-            Ok(list) => RowState::Ready(Rc::new(list)),
-            Err(err) => RowState::Failed(err.message),
-        });
-    });
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum RowState {
-    Loading,
-    Failed(String),
-    Ready(Rc<Vec<Mix>>),
-}
-
-fn made_for_you(ctx: &Ctx) -> DomNode {
-    let state = Value::new(RowState::Loading);
-    let refreshing = Value::new(false);
-    load_mixes(ctx, &state);
-
-    let refresh = bind!(ctx, state, refreshing, |_| {
-        if vertigo::transaction(|c| refreshing.get(c)) {
-            return;
-        }
-        refreshing.set(true);
-        get_driver().spawn(bind!(ctx, state, refreshing, async move {
-            match mixes::refresh(&ctx.client, &browser_time_zone()).await {
-                Ok(reply) => state.set(RowState::Ready(Rc::new(reply.mixes))),
-                Err(_) => ctx.notify(ctx.prefs.now(Msg::MixesRefreshFailed)),
-            }
-            refreshing.set(false);
-        }));
-    });
-    let refresh_label = {
-        let (refreshing, locale) = (refreshing.clone(), ctx.prefs.locale.clone());
-        Computed::from(move |c| {
-            let msg = if refreshing.get(c) {
-                Msg::Refreshing
-            } else {
-                Msg::Refresh
-            };
-            msg.text(locale.get(c)).to_owned()
-        })
-    };
-    let refresh_disabled = flag(refreshing.to_computed());
-
-    state.render_value(bind!(
-        ctx,
-        state,
-        refresh,
-        refresh_label,
-        refreshing,
-        refresh_disabled,
-        |s: RowState| {
-            let refresh_icon = refreshing.render_value(|busy| {
-                if busy {
-                    icon("loader-circle", "w-3.5 h-3.5 animate-spin")
-                } else {
-                    icon(
-                        "refresh-cw",
-                        "w-3.5 h-3.5 group-hover:rotate-180 transition-transform duration-150",
-                    )
-                }
-            });
-            let action = dom! {
-                <button type="button" class={SMALL_BUTTON} aria-label={ctx.prefs.text(Msg::RefreshMixes)} disabled={refresh_disabled.clone()}
-                    on_click={refresh.clone()}>
-                    {refresh_icon}
-                    <span class="hidden sm:inline">{refresh_label.clone()}</span>
-                </button>
-            };
-            let body = match s {
-                RowState::Loading => {
-                    let cells: Vec<DomNode> = (0..6)
-                        .map(|_| dom! { <div class="w-[140px] sm:w-[160px] md:w-[11.25rem] shrink-0 aspect-square rounded-lg bg-[var(--bg-primary)] border border-white/10 animate-pulse"></div> })
-                        .collect();
-                    dom! { <div class="flex gap-[clamp(0.75rem,1.6vw,1.25rem)] overflow-hidden pb-2">{..cells}</div> }
-                }
-                RowState::Failed(message) => {
-                    let retry = bind!(ctx, state, |_| {
-                        state.set(RowState::Loading);
-                        load_mixes(&ctx, &state);
-                    });
-                    dom! {
-                        <div class="flex items-center gap-3 py-2" data-testid="mixes-error" title={message}>
-                            <p class="text-sm text-[var(--text-secondary)]">{ctx.prefs.text(Msg::MixesLoadFailed)}</p>
-                            <button type="button" class={SMALL_BUTTON} aria-label={ctx.prefs.text(Msg::RetryMixes)} on_click={retry}>{ctx.prefs.text(Msg::Retry)}</button>
-                        </div>
-                    }
-                }
-                RowState::Ready(list) => {
-                    if list.is_empty() {
-                        // Upstream hides the section when there are no mixes.
-                        return dom! { <span class="hidden" data-testid="mixes-empty" /> };
-                    }
-                    mixes_grid(&ctx, &list)
-                }
-            };
-            dom! {
-                <section data-testid="made-for-you" class="mb-8">
-                    {row_header(ctx.prefs.text(Msg::MadeForYou), action)}
-                    {body}
-                </section>
-            }
-        }
-    ))
-}
-
-/// Upstream `MixesGrid`: a sideways row of cards, each opening its mix.
-fn mixes_grid(ctx: &Ctx, list: &[Mix]) -> DomNode {
-    let token = ctx.session.current_token();
-    let cards: Vec<DomNode> = list
-        .iter()
-        .enumerate()
-        .map(|(index, mix)| {
-            let card = media_card(ctx.prefs.locale.to_computed(), Card {
-                href: Route::Mix { id: mix.id.clone() }.to_string(),
-                covers: mix_covers(mix, token.as_deref()),
-                title: mix.name.clone(),
-                subtitle: {
-                    let n = mix.track_count;
-                    ctx.prefs.format(move |l| i18n::track_total(l, n))
-                },
-                kind: Kind::Playlist,
-                on_play: None,
-                index,
-            });
-            dom! { <div class="w-[140px] sm:w-[160px] md:w-[11.25rem] shrink-0 snap-start" data-mix-card="true">{card}</div> }
-        })
-        .collect();
-    dom! { <div class="flex gap-[clamp(0.75rem,1.6vw,1.25rem)] overflow-x-auto snap-x pb-2">{..cards}</div> }
-}
+pub(crate) const SMALL_BUTTON: &str = "inline-flex items-center justify-center gap-2 min-h-[36px] rounded-lg font-semibold transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-white border border-white/10 hover:border-white/20 px-3 text-xs group";
 
 /// `/mix?id=<id>`.
 pub fn mix_page(ctx: &Ctx, id: String) -> DomNode {

@@ -251,6 +251,22 @@ pub struct Card {
 
 /// `locale` drives the play button's label; the title and subtitle are shown as given.
 pub fn media_card(locale: Computed<Locale>, card: Card) -> DomNode {
+    media_card_with_progress(locale, card, None)
+}
+
+/// The width of a card's progress bar (upstream `MediaCard` `progress`, percent): none at or below zero, at most
+/// full.
+pub fn progress_width(progress: Option<f64>) -> Option<String> {
+    let p = progress.filter(|p| p.is_finite() && *p > 0.0)?;
+    Some(format!("width: {}%;", p.min(100.0)))
+}
+
+/// [`media_card`] with upstream's thin bar along the cover's bottom for a part already heard (a podcast episode).
+pub fn media_card_with_progress(
+    locale: Computed<Locale>,
+    card: Card,
+    progress: Option<f64>,
+) -> DomNode {
     let Card {
         href,
         covers,
@@ -305,6 +321,14 @@ pub fn media_card(locale: Computed<Locale>, card: Card) -> DomNode {
         }
         None => dom! { <span /> },
     };
+    let bar = match progress_width(progress) {
+        Some(width) => dom! {
+            <div class="absolute bottom-0 left-0 right-0 h-1 bg-black/60" data-card-progress="true">
+                <div class="h-full bg-brand" style={width}></div>
+            </div>
+        },
+        None => dom! { <span class="hidden" /> },
+    };
     let hover_title = title.clone();
     let style = format!("--i: {};", index.min(20));
     dom! {
@@ -312,6 +336,7 @@ pub fn media_card(locale: Computed<Locale>, card: Card) -> DomNode {
             <div class="relative">
                 <div class="relative w-full h-full bg-(--bg-tertiary) flex items-center justify-center overflow-hidden rounded-lg ring-1 ring-white/10 shadow-[0_8px_24px_rgba(0,0,0,0.35)] aspect-square">
                     {art}
+                    {bar}
                     <div class="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none"></div>
                     {play}
                 </div>
@@ -413,6 +438,16 @@ mod tests {
             covers(&["a", "b", "c", "c", "d", "d", "d"]),
             ["d", "c", "a", "b"]
         );
+    }
+
+    #[test]
+    fn progress_bar_shows_only_a_part_heard_and_stops_at_full() {
+        assert_eq!(progress_width(None), None);
+        assert_eq!(progress_width(Some(0.0)), None);
+        assert_eq!(progress_width(Some(-3.0)), None);
+        assert_eq!(progress_width(Some(f64::NAN)), None);
+        assert_eq!(progress_width(Some(10.0)).as_deref(), Some("width: 10%;"));
+        assert_eq!(progress_width(Some(250.0)).as_deref(), Some("width: 100%;"));
     }
 
     #[test]

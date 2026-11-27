@@ -388,10 +388,15 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
         home.contains("data-vertigo-run-wasm") && !home.contains("legacy home"),
         "{home}"
     );
-    // `/` is the artists collection with the "Made for you" row above it (M5b Phase F; the row loads in the browser).
+    // `/` is the Home page (M10): the greeting and every section's header and blanks; the rows load in the browser.
     assert!(
         home.contains(r#"data-testid="home-page""#)
-            && home.contains(r#"data-testid="made-for-you""#)
+            && home.contains(r#"data-testid="home-hero""#)
+            && home.contains(r#"data-testid="home-library-radio""#)
+            && home.contains(r#"data-testid="home-continue-listening""#)
+            && home.contains(r#"data-testid="home-recently-added""#)
+            && home.contains(r#"data-testid="home-made-for-you""#)
+            && home.contains(r#"data-testid="home-recommended""#)
             && home.contains("Made For You"),
         "{home}"
     );
