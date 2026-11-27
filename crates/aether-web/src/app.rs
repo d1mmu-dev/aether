@@ -138,6 +138,7 @@ pub fn render() -> DomNode {
                 Route::Mix { id } => pages::mixes::mix_page(&ctx, id),
                 Route::Album { id } => pages::album::render(&ctx, id),
                 Route::Artist { id } => pages::artist::render(&ctx, id),
+                Route::Changelog => pages::changelog::render(&ctx.prefs, &ctx.client),
                 Route::NotFound => pages::not_found(&ctx.prefs),
             }
         }))

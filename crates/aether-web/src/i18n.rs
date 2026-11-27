@@ -1197,6 +1197,27 @@ catalogue! {
     IdentFieldArtistMbids => ("Artist MBIDs", "MBID wykonawców"),
     IdentFieldRecordingMbid => ("Recording MBID", "MBID nagrania"),
     IdentFieldReleaseTrackMbid => ("Release track MBID", "MBID utworu wydania"),
+    // changelog
+    ChangelogTitle => ("Changelog", "Dziennik zmian"),
+    ChangelogIntro => (
+        "Every release, newest first. Notes stay, requests stay, until the server can see they're done.",
+        "Każde wydanie, od najnowszego. Notatki i prośby zostają, dopóki serwer nie zobaczy, że zostały wykonane.",
+    ),
+    ChangelogLoading => ("Loading the changelog…", "Wczytywanie dziennika zmian…"),
+    ChangelogLoadFailed => ("Couldn't load the changelog.", "Nie udało się wczytać dziennika zmian."),
+    ChangelogEmpty => ("No releases yet", "Brak wydań"),
+    ChangelogEmptyText => (
+        "Release notes will appear here with the first release.",
+        "Informacje o wydaniach pojawią się tu wraz z pierwszym wydaniem.",
+    ),
+    ChangelogStillOpen => ("Still open", "Wciąż otwarte"),
+    ChangelogOpenHint => (
+        "Things a release asked of you that are not done yet. They close themselves when they truly happen.",
+        "Rzeczy, o które prosiło wydanie, a które nie zostały jeszcze zrobione. Zamkną się same, gdy naprawdę się wydarzą.",
+    ),
+    ChangelogStateOpen => ("Open", "Otwarte"),
+    ChangelogStateDone => ("Done", "Gotowe"),
+    ChangelogUnanswered => ("You haven't answered. It stays off.", "Brak odpowiedzi. Pozostaje wyłączone."),
 }
 
 impl Msg {
@@ -1236,6 +1257,129 @@ impl UiError {
 }
 
 // ---- messages with arguments (whole sentences per language) -----------------------------------------------
+
+/// The version chip's and the phone menu's label (upstream `What's new in v1.12.3`).
+pub fn whats_new_in(locale: Locale, version: &str) -> String {
+    match locale {
+        Locale::En => format!("What's new in v{version}"),
+        Locale::Pl => format!("Co nowego w v{version}"),
+    }
+}
+
+/// The "still open" heading.
+pub fn changelog_open_heading(locale: Locale, n: usize) -> String {
+    let n = n as u64;
+    match (locale, pl_plural(n)) {
+        (Locale::En, _) if n == 1 => "One thing is still open".to_owned(),
+        (Locale::En, _) => format!("{n} things are still open"),
+        (Locale::Pl, PlPlural::One) => "Jedna rzecz jest wciąż otwarta".to_owned(),
+        (Locale::Pl, PlPlural::Few) => format!("{n} rzeczy są wciąż otwarte"),
+        (Locale::Pl, PlPlural::Many) => format!("{n} rzeczy jest wciąż otwartych"),
+    }
+}
+
+/// Which release an open item comes from (`· from 1.11`).
+pub fn changelog_from(locale: Locale, short_version: &str) -> String {
+    match locale {
+        Locale::En => format!("· from {short_version}"),
+        Locale::Pl => format!("· z wersji {short_version}"),
+    }
+}
+
+/// The heading of a release's note; the author's name as received.
+pub fn changelog_note_from(locale: Locale, from: &str) -> String {
+    match locale {
+        Locale::En => format!("A note from {from}"),
+        Locale::Pl => format!("Notatka od: {from}"),
+    }
+}
+
+/// A choice's recorded answer: said by the listener, or the default recorded when the window was closed.
+pub fn changelog_said(locale: Locale, enabled: bool, explicit: bool) -> String {
+    match (locale, explicit, enabled) {
+        (Locale::En, true, true) => "You said on",
+        (Locale::En, true, false) => "You said off",
+        (Locale::En, false, true) => "On, unanswered",
+        (Locale::En, false, false) => "Off, unanswered",
+        (Locale::Pl, true, true) => "Twój wybór: włączone",
+        (Locale::Pl, true, false) => "Twój wybór: wyłączone",
+        (Locale::Pl, false, true) => "Włączone, bez odpowiedzi",
+        (Locale::Pl, false, false) => "Wyłączone, bez odpowiedzi",
+    }
+    .to_owned()
+}
+
+/// A release's date line: `YYYY-MM-DD` as a long date (anything else as received), plus "not read yet" for the
+/// newest release the listener has not closed.
+pub fn changelog_date_line(locale: Locale, date: &str, unread: bool) -> String {
+    let date = long_date(locale, date).unwrap_or_else(|| date.to_owned());
+    match (unread, locale) {
+        (false, _) => date,
+        (true, Locale::En) => format!("{date} · you haven't read it yet"),
+        (true, Locale::Pl) => format!("{date} · jeszcze nieprzeczytane"),
+    }
+}
+
+/// A strict `YYYY-MM-DD` calendar date as `November 1, 2026` / `1 listopada 2026`.
+fn long_date(locale: Locale, date: &str) -> Option<String> {
+    const EN: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    const PL: [&str; 12] = [
+        "stycznia",
+        "lutego",
+        "marca",
+        "kwietnia",
+        "maja",
+        "czerwca",
+        "lipca",
+        "sierpnia",
+        "września",
+        "października",
+        "listopada",
+        "grudnia",
+    ];
+    let digits = |s: &str, len: usize| -> Option<u32> {
+        (s.len() == len && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse().ok())
+            .flatten()
+    };
+    let mut parts = date.split('-');
+    let (year, month, day) = (
+        digits(parts.next()?, 4)?,
+        digits(parts.next()?, 2)?,
+        digits(parts.next()?, 2)?,
+    );
+    if parts.next().is_some() || !(1..=12).contains(&month) {
+        return None;
+    }
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=days).contains(&day) {
+        return None;
+    }
+    let m = (month - 1) as usize;
+    Some(match locale {
+        Locale::En => format!("{} {day}, {year}", EN[m]),
+        Locale::Pl => format!("{day} {} {year}", PL[m]),
+    })
+}
 
 /// The signed-in Soulseek account as slskd reports it (D-306).
 pub fn network_signed_in_as(locale: Locale, name: &str) -> String {
@@ -2555,6 +2699,107 @@ mod tests {
         );
         assert_eq!(album_facts(Locale::En, Some(2004), 0, 120), "2004");
         assert_eq!(album_facts(Locale::En, None, 0, 0), "");
+    }
+
+    #[test]
+    fn changelog_sentences() {
+        assert_eq!(whats_new_in(Locale::En, "0.3.0"), "What's new in v0.3.0");
+        assert_eq!(whats_new_in(Locale::Pl, "0.3.0"), "Co nowego w v0.3.0");
+        assert_eq!(
+            changelog_open_heading(Locale::En, 1),
+            "One thing is still open"
+        );
+        assert_eq!(
+            changelog_open_heading(Locale::En, 3),
+            "3 things are still open"
+        );
+        assert_eq!(
+            changelog_open_heading(Locale::Pl, 1),
+            "Jedna rzecz jest wciąż otwarta"
+        );
+        assert_eq!(
+            changelog_open_heading(Locale::Pl, 3),
+            "3 rzeczy są wciąż otwarte"
+        );
+        assert_eq!(
+            changelog_open_heading(Locale::Pl, 5),
+            "5 rzeczy jest wciąż otwartych"
+        );
+        assert_eq!(
+            changelog_open_heading(Locale::Pl, 12),
+            "12 rzeczy jest wciąż otwartych"
+        );
+        assert_eq!(
+            changelog_open_heading(Locale::Pl, 22),
+            "22 rzeczy są wciąż otwarte"
+        );
+        assert_eq!(changelog_from(Locale::En, "1.11"), "· from 1.11");
+        assert_eq!(changelog_from(Locale::Pl, "1.11"), "· z wersji 1.11");
+        let name = "Zażółć <b>";
+        for l in Locale::ALL {
+            assert!(changelog_note_from(l, name).contains(name));
+        }
+        assert_eq!(changelog_note_from(Locale::En, "Ala"), "A note from Ala");
+        assert_eq!(changelog_note_from(Locale::Pl, "Ala"), "Notatka od: Ala");
+        assert_eq!(changelog_said(Locale::En, true, true), "You said on");
+        assert_eq!(changelog_said(Locale::En, false, true), "You said off");
+        assert_eq!(changelog_said(Locale::En, false, false), "Off, unanswered");
+        assert_eq!(
+            changelog_said(Locale::Pl, true, true),
+            "Twój wybór: włączone"
+        );
+        assert_eq!(
+            changelog_said(Locale::Pl, false, false),
+            "Wyłączone, bez odpowiedzi"
+        );
+    }
+
+    #[test]
+    fn release_dates_read_as_long_dates_in_each_language() {
+        assert_eq!(
+            changelog_date_line(Locale::En, "2026-11-01", false),
+            "November 1, 2026"
+        );
+        assert_eq!(
+            changelog_date_line(Locale::Pl, "2026-11-01", false),
+            "1 listopada 2026"
+        );
+        assert_eq!(
+            changelog_date_line(Locale::En, "2026-01-31", false),
+            "January 31, 2026"
+        );
+        assert_eq!(
+            changelog_date_line(Locale::Pl, "2026-05-03", false),
+            "3 maja 2026"
+        );
+        assert_eq!(
+            changelog_date_line(Locale::En, "2026-11-01", true),
+            "November 1, 2026 · you haven't read it yet"
+        );
+        assert_eq!(
+            changelog_date_line(Locale::Pl, "2026-11-01", true),
+            "1 listopada 2026 · jeszcze nieprzeczytane"
+        );
+        // Anything that is not a real `YYYY-MM-DD` is shown as received.
+        for odd in [
+            "2026-13-01",
+            "2026-02-30",
+            "2026-11",
+            "soon",
+            "",
+            "2026-11-01T00:00:00Z",
+            "+2026-11-01",
+        ] {
+            assert_eq!(changelog_date_line(Locale::En, odd, false), odd, "{odd:?}");
+        }
+        assert_eq!(
+            changelog_date_line(Locale::En, "2024-02-29", false),
+            "February 29, 2024"
+        );
+        assert_eq!(
+            changelog_date_line(Locale::En, "2025-02-29", false),
+            "2025-02-29"
+        );
     }
 
     #[test]

@@ -79,6 +79,9 @@ pub enum Route {
     Artist {
         id: String,
     },
+    /// `/changelog`: every release, newest first (upstream `app/changelog/page.tsx`). Its fragment
+    /// (`/changelog#<version>`) is a deep link the page reads itself.
+    Changelog,
     NotFound,
 }
 
@@ -138,6 +141,7 @@ impl Route {
             "/podcasts" => Route::Podcasts,
             "/radio" => Route::Radio,
             "/stats" => Route::Stats,
+            "/changelog" => Route::Changelog,
             "/soulseek" => Route::Soulseek,
             "/identification" => param("album")
                 .map_or(Route::NotFound, |album| Route::Identification { album }),
@@ -228,6 +232,7 @@ impl fmt::Display for Route {
             Route::Mix { id } => write!(f, "/mix?id={id}"),
             Route::Album { id } => write!(f, "/album?id={id}"),
             Route::Artist { id } => write!(f, "/artist?id={id}"),
+            Route::Changelog => f.write_str("/changelog"),
             Route::NotFound => f.write_str("/404"),
         }
     }
@@ -492,6 +497,25 @@ mod tests {
             "/artist?id=zażółć",
             "/artists",
         ] {
+            assert_eq!(Route::new(url), Route::NotFound, "{url}");
+        }
+    }
+
+    #[test]
+    fn changelog_is_a_guarded_page_whose_fragment_stays_in_the_page() {
+        for url in [
+            "/changelog",
+            "/changelog/",
+            "/changelog#1.11.0",
+            "/changelog?x=1",
+        ] {
+            assert_eq!(Route::new(url), Route::Changelog, "{url}");
+        }
+        assert_eq!(Route::Changelog.to_string(), "/changelog");
+        assert_eq!(Route::from(Route::Changelog.to_string()), Route::Changelog);
+        assert_eq!(Route::Changelog.page(), Route::Changelog);
+        assert!(Route::Changelog.requires_auth());
+        for url in ["/changelogs", "/changelog/1.11.0", "/whats-new"] {
             assert_eq!(Route::new(url), Route::NotFound, "{url}");
         }
     }

@@ -16,3 +16,4 @@ pub mod soulseek_network;
 pub mod stats;
 pub mod system_settings;
 pub mod vibe;
+pub mod whats_new;
