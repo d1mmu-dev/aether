@@ -29,13 +29,12 @@ pub fn aether_mark(size: u32, class: &'static str) -> DomNode {
     dom! { <span role="img" aria-label={PRODUCT_NAME} class={class} style={style}></span> }
 }
 
-/// The collection item is lit on the artists, albums and tracks pages, on `/` (the artists with the mixes above
-/// them) and on a mix's page (upstream `NAV.collection.match` includes `/mix`).
+/// The collection item is lit on the artists, albums and tracks pages and on a mix's page (upstream
+/// `NAV.collection.match` includes `/mix`).
 fn is_collection(route: &Route) -> bool {
     matches!(
         route,
-        Route::Home
-            | Route::Artists
+        Route::Artists
             | Route::Albums { .. }
             | Route::Tracks { .. }
             | Route::Album { .. }
@@ -124,7 +123,7 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
             <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-(--z-panel) focus:px-4 focus:py-2 focus:bg-white focus:text-black focus:rounded-lg focus:font-medium">{ctx.prefs.text(Msg::SkipToContent)}</a>
             {ctx.player.audio_view()}
             {top_bar_desktop(ctx, route.clone())}
-            {top_bar_mobile(ctx)}
+            {top_bar_mobile(ctx, route.clone())}
             {drawer(ctx)}
             <div class="flex-1 flex gap-2 p-2 pt-0 overflow-hidden tablet:contents">
                 {sidebar(ctx, route.clone())}
@@ -147,6 +146,25 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
 }
 
 // ---- top bars ---------------------------------------------------------------------------------------------
+
+/// The round Home button beside the search field (upstream `TopBar`): white while on `/`. `compact` is the
+/// phone/tablet bar's smaller button.
+fn home_link_class(route: &Route, compact: bool) -> &'static str {
+    match (*route == Route::Home, compact) {
+        (true, true) => {
+            "w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 mr-2 bg-white text-black"
+        }
+        (true, false) => {
+            "w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 bg-white text-black"
+        }
+        (false, true) => {
+            "w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 mr-2 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white"
+        }
+        (false, false) => {
+            "w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white hover:scale-105"
+        }
+    }
+}
 
 fn siblings(
     data: &aether_api_types::profiles::ProfilesResponse,
@@ -332,7 +350,7 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                 {version_chip(&ctx.prefs)}
             </div>
             <div class="flex-1 flex items-center justify-center gap-3 max-w-3xl mx-auto">
-                <a class="w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white hover:scale-105"
+                <a class={route.map(|r| home_link_class(&r, false).to_owned())} data-testid="top-bar-home"
                     aria-label={ctx.prefs.text(Msg::Home)} title={ctx.prefs.text(Msg::Home)} href={Route::Home.to_string()}>
                     {icon("house", "w-6 h-6")}
                 </a>
@@ -359,7 +377,7 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>) -> DomNode {
     }
 }
 
-fn top_bar_mobile(ctx: &Ctx) -> DomNode {
+fn top_bar_mobile(ctx: &Ctx, route: Computed<Route>) -> DomNode {
     let on_input = bind!(ctx, |v: String| on_search_input(&ctx, v));
     let on_submit = bind!(ctx, || on_search_submit(&ctx));
     let open_menu = bind!(ctx, |_| ctx.menu_open.set(true));
@@ -369,7 +387,7 @@ fn top_bar_mobile(ctx: &Ctx) -> DomNode {
                 aria-label={ctx.prefs.text(Msg::OpenMenu)} on_click={open_menu}>
                 {icon("menu", "w-5 h-5")}
             </button>
-            <a class="w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 mr-2 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white"
+            <a class={route.map(|r| home_link_class(&r, true).to_owned())} data-testid="top-bar-home-compact"
                 aria-label={ctx.prefs.text(Msg::Home)} title={ctx.prefs.text(Msg::Home)} href={Route::Home.to_string()}>
                 {icon("house", "w-5 h-5")}
             </a>
@@ -881,6 +899,58 @@ fn drawer(ctx: &Ctx) -> DomNode {
                 </div>
             }
         }))
+}
+
+#[cfg(test)]
+mod nav_tests {
+    use super::{home_link_class, is_collection};
+    use crate::route::Route;
+
+    const ID: &str = "00000000-0000-0000-0000-000000000001";
+
+    /// Upstream `NAV.home.match` is `["/"]` and `isCurrentNav` never treats `/` as a prefix.
+    #[test]
+    fn the_home_button_is_lit_only_on_home() {
+        for compact in [false, true] {
+            assert!(home_link_class(&Route::Home, compact).contains("bg-white text-black"));
+            for other in [
+                Route::Artists,
+                Route::Album { id: ID.into() },
+                Route::Mix { id: "m".into() },
+                Route::Search,
+                Route::Changelog,
+            ] {
+                let class = home_link_class(&other, compact);
+                assert!(!class.contains("bg-white"), "{other} {class}");
+                assert!(class.contains("bg-[var(--bg-primary)]"), "{other} {class}");
+            }
+        }
+    }
+
+    /// Upstream `NAV.collection.match`: `/collection`, `/library`, `/album`, `/artist`, `/mix` and pages beneath
+    /// them, never `/`.
+    #[test]
+    fn collection_is_lit_on_its_pages_and_not_on_home() {
+        assert!(!is_collection(&Route::Home));
+        for route in [
+            Route::Artists,
+            Route::Albums { artist: None },
+            Route::Tracks { album: None },
+            Route::Album { id: ID.into() },
+            Route::Artist { id: ID.into() },
+            Route::Mix { id: "m".into() },
+        ] {
+            assert!(is_collection(&route), "{route}");
+        }
+        for route in [
+            Route::Search,
+            Route::Radio,
+            Route::Changelog,
+            Route::Playlists,
+        ] {
+            assert!(!is_collection(&route), "{route}");
+        }
+    }
 }
 
 #[cfg(test)]
