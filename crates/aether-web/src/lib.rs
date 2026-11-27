@@ -18,6 +18,8 @@ mod player;
 mod position;
 mod prefs;
 mod quality;
+mod queue_edit;
+mod queue_panel;
 mod route;
 mod shell;
 mod station;

@@ -977,11 +977,16 @@ catalogue! {
     MoodNone => ("No single mood", "Bez jednego nastroju"),
     // shell: skip link, queue panel, phone drawer
     SkipToContent => ("Skip to main content", "Przejdź do głównej treści"),
-    QueueEyebrow => ("Queue", "Kolejka"),
-    QueueEmpty => (
-        "Start listening to see what's playing here",
-        "Zacznij słuchać, aby zobaczyć tu, co gra",
+    QueueEyebrow => ("Up next", "Następne"),
+    QueueEmpty => ("The queue is empty", "Kolejka jest pusta"),
+    NothingUpNext => (
+        "Nothing up next: add songs, or play an album",
+        "Nic więcej w kolejce: dodaj utwory albo odtwórz album",
     ),
+    ClearQueue => ("Clear queue", "Wyczyść kolejkę"),
+    ClearQueueQuestion => ("Clear the queue?", "Wyczyścić kolejkę?"),
+    ShowQueue => ("Show queue", "Pokaż kolejkę"),
+    CloseQueue => ("Close queue", "Zamknij kolejkę"),
     CollapsePanel => ("Collapse panel", "Zwiń panel"),
     QuickLinks => ("Quick Links", "Na skróty"),
     DrawerActions => ("Actions", "Działania"),
@@ -1549,6 +1554,50 @@ pub fn added_to_queue(locale: Locale, title: &str) -> String {
     match locale {
         Locale::En => format!("Added “{title}” to the queue"),
         Locale::Pl => format!("Dodano „{title}” do kolejki"),
+    }
+}
+
+/// The queue panel's header: "N tracks in the queue".
+pub fn queue_count(locale: Locale, n: usize) -> String {
+    let tracks = track_count(locale, n as i64);
+    match locale {
+        Locale::En => format!("{tracks} in the queue"),
+        Locale::Pl => format!("{tracks} w kolejce"),
+    }
+}
+
+/// What clearing the queue removes (the confirm dialog's message).
+pub fn clear_queue_message(locale: Locale, n: usize) -> String {
+    match (locale, n) {
+        (Locale::En, 1) => "This removes the only track from the queue.".to_owned(),
+        (Locale::En, _) => format!("This removes all {n} tracks from the queue."),
+        (Locale::Pl, 1) => "Spowoduje to usunięcie jedynego utworu z kolejki.".to_owned(),
+        (Locale::Pl, _) => format!("Spowoduje to usunięcie wszystkich {n} utworów z kolejki."),
+    }
+}
+
+/// A queue row's control labels; the title is shown as tagged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueAction {
+    Play,
+    Pause,
+    MoveUp,
+    MoveDown,
+    Remove,
+}
+
+pub fn queue_action(locale: Locale, action: QueueAction, title: &str) -> String {
+    match (locale, action) {
+        (Locale::En, QueueAction::Play) => format!("Play {title}"),
+        (Locale::En, QueueAction::Pause) => format!("Pause {title}"),
+        (Locale::En, QueueAction::MoveUp) => format!("Move {title} up"),
+        (Locale::En, QueueAction::MoveDown) => format!("Move {title} down"),
+        (Locale::En, QueueAction::Remove) => format!("Remove {title} from the queue"),
+        (Locale::Pl, QueueAction::Play) => format!("Odtwórz {title}"),
+        (Locale::Pl, QueueAction::Pause) => format!("Wstrzymaj {title}"),
+        (Locale::Pl, QueueAction::MoveUp) => format!("Przenieś {title} wyżej"),
+        (Locale::Pl, QueueAction::MoveDown) => format!("Przenieś {title} niżej"),
+        (Locale::Pl, QueueAction::Remove) => format!("Usuń {title} z kolejki"),
     }
 }
 
@@ -2580,6 +2629,11 @@ mod tests {
                 scan_failed(l, arg),
                 added_to_queue(l, arg),
                 sleep_timer_left(l, arg),
+                queue_action(l, QueueAction::Play, arg),
+                queue_action(l, QueueAction::Pause, arg),
+                queue_action(l, QueueAction::MoveUp, arg),
+                queue_action(l, QueueAction::MoveDown, arg),
+                queue_action(l, QueueAction::Remove, arg),
             ] {
                 assert!(text.contains(arg), "{text}");
                 assert!(text.len() > arg.len() + 3, "{text}");
@@ -2588,6 +2642,27 @@ mod tests {
         assert_eq!(listening_as(Locale::Pl, "Ala"), "Słuchasz jako Ala");
         assert_eq!(added_to_queue(Locale::Pl, "X"), "Dodano „X” do kolejki");
         assert_eq!(added_to_queue(Locale::En, "X"), "Added “X” to the queue");
+        assert_eq!(
+            queue_action(Locale::En, QueueAction::Remove, "Song"),
+            "Remove Song from the queue"
+        );
+    }
+
+    #[test]
+    fn the_queue_header_and_clear_dialog_count_tracks() {
+        assert_eq!(queue_count(Locale::En, 1), "1 track in the queue");
+        assert_eq!(queue_count(Locale::En, 3), "3 tracks in the queue");
+        assert_eq!(queue_count(Locale::Pl, 3), "3 utwory w kolejce");
+        assert_eq!(queue_count(Locale::Pl, 5), "5 utworów w kolejce");
+        assert_eq!(
+            clear_queue_message(Locale::En, 1),
+            "This removes the only track from the queue."
+        );
+        assert_eq!(
+            clear_queue_message(Locale::En, 4),
+            "This removes all 4 tracks from the queue."
+        );
+        assert!(clear_queue_message(Locale::Pl, 4).contains('4'));
     }
 
     #[test]

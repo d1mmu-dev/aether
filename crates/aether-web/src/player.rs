@@ -29,6 +29,7 @@ use crate::i18n::{self, Locale, Msg};
 use crate::icons::icon;
 use crate::position;
 use crate::quality::{self, NowQuality};
+use crate::queue_edit;
 use crate::route::Route;
 use crate::station::{StationSession, is_last_in_play_order, trigger_key};
 use crate::ui::{cover_url, flag, format_time, rows_box};
@@ -302,6 +303,9 @@ struct Inner {
     /// The quality of the current `<audio>` generation, for the bars (D316).
     quality: Value<NowQuality>,
     stream_info: RefCell<StreamInfoFetch>,
+    /// Where "add to queue" inserts next, and the playing index it was set for (upstream `upNextInsertRef`):
+    /// right after the playing track, advancing with each add, restarting when the playing track changes.
+    up_next_at: Cell<(usize, usize)>,
 }
 
 /// Desired transport state and readiness belong to different transitions: a
@@ -373,6 +377,7 @@ impl Player {
             queue_ended: Cell::new(false),
             quality: Value::new(NowQuality::default()),
             stream_info: RefCell::new(stream_info),
+            up_next_at: Cell::new((0, 0)),
         }))
     }
 
@@ -1045,26 +1050,97 @@ impl Player {
         Computed::from(move |ctx| (queue.get(ctx), index.get(ctx)))
     }
 
+    /// Whether playback runs (reactive).
+    pub fn playing(&self) -> Computed<bool> {
+        self.0.playing.to_computed()
+    }
+
     /// `(current track id, playing)` for highlighting rows.
     pub fn now_playing(&self) -> Computed<(Option<String>, bool)> {
         let (current, playing) = (self.current(), self.0.playing.clone());
         Computed::from(move |ctx| (current.get(ctx).map(|i| i.id), playing.get(ctx)))
     }
 
-    /// Appends to the queue; starts playing when nothing is queued.
+    /// Upstream "add to queue": inserts after the playing track (after earlier adds while it plays); starts
+    /// playing when nothing is queued.
     pub fn enqueue(&self, item: QueueItem) {
         let mut queue = Self::read(&self.0.queue);
         if queue.is_empty() {
             self.play_queue(vec![item], 0);
             return;
         }
-        queue.push(item);
+        let index = Self::read(&self.0.index);
+        let next = queue_edit::insert(&mut queue, self.up_next_cursor(index), item);
+        self.0.up_next_at.set((index, next));
         self.0.queue.set(queue);
         self.persist();
     }
 
+    /// The insert cursor for the playing `index`: never before the entry after it, reset once it changed.
+    fn up_next_cursor(&self, index: usize) -> usize {
+        match self.0.up_next_at.get() {
+            (for_index, cursor) if for_index == index => cursor.max(index + 1),
+            _ => index + 1,
+        }
+    }
+
     pub fn jump_to(&self, index: usize) {
         self.go_to(index);
+    }
+
+    /// Removes an entry from the queue. The playing one is not offered (as upstream's panel), so it stays.
+    pub fn remove_from_queue(&self, index: usize) {
+        let mut queue = Self::read(&self.0.queue);
+        let current = Self::read(&self.0.index);
+        if index == current {
+            return;
+        }
+        let cursor = self.up_next_cursor(current);
+        let Some(edit) = queue_edit::remove(&mut queue, current, cursor, index) else {
+            return;
+        };
+        self.0.up_next_at.set((edit.current, edit.cursor));
+        vertigo::transaction(|_| {
+            self.0.queue.set(queue);
+            self.0.index.set(edit.current);
+        });
+        // The same entry plays on; a shifted index must not count as its end.
+        if self.0.ended_handled.get() == Some(current) {
+            self.0.ended_handled.set(Some(edit.current));
+        }
+        self.persist();
+    }
+
+    /// Moves an upcoming entry up or down by one; what already played and the playing entry stay put.
+    pub fn move_queue_item(&self, index: usize, up: bool) {
+        let mut queue = Self::read(&self.0.queue);
+        if queue_edit::move_upcoming(&mut queue, Self::read(&self.0.index), index, up) {
+            self.0.queue.set(queue);
+            self.persist();
+        }
+    }
+
+    /// Empties the queue (upstream `clearQueue`): the station ends, playback stops and the saved state is
+    /// cleared on the server, so a reload does not bring the queue back.
+    pub fn clear_queue(&self) {
+        self.end_station();
+        self.pause();
+        self.0.queue_ended.set(false);
+        self.0.pending_seek.set(None);
+        self.0.ended_handled.set(None);
+        vertigo::transaction(|_| {
+            self.0.queue.set(Vec::new());
+            self.0.index.set(0);
+            self.0.position.set(0.0);
+            self.0.duration.set(0.0);
+        });
+        let client = self.0.client.clone();
+        get_driver().spawn(async move {
+            // Best effort, like the save.
+            let _ = client
+                .delete::<serde_json::Value>("/api/playback-state")
+                .await;
+        });
     }
 
     /// `0..=100`.
@@ -1206,7 +1282,7 @@ impl Player {
         })
     }
 
-    fn cover(&self, item: &QueueItem, size: u32) -> Option<String> {
+    pub fn cover(&self, item: &QueueItem, size: u32) -> Option<String> {
         let art = item.album.as_ref()?.cover_art.clone()?;
         let token = self.0.session.current_token();
         if art.starts_with("http") {
@@ -1561,7 +1637,8 @@ impl Player {
     }
 
     /// The phone / tablet mini player: floats above the bottom navigation, only while a track is loaded.
-    pub fn mobile_mini(&self, locale: Computed<Locale>) -> DomNode {
+    /// `queue` draws the button that opens the queue sheet (the shell owns the sheet).
+    pub fn mobile_mini(&self, locale: Computed<Locale>, queue: Rc<dyn Fn() -> DomNode>) -> DomNode {
         let controls_label = locale.map(|l| Msg::PlaybackControls.text(l).to_owned());
         let me = self.clone();
         let progress = {
@@ -1577,7 +1654,7 @@ impl Player {
             })
         };
         let play_label = play_label(&self.0.playing, &locale);
-        self.current().render_value(bind!(me, progress, play_label, controls_label, locale, |item: Option<QueueItem>| {
+        self.current().render_value(bind!(me, progress, play_label, controls_label, locale, queue, |item: Option<QueueItem>| {
             let play_icon = me.0.playing.render_value(|playing| {
                 if playing {
                     icon("pause", "w-5 h-5")
@@ -1615,6 +1692,7 @@ impl Player {
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-1.5 flex-shrink-0" role="group" aria-label={controls_label.clone()}>
+                                        {queue()}
                                         <button class="w-10 h-10 rounded-full flex items-center justify-center transition bg-brand text-black hover:scale-105"
                                             aria-label={play_label.clone()} title={play_label.clone()} on_click={bind!(me, |_| me.toggle())}>
                                             {play_icon}
@@ -2301,5 +2379,105 @@ mod tests {
             item.album.unwrap().id,
             tracks.tracks[0].album_id.to_string()
         );
+    }
+
+    #[test]
+    fn add_to_queue_goes_right_after_the_playing_track_in_order() {
+        let p = player();
+        p.play_queue(vec![plain_item("a"), plain_item("b")], 0);
+        p.enqueue(plain_item("x"));
+        p.enqueue(plain_item("y"));
+        assert_eq!(ids(&p), ["a", "x", "y", "b"]);
+        assert_eq!(Player::read(&p.0.index), 0);
+    }
+
+    #[test]
+    fn the_insert_cursor_restarts_after_the_playing_track_changes() {
+        let p = player();
+        p.play_queue(vec![plain_item("a"), plain_item("b"), plain_item("c")], 0);
+        p.enqueue(plain_item("x"));
+        p.jump_to(2);
+        p.enqueue(plain_item("y"));
+        assert_eq!(ids(&p), ["a", "x", "b", "y", "c"]);
+    }
+
+    #[test]
+    fn add_to_an_empty_queue_starts_playing_it() {
+        let p = player();
+        p.enqueue(plain_item("x"));
+        assert_eq!(ids(&p), ["x"]);
+        assert!(p.0.intent.get().wants_play);
+    }
+
+    #[test]
+    fn removing_an_upcoming_track_keeps_the_playing_one_and_the_cursor_follows() {
+        let p = player();
+        p.play_queue(vec![plain_item("a"), plain_item("b"), plain_item("c")], 0);
+        p.enqueue(plain_item("x"));
+        p.remove_from_queue(1);
+        assert_eq!(ids(&p), ["a", "b", "c"]);
+        p.enqueue(plain_item("y"));
+        assert_eq!(ids(&p), ["a", "y", "b", "c"]);
+        assert_eq!(p.current_item().map(|i| i.id).as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn removing_a_played_track_keeps_the_same_track_playing() {
+        let p = player();
+        p.play_queue(vec![plain_item("a"), plain_item("b"), plain_item("c")], 2);
+        p.remove_from_queue(0);
+        assert_eq!(ids(&p), ["b", "c"]);
+        assert_eq!(Player::read(&p.0.index), 1);
+        assert_eq!(p.current_item().map(|i| i.id).as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn the_playing_track_is_not_removed_from_the_panel() {
+        let p = player();
+        p.play_queue(vec![plain_item("a"), plain_item("b")], 1);
+        p.remove_from_queue(1);
+        assert_eq!(ids(&p), ["a", "b"]);
+    }
+
+    #[test]
+    fn moving_an_upcoming_track_keeps_the_playing_one() {
+        let p = player();
+        p.play_queue(
+            vec![
+                plain_item("a"),
+                plain_item("b"),
+                plain_item("c"),
+                plain_item("d"),
+            ],
+            1,
+        );
+        p.move_queue_item(3, true);
+        assert_eq!(ids(&p), ["a", "b", "d", "c"]);
+        p.move_queue_item(2, true);
+        assert_eq!(
+            ids(&p),
+            ["a", "b", "d", "c"],
+            "never above the playing track"
+        );
+        p.move_queue_item(2, false);
+        assert_eq!(ids(&p), ["a", "b", "c", "d"]);
+        assert_eq!(Player::read(&p.0.index), 1);
+    }
+
+    #[test]
+    fn clearing_the_queue_stops_playback_and_ends_the_station() {
+        let p = player();
+        p.play_station(
+            vec![plain_item("a"), plain_item("b")],
+            fetch_from(vec![], Rc::new(Cell::new(0))),
+            false,
+        );
+        p.clear_queue();
+        assert!(ids(&p).is_empty());
+        assert!(p.current_item().is_none());
+        assert!(!Player::read(&p.0.station_live));
+        assert!(p.0.station.borrow().is_none());
+        assert!(!Player::read(&p.0.playing));
+        assert!(!p.0.intent.get().wants_play);
     }
 }

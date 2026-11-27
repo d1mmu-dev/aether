@@ -7,7 +7,6 @@
 use std::rc::Rc;
 
 use aether_api_types::library::{ScanStarted, ScanStatus};
-use aether_api_types::playback_state::QueueItem;
 use aether_api_types::playlists::PlaylistListEntry;
 use vertigo::{Computed, DomNode, Reactive, Resource, Value, bind, dom, get_driver};
 
@@ -111,6 +110,9 @@ fn route_of(ctx: &Ctx) -> Computed<Route> {
 pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
     let route = route_of(ctx);
     let panel_open = Value::new(false);
+    // The phone / tablet queue sheet, and the clear-queue dialog both queue views open.
+    let sheet_open = Value::new(false);
+    let clearing = Value::new(false);
     // What's new is read once per signed-in frame; the page behind its window is inert while it shows.
     let wn = WhatsNew::default();
     wn.start(ctx);
@@ -143,12 +145,14 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
                     </div>
                     <div class="tablet:h-full">{page}</div>
                 </main>
-                {side_panel(ctx, panel_open)}
+                {side_panel(ctx, panel_open, clearing.clone())}
             </div>
             {ctx.player.desktop_bar(vibe_button(ctx), ctx.prefs.locale.to_computed())}
-            {ctx.player.mobile_mini(ctx.prefs.locale.to_computed())}
+            {ctx.player.mobile_mini(ctx.prefs.locale.to_computed(), queue_button(ctx, sheet_open.clone()))}
             {bottom_nav(&ctx.prefs, route)}
+            {queue_sheet(ctx, sheet_open, clearing.clone())}
             </div>
+            {crate::queue_panel::clear_dialog(ctx, clearing)}
             {whats_new::gate(&ctx.prefs, &wn, &actions)}
             {toast}
         </div>
@@ -624,8 +628,15 @@ fn playlist_link(
 
 // ---- side panel (queue) --------------------------------------------------------------------------------------
 
-/// The legacy activity rail: collapsed to a 48px strip with a chevron; opened it lists the play queue.
-fn side_panel(ctx: &Ctx, open: Value<bool>) -> DomNode {
+/// The number of entries after the playing one, for the panel's "up next" heading.
+fn up_next_count(ctx: &Ctx) -> Computed<String> {
+    ctx.player
+        .queue_state()
+        .map(|(items, current)| crate::queue_edit::up_next(items.len(), current).to_string())
+}
+
+/// The legacy activity rail: collapsed to a 48px strip with a chevron; opened it shows the up-next queue.
+fn side_panel(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
     let toggle = bind!(open, |_| open.change(|o| *o = !*o));
     let wrapper_style = open.map(|o| format!("width: {}px;", if o { 380 } else { 48 }));
     let panel_style = open.map(|o| {
@@ -642,67 +653,103 @@ fn side_panel(ctx: &Ctx, open: Value<bool>) -> DomNode {
         }
         .to_owned()
     });
-    let player = ctx.player.clone();
-    let prefs = ctx.prefs.clone();
-    let list = player
-        .queue_state()
-        .render_value(bind!(player, prefs, |(items, current): (Vec<QueueItem>, usize)| {
-            if items.is_empty() {
-                return dom! {
-                    <div class="flex-1 flex flex-col items-center justify-center px-6 text-center">
-                        {icon("music", "w-10 h-10 text-[var(--text-muted)] mb-4")}
-                        <p class="text-sm text-[var(--text-muted)]">{prefs.text(Msg::QueueEmpty)}</p>
-                    </div>
-                };
-            }
-            let rows: Vec<DomNode> = items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| {
-                    let title = item.title.clone();
-                    let artist = item
-                        .artist
-                        .as_ref()
-                        .map(|a| a.name.clone())
-                        .unwrap_or_default();
-                    let class = if i == current {
-                        "w-full text-left px-4 py-2.5 border-l-2 border-brand bg-brand/10"
-                    } else {
-                        "w-full text-left px-4 py-2.5 border-l-2 border-transparent hover:bg-white/5"
-                    };
-                    let jump = bind!(player, |_| player.jump_to(i));
-                    dom! {
-                        <button class={class} on_click={jump}>
-                            <div class="text-sm font-semibold text-white truncate">{title}</div>
-                            <div class="t-meta truncate">{artist}</div>
-                        </button>
-                    }
-                })
-                .collect();
-            dom! { <div class="flex-1 overflow-y-auto">{..rows}</div> }
-        }));
+    let expanded = open.map(|o| o.to_string());
+    let hidden = flag(open.map(|o| !o));
     dom! {
         <div class="shrink-0 h-full relative z-(--z-raised) tablet:hidden" style={wrapper_style}>
             <div id="activity-panel" class="absolute inset-y-0 right-0 w-[380px] bg-[var(--bg-primary)] flex flex-col overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.25,1,0.5,1)] rounded-lg" style={panel_style}>
                 <button class="absolute left-0 top-0 bottom-0 w-12 flex items-center justify-center cursor-pointer hover:bg-[var(--bg-tertiary)] transition-colors duration-200 z-(--z-raised)"
-                    title={ctx.prefs.text(Msg::OpenPanel)} aria-label={ctx.prefs.text(Msg::ToggleQueuePanel)} on_click={toggle.clone()}>
+                    title={ctx.prefs.text(Msg::OpenPanel)} aria-label={ctx.prefs.text(Msg::ToggleQueuePanel)} aria-expanded={expanded} aria-controls="activity-panel-body" on_click={toggle.clone()}>
                     {icon("chevron-left", "w-5 h-5 text-[var(--text-muted)]")}
                 </button>
-                <div class={body_class}>
+                <div id="activity-panel-body" class={body_class} inert={hidden}>
                     <div class="flex items-center justify-between px-4 py-3 border-b border-white/5">
                         <div class="flex items-center gap-2">
                             <div class="w-1.5 h-1.5 bg-brand rounded-full"></div>
                             <span class="t-eyebrow">{ctx.prefs.text(Msg::QueueEyebrow)}</span>
+                            <span class="t-meta tabular-nums" data-testid="queue-up-next-count">{up_next_count(ctx)}</span>
                         </div>
-                        <button class="p-1 hover:bg-white/10 transition-colors duration-200" title={ctx.prefs.text(Msg::CollapsePanel)} on_click={toggle}>
+                        <button class="p-1 hover:bg-white/10 transition-colors duration-200" title={ctx.prefs.text(Msg::CollapsePanel)} aria-label={ctx.prefs.text(Msg::CollapsePanel)} on_click={toggle}>
                             {icon("chevron-right", "w-4 h-4 text-[var(--text-muted)]")}
                         </button>
                     </div>
-                    <div class="flex-1 flex flex-col overflow-hidden">{list}</div>
+                    {crate::queue_panel::queue_view(ctx, "desk", clearing)}
                 </div>
             </div>
         </div>
     }
+}
+
+/// The phone / tablet queue: a bottom sheet opened from the mini player.
+fn queue_sheet(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
+    let view = bind!(ctx, open, clearing, |shown: bool| {
+        if !shown {
+            return dom! { <span class="hidden" /> };
+        }
+        let close = bind!(open, |_| {
+            open.set(false);
+        });
+        let on_key = bind!(open, |event: vertigo::KeyDownEvent| {
+            if event.key == "Escape" {
+                open.set(false);
+                return true;
+            }
+            false
+        });
+        if get_driver().is_browser() {
+            get_driver().spawn(async {
+                get_driver().next_paint().await;
+                get_driver()
+                    .dom_access()
+                    .root("window")
+                    .call(
+                        "eval",
+                        vec![vertigo::JsJson::String(
+                            "document.getElementById(\"queue-sheet-close\")?.focus()".to_owned(),
+                        )],
+                    )
+                    .exec();
+            });
+        }
+        dom! {
+            <div class="fixed inset-0 z-(--z-panel) min-[1025px]:hidden" on_key_down={on_key}>
+                <div class="absolute inset-0 bg-black/70" on_click={close.clone()}></div>
+                <div id="queue-sheet" role="dialog" aria-modal="true" aria-label={ctx.prefs.text(Msg::QueueEyebrow)}
+                    class="absolute inset-x-0 bottom-0 top-[15vh] rounded-t-2xl bg-[var(--bg-primary)] border-t border-white/10 flex flex-col overflow-hidden animate-panel-up"
+                    style="padding-bottom: env(safe-area-inset-bottom);">
+                    <div class="flex items-center justify-between px-4 py-3 border-b border-white/5">
+                        <div class="flex items-center gap-2">
+                            <div class="w-1.5 h-1.5 bg-brand rounded-full"></div>
+                            <span class="t-eyebrow">{ctx.prefs.text(Msg::QueueEyebrow)}</span>
+                            <span class="t-meta tabular-nums">{up_next_count(&ctx)}</span>
+                        </div>
+                        <button type="button" id="queue-sheet-close" data-testid="queue-sheet-close" class="w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors"
+                            aria-label={ctx.prefs.text(Msg::CloseQueue)} title={ctx.prefs.text(Msg::CloseQueue)} on_click={close}>
+                            {icon("x", "w-5 h-5 text-[var(--text-muted)]")}
+                        </button>
+                    </div>
+                    {crate::queue_panel::queue_view(&ctx, "phone", clearing.clone())}
+                </div>
+            </div>
+        }
+    });
+    open.to_computed().render_value(view)
+}
+
+/// The mini player's queue button (opens [`queue_sheet`]).
+fn queue_button(ctx: &Ctx, open: Value<bool>) -> Rc<dyn Fn() -> DomNode> {
+    let ctx = ctx.clone();
+    Rc::new(move || {
+        let show = bind!(open, |_| open.set(true));
+        let expanded = open.map(|o| o.to_string());
+        dom! {
+            <button type="button" data-testid="queue-open" aria-haspopup="dialog" aria-expanded={expanded}
+                class="w-10 h-10 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-white/10 transition"
+                aria-label={ctx.prefs.text(Msg::ShowQueue)} title={ctx.prefs.text(Msg::ShowQueue)} on_click={show}>
+                {icon("list-music", "w-5 h-5")}
+            </button>
+        }
+    })
 }
 
 // ---- phone / tablet: bottom navigation and drawer ---------------------------------------------------------

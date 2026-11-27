@@ -18,6 +18,10 @@
  * `max-[1024px]` compiles to `not all and (min-width:1024px)`, which is false at exactly 1024px. */
 @custom-variant tablet (@media (max-width: 1024px));
 
+/* A device whose pointer can hover (upstream `can-hover`): row actions show on hover or focus there, and stay
+ * visible on touch screens. */
+@custom-variant can-hover (@media (hover: hover));
+
 /* Screens where every row of height counts, such as a phone browser with its toolbars showing. */
 @custom-variant short (@media (max-height: 720px));
 
