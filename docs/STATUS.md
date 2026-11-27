@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Oryginalna pisownia (D-321):** interfejs nie zamienia już tekstu na małe litery; tytuły i nazwy są pokazywane tak jak w tagach. Prawdziwa przeglądarka 10/10.
+
 **Album do playlisty (D-320):** przycisk na stronie albumu dodaje cały album do wybranej playlisty; duplikaty są pomijane. Drobne poprawki stron albumu/artysty i ustawień podcastów. Prawdziwa przeglądarka 14/14.
 
 **Kraj rankingów podcastów per profil (D-319):** każdy profil wybiera własny kraj rankingów; bez wyboru obowiązuje domyślny kraj serwera (ustawia administrator). Migracja 0069. Przegląd 0C/0I, prawdziwa przeglądarka 19/19 (dwa profile, różne kraje).
