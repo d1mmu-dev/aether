@@ -28,6 +28,7 @@ use crate::carousel::{carousel, carousel_item};
 use crate::components::{Card, Kind, media_card_with_progress};
 use crate::i18n::{self, Msg};
 use crate::icons::icon;
+use crate::pages::home_cache::{CHART_STALE_MS, MIXES_STALE_MS, Plan, RECENT_STALE_MS, Slot};
 use crate::pages::identification::present::Fence;
 use crate::pages::mixes::{SMALL_BUTTON, mix_covers};
 use crate::pages::mood_mixer;
@@ -71,26 +72,42 @@ impl<T> PartialEq for Section<T> {
 }
 
 impl<T> Section<T> {
-    /// Upstream's `visible: loading || items.length > 0`: an answer with entries shows them, an empty one or an error
-    /// hides the section.
-    pub fn of(answer: Result<Vec<T>, ApiError>) -> Self {
-        match answer {
-            Ok(list) if !list.is_empty() => Section::Ready(Rc::new(list)),
-            _ => Section::Hidden,
+    /// A kept or fresh list: its cards, or nothing when it is empty (upstream `visible: loading || items.length > 0`;
+    /// a failed first answer hides the section too, see [`settle`]).
+    pub fn shown(list: Rc<Vec<T>>) -> Self {
+        if list.is_empty() {
+            Section::Hidden
+        } else {
+            Section::Ready(list)
         }
     }
 }
 
-/// Awaits `fetch` and shows its answer only while `ticket` is the section's newest request on a mounted page.
+/// Awaits `fetch` and shows its answer only while `ticket` is the section's newest request on a mounted page; an
+/// answer is handed to `keep` (the cache) too.
 pub async fn settle<T: 'static>(
     fence: Fence,
     ticket: u64,
     target: Value<Section<T>>,
     fetch: impl Future<Output = Result<Vec<T>, ApiError>>,
+    keep: impl FnOnce(Rc<Vec<T>>),
 ) {
     let answer = fetch.await;
-    if fence.current(ticket) {
-        target.set(Section::of(answer));
+    if !fence.current(ticket) {
+        return;
+    }
+    match answer {
+        Ok(list) => {
+            let list = Rc::new(list);
+            keep(list.clone());
+            target.set(Section::shown(list));
+        }
+        // Upstream keeps a query's data when a refetch fails: only a section with nothing shown hides.
+        Err(_) => {
+            if !matches!(vertigo::transaction(|c| target.get(c)), Section::Ready(_)) {
+                target.set(Section::Hidden);
+            }
+        }
     }
 }
 
@@ -386,13 +403,61 @@ fn podcast_cards(ctx: &Ctx, list: &[DiscoveryItem]) -> Vec<DomNode> {
 fn start<T: 'static>(
     fence: &Fence,
     state: &Value<Section<T>>,
+    slot: &Slot<T>,
     fetch: impl Future<Output = Result<Vec<T>, ApiError>> + 'static,
 ) {
     if !get_driver().is_browser() {
         return;
     }
     let ticket = fence.begin();
-    get_driver().spawn(settle(fence.clone(), ticket, state.clone(), fetch));
+    let slot = slot.clone();
+    get_driver().spawn(settle(
+        fence.clone(),
+        ticket,
+        state.clone(),
+        fetch,
+        move |list| slot.store(list, now_ms()),
+    ));
+}
+
+/// The browser's clock (ms since the epoch); 0 while the server renders.
+fn now_ms() -> u64 {
+    if get_driver().is_browser() {
+        get_driver().utc_now()
+    } else {
+        0
+    }
+}
+
+/// What a section starts as for a visit's cache plan, and whether it asks the server.
+pub fn opening<T>(plan: Plan<T>) -> (Section<T>, bool) {
+    match plan {
+        Plan::Fetch => (Section::Loading, true),
+        Plan::Show(list) => (Section::shown(list), false),
+        Plan::ShowAndFetch(list) => (Section::shown(list), true),
+    }
+}
+
+/// A section for this visit: its kept answer when there is one, and its request when the cache says so (upstream's
+/// stale time, D-323).
+fn cached<T: 'static, F>(
+    fence: &Fence,
+    slot: &Slot<T>,
+    stale_ms: u64,
+    fetch: impl FnOnce() -> F,
+) -> Value<Section<T>>
+where
+    F: Future<Output = Result<Vec<T>, ApiError>> + 'static,
+{
+    if !get_driver().is_browser() {
+        return Value::new(Section::Loading);
+    }
+    let (initial, ask) = opening(slot.visit(now_ms(), stale_ms));
+    let state = Value::new(initial);
+    if ask {
+        start(fence, &state, slot, fetch());
+    }
+    state
 }
 
 fn hero(ctx: &Ctx) -> DomNode {
@@ -546,7 +611,7 @@ fn mix_cards(ctx: &Ctx, list: &[Mix]) -> Vec<DomNode> {
 
 fn load_mixes(ctx: &Ctx, fence: &Fence, state: &Value<Section<Mix>>) {
     let client = ctx.client.clone();
-    start(fence, state, async move {
+    start(fence, state, &ctx.home.mixes, async move {
         mixes::mixes(&client, &browser_time_zone()).await
     });
 }
@@ -556,9 +621,11 @@ fn load_mixes(ctx: &Ctx, fence: &Fence, state: &Value<Section<Mix>>) {
 /// reload of the row never closes it).
 fn made_for_you(ctx: &Ctx, alive: &Rc<Cell<bool>>) -> (DomNode, DomNode) {
     let fence = Fence::new(alive.clone());
-    let state: Value<Section<Mix>> = Value::new(Section::Loading);
+    let client = ctx.client.clone();
+    let state = cached(&fence, &ctx.home.mixes, MIXES_STALE_MS, || async move {
+        mixes::mixes(&client, &browser_time_zone()).await
+    });
     let refreshing = Value::new(false);
-    load_mixes(ctx, &fence, &state);
     let mixer_open = Value::new(false);
     let reload: Rc<dyn Fn()> = Rc::new(bind!(ctx, fence, state, || load_mixes(
         &ctx, &fence, &state
@@ -583,7 +650,11 @@ fn made_for_you(ctx: &Ctx, alive: &Rc<Cell<bool>>) -> (DomNode, DomNode) {
                 return;
             }
             match answer {
-                Ok(Refreshed::Listed(list)) => state.set(Section::of(Ok(list))),
+                Ok(Refreshed::Listed(list)) => {
+                    let list = Rc::new(list);
+                    ctx.home.mixes.store(list.clone(), now_ms());
+                    state.set(Section::shown(list));
+                }
                 Ok(Refreshed::Kept) => {}
                 Err(_) => ctx.notify(ctx.prefs.now(Msg::MixesRefreshFailed)),
             }
@@ -680,28 +751,32 @@ fn simple_head(
 pub fn render(ctx: &Ctx) -> DomNode {
     let alive = Rc::new(Cell::new(true));
 
-    let listened: Value<Section<ListenedItem>> = Value::new(Section::Loading);
-    let added: Value<Section<Artist>> = Value::new(Section::Loading);
-    let recommended: Value<Section<RecommendedArtist>> = Value::new(Section::Loading);
-    let podcasts: Value<Section<DiscoveryItem>> = Value::new(Section::Loading);
-    {
-        let client = ctx.client.clone();
-        start(&Fence::new(alive.clone()), &listened, async move {
-            home::recently_listened(&client).await
-        });
-        let client = ctx.client.clone();
-        start(&Fence::new(alive.clone()), &added, async move {
-            home::recently_added(&client).await
-        });
-        let client = ctx.client.clone();
-        start(&Fence::new(alive.clone()), &recommended, async move {
-            home::for_you(&client).await
-        });
-        let client = ctx.client.clone();
-        start(&Fence::new(alive.clone()), &podcasts, async move {
-            home::popular_podcasts(&client).await
-        });
-    }
+    let fence = || Fence::new(alive.clone());
+    let client = ctx.client.clone();
+    let listened = cached(
+        &fence(),
+        &ctx.home.listened,
+        RECENT_STALE_MS,
+        || async move { home::recently_listened(&client).await },
+    );
+    let client = ctx.client.clone();
+    let added = cached(&fence(), &ctx.home.added, RECENT_STALE_MS, || async move {
+        home::recently_added(&client).await
+    });
+    let client = ctx.client.clone();
+    let recommended = cached(
+        &fence(),
+        &ctx.home.recommended,
+        MIXES_STALE_MS,
+        || async move { home::for_you(&client).await },
+    );
+    let client = ctx.client.clone();
+    let podcasts = cached(
+        &fence(),
+        &ctx.home.podcasts,
+        CHART_STALE_MS,
+        || async move { home::popular_podcasts(&client).await },
+    );
 
     let radio = library_radio(ctx, &alive);
     let listened = row_section(
@@ -762,8 +837,11 @@ pub fn render(ctx: &Ctx) -> DomNode {
     let root = DomElement::new("div")
         .attr_static("class", "min-h-screen")
         .attr_static("data-testid", "home-page");
-    let gone = alive.clone();
-    root.append_drop_resource(DropResource::new(move || gone.set(false)));
+    let (gone, kept) = (alive.clone(), ctx.home.clone());
+    root.append_drop_resource(DropResource::new(move || {
+        gone.set(false);
+        kept.leave(now_ms());
+    }));
     let root = root.child(hero(ctx)).child(dom! {
         <div class="section-stack relative page-shell page-end pt-2">
             {radio}
@@ -801,10 +879,9 @@ mod tests {
     }
 
     #[test]
-    fn a_section_hides_when_its_answer_failed_or_was_empty() {
-        assert_eq!(Section::<u8>::of(Err(err())), Section::Hidden);
-        assert_eq!(Section::<u8>::of(Ok(vec![])), Section::Hidden);
-        match Section::of(Ok(vec![1_u8, 2])) {
+    fn a_section_hides_when_its_answer_was_empty() {
+        assert_eq!(Section::<u8>::shown(Rc::new(vec![])), Section::Hidden);
+        match Section::shown(Rc::new(vec![1_u8, 2])) {
             Section::Ready(list) => assert_eq!(*list, vec![1, 2]),
             other => panic!("{other:?}"),
         }
@@ -822,12 +899,14 @@ mod tests {
             new,
             target.clone(),
             std::future::ready(Ok(vec![2])),
+            |_| {},
         ));
         run(settle(
             fence.clone(),
             old,
             target.clone(),
             std::future::ready(Ok(vec![1])),
+            |_| {},
         ));
         match vertigo::transaction(|c| target.get(c)) {
             Section::Ready(list) => assert_eq!(*list, vec![2]),
@@ -840,11 +919,73 @@ mod tests {
             last,
             target.clone(),
             std::future::ready(Err(err())),
+            |_| {},
         ));
         assert!(matches!(
             vertigo::transaction(|c| target.get(c)),
             Section::Ready(_)
         ));
+    }
+
+    #[test]
+    fn a_failed_background_answer_keeps_what_is_shown_and_answers_are_kept() {
+        let fence = Fence::new(Rc::new(Cell::new(true)));
+        let shown = Rc::new(vec![1_u8]);
+        let target = Value::new(Section::Ready(shown.clone()));
+        let ticket = fence.begin();
+        run(settle(
+            fence.clone(),
+            ticket,
+            target.clone(),
+            std::future::ready(Err(err())),
+            |_| panic!("an error is not kept"),
+        ));
+        assert_eq!(
+            vertigo::transaction(|c| target.get(c)),
+            Section::Ready(shown)
+        );
+
+        let kept = std::cell::RefCell::new(None);
+        let ticket = fence.begin();
+        run(settle(
+            fence.clone(),
+            ticket,
+            target.clone(),
+            std::future::ready(Ok(vec![3])),
+            |list| *kept.borrow_mut() = Some((*list).clone()),
+        ));
+        assert_eq!(*kept.borrow(), Some(vec![3]));
+
+        // A first load that fails still hides the section.
+        let first: Value<Section<u8>> = Value::new(Section::Loading);
+        let ticket = fence.begin();
+        run(settle(
+            fence,
+            ticket,
+            first.clone(),
+            std::future::ready(Err(err())),
+            |_| {},
+        ));
+        assert_eq!(vertigo::transaction(|c| first.get(c)), Section::Hidden);
+    }
+
+    #[test]
+    fn a_visit_opens_from_the_cache_and_asks_only_when_stale_or_empty() {
+        let (state, ask) = opening::<u8>(Plan::Fetch);
+        assert_eq!((state, ask), (Section::Loading, true));
+        let kept = Rc::new(vec![4_u8]);
+        assert_eq!(
+            opening(Plan::Show(kept.clone())),
+            (Section::Ready(kept.clone()), false)
+        );
+        assert_eq!(
+            opening(Plan::ShowAndFetch(kept.clone())),
+            (Section::Ready(kept), true)
+        );
+        assert_eq!(
+            opening::<u8>(Plan::Show(Rc::new(vec![]))),
+            (Section::Hidden, false)
+        );
     }
 
     #[test]

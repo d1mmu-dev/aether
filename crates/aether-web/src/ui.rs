@@ -59,6 +59,8 @@ pub struct Ctx {
     pub toast: Value<Option<(u32, String)>>,
     /// The vibe page's map and map loader, kept across visits.
     pub vibe: crate::pages::vibe::Shared,
+    /// Home's sections as they last answered, kept across visits (upstream's query cache).
+    pub home: crate::pages::home_cache::Shared,
     /// Interface language and theme (device-level in this slice).
     pub prefs: crate::prefs::Prefs,
 }

@@ -6,6 +6,7 @@ pub mod artist;
 pub mod artists;
 pub mod changelog;
 pub mod home;
+pub mod home_cache;
 pub mod identification;
 pub mod library_detail;
 pub mod login;

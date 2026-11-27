@@ -46,6 +46,7 @@ pub fn render() -> DomNode {
         menu_open: Value::new(false),
         toast: Value::new(None),
         vibe: Default::default(),
+        home: Default::default(),
         prefs: Prefs::new(Rc::new(BrowserStorage), Prefs::browser_tag()),
     };
 
