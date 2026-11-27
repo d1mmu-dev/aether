@@ -697,39 +697,55 @@ fn up_next_count(ctx: &Ctx) -> Computed<String> {
 
 /// The legacy activity rail: collapsed to a 48px strip with a chevron; opened it shows the up-next queue.
 fn side_panel(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
-    let toggle = bind!(open, |_| open.change(|o| *o = !*o));
-    let wrapper_style = open.map(|o| format!("width: {}px;", if o { 380 } else { 48 }));
-    let panel_style = open.map(|o| {
-        format!(
-            "transform: translateX({}px); will-change: transform;",
-            if o { 0 } else { 332 }
-        )
+    let toggle = bind!(open, |_| {
+        let now_open = vertigo::transaction(|c| !open.get(c));
+        open.set(now_open);
+        // Focus follows the panel (upstream): the hidden handle and the inert content never keep it.
+        focus_without_scroll(if now_open {
+            "activity-panel-collapse"
+        } else {
+            "activity-panel-handle"
+        });
     });
+    // Upstream `UnifiedPanel`: the frame and the box share one width, the box grows from the frame's right edge
+    // and clips its content, so the collapsed queue never hangs past the screen as scrollable overflow (scrolling
+    // it into view would slide the page and leave the rows under the strip).
+    let width_style = open.map(|o| format!("width: {}px;", if o { 380 } else { 48 }));
+    let handle_class = open.map(|o| {
+        let base = "absolute left-0 top-0 bottom-0 w-12 flex items-center justify-center cursor-pointer hover:bg-[var(--bg-tertiary)] transition-colors duration-200 z-(--z-raised)";
+        if o {
+            format!("{base} pointer-events-none opacity-0")
+        } else {
+            base.to_owned()
+        }
+    });
+    let handle_tabindex = open.map(|o| o.then(|| "-1".to_owned()));
+    let handle_hidden = flag(open.to_computed());
     let body_class = open.map(|o| {
         if o {
-            "flex flex-col h-full transition-opacity duration-300 opacity-100"
+            "absolute inset-y-0 left-0 flex flex-col transition-opacity duration-300 opacity-100"
         } else {
-            "flex flex-col h-full transition-opacity duration-300 opacity-0 pointer-events-none"
+            "absolute inset-y-0 left-0 flex flex-col transition-opacity duration-300 opacity-0 pointer-events-none"
         }
         .to_owned()
     });
     let expanded = open.map(|o| o.to_string());
     let hidden = flag(open.map(|o| !o));
     dom! {
-        <div class="shrink-0 h-full relative z-(--z-raised) tablet:hidden" style={wrapper_style}>
-            <div id="activity-panel" class="absolute inset-y-0 right-0 w-[380px] bg-[var(--bg-primary)] flex flex-col overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.25,1,0.5,1)] rounded-lg" style={panel_style}>
-                <button class="absolute left-0 top-0 bottom-0 w-12 flex items-center justify-center cursor-pointer hover:bg-[var(--bg-tertiary)] transition-colors duration-200 z-(--z-raised)"
+        <div class="shrink-0 h-full relative z-(--z-raised) transition-[width] duration-300 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none tablet:hidden" style={width_style.clone()}>
+            <div id="activity-panel" class="absolute inset-y-0 right-0 bg-[var(--bg-primary)] overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none rounded-lg" style={width_style}>
+                <button type="button" id="activity-panel-handle" class={handle_class} tabindex={handle_tabindex} aria-hidden={handle_hidden}
                     title={ctx.prefs.text(Msg::OpenPanel)} aria-label={ctx.prefs.text(Msg::ToggleQueuePanel)} aria-expanded={expanded} aria-controls="activity-panel-body" on_click={toggle.clone()}>
                     {icon("chevron-left", "w-5 h-5 text-[var(--text-muted)]")}
                 </button>
-                <div id="activity-panel-body" class={body_class} inert={hidden}>
+                <div id="activity-panel-body" class={body_class} style="width: 380px;" inert={hidden}>
                     <div class="flex items-center justify-between px-4 py-3 border-b border-white/5">
                         <div class="flex items-center gap-2">
                             <div class="w-1.5 h-1.5 bg-brand rounded-full"></div>
                             <span class="t-eyebrow">{ctx.prefs.text(Msg::QueueEyebrow)}</span>
                             <span class="t-meta tabular-nums" data-testid="queue-up-next-count">{up_next_count(ctx)}</span>
                         </div>
-                        <button class="p-1 hover:bg-white/10 transition-colors duration-200" title={ctx.prefs.text(Msg::CollapsePanel)} aria-label={ctx.prefs.text(Msg::CollapsePanel)} on_click={toggle}>
+                        <button type="button" id="activity-panel-collapse" class="p-1 hover:bg-white/10 transition-colors duration-200" title={ctx.prefs.text(Msg::CollapsePanel)} aria-label={ctx.prefs.text(Msg::CollapsePanel)} on_click={toggle}>
                             {icon("chevron-right", "w-4 h-4 text-[var(--text-muted)]")}
                         </button>
                     </div>
@@ -738,6 +754,26 @@ fn side_panel(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
             </div>
         </div>
     }
+}
+
+/// Focuses `#id` once the change is drawn, without scrolling the clipped page row sideways to reveal it.
+fn focus_without_scroll(id: &'static str) {
+    if !get_driver().is_browser() {
+        return;
+    }
+    get_driver().spawn(async move {
+        get_driver().next_paint().await;
+        get_driver()
+            .dom_access()
+            .root("window")
+            .call(
+                "eval",
+                vec![vertigo::JsJson::String(format!(
+                    "document.getElementById(\"{id}\")?.focus({{preventScroll: true}})"
+                ))],
+            )
+            .exec();
+    });
 }
 
 /// The phone / tablet queue: a bottom sheet opened from the mini player.
@@ -1158,5 +1194,95 @@ mod profile_tests {
         let siblings = super::siblings(&data);
         assert_eq!(siblings.len(), 1);
         assert_eq!(siblings[0].name, "Main");
+    }
+}
+
+#[cfg(test)]
+mod side_panel_tests {
+    use std::rc::Rc;
+
+    use vertigo::dev::inspect::{DomDebugFragment, DomDebugNode, log_start};
+    use vertigo::{DomElement, Value};
+
+    use crate::api::client::ApiClient;
+    use crate::auth::{MemoryStorage, Session};
+    use crate::player::Player;
+    use crate::prefs::Prefs;
+    use crate::ui::{Ctx, Refine};
+
+    fn ctx() -> Ctx {
+        let session = Session::new(Rc::new(MemoryStorage::default()));
+        let client = ApiClient::new(session.token(), || {});
+        let player = Player::new(client.clone(), session.clone());
+        Ctx {
+            client,
+            session,
+            router: vertigo::router::Router::new_history_router(),
+            player,
+            refresh: Value::new(0),
+            playlists_rev: Value::new(0),
+            profiles_rev: Value::new(0),
+            query: Value::new(String::new()),
+            refine: Value::new(Refine::default()),
+            refine_open: Value::new(false),
+            menu_open: Value::new(false),
+            toast: Value::new(None),
+            vibe: Default::default(),
+            home: Default::default(),
+            prefs: Prefs::new(Rc::new(MemoryStorage::default()), None),
+        }
+    }
+
+    fn draw(open: bool) -> DomDebugFragment {
+        let ctx = ctx();
+        log_start();
+        let node = DomElement::new("div").child(super::side_panel(
+            &ctx,
+            Value::new(open),
+            Value::new(false),
+        ));
+        let f = DomDebugFragment::from_log();
+        drop(node);
+        f
+    }
+
+    fn by_id<'a>(f: &'a DomDebugFragment, id: &str) -> &'a DomDebugNode {
+        f.map
+            .values()
+            .find(|n| n.attrs.get(&"id".into()).is_some_and(|v| v == id))
+            .unwrap_or_else(|| panic!("no #{id}"))
+    }
+
+    fn attr(n: &DomDebugNode, name: &'static str) -> String {
+        n.attrs.get(&name.into()).cloned().unwrap_or_default()
+    }
+
+    /// Upstream `UnifiedPanel`: the collapsed box is only as wide as its handle and clips what it holds, so the
+    /// hidden queue never hangs past the screen (where scrolling it into view slides the page and covers the
+    /// rows with the strip).
+    #[test]
+    fn the_collapsed_panel_clips_its_content_to_the_strip() {
+        let f = draw(false);
+        let panel = by_id(&f, "activity-panel");
+        assert!(attr(panel, "class").contains("overflow-hidden"));
+        let style = attr(panel, "style");
+        assert!(style.contains("width: 48px"), "{style}");
+        assert!(!style.contains("translateX"), "{style}");
+        let body = by_id(&f, "activity-panel-body");
+        assert!(attr(body, "style").contains("width: 380px"));
+        assert_eq!(attr(body, "inert"), "true");
+    }
+
+    /// Open, the handle steps aside (upstream hides it) so it never covers the queue rows' left edge.
+    #[test]
+    fn the_open_panel_handle_does_not_cover_the_rows() {
+        let f = draw(true);
+        let panel = by_id(&f, "activity-panel");
+        assert!(attr(panel, "style").contains("width: 380px"));
+        let handle = by_id(&f, "activity-panel-handle");
+        assert!(attr(handle, "class").contains("pointer-events-none"));
+        assert_eq!(attr(handle, "tabindex"), "-1");
+        assert_eq!(attr(handle, "aria-hidden"), "true");
+        assert!(attr(by_id(&f, "activity-panel-body"), "inert").is_empty());
     }
 }
