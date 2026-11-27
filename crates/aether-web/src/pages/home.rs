@@ -29,6 +29,7 @@ use crate::i18n::{self, Msg};
 use crate::icons::icon;
 use crate::pages::identification::present::Fence;
 use crate::pages::mixes::{SMALL_BUTTON, mix_covers};
+use crate::pages::mood_mixer;
 use crate::pages::podcasts::image_url;
 use crate::pages::radio::data::{RadioRow, build_radio_row, covers_from, merge_covers};
 use crate::pages::radio::{Covers, station_card};
@@ -529,17 +530,26 @@ fn mix_cards(ctx: &Ctx, list: &[Mix]) -> Vec<DomNode> {
         .collect()
 }
 
-/// Upstream "Made For You": shown while loading or with mixes; Refresh draws again and refetches the list.
-fn made_for_you(ctx: &Ctx, alive: &Rc<Cell<bool>>) -> DomNode {
+fn load_mixes(ctx: &Ctx, fence: &Fence, state: &Value<Section<Mix>>) {
+    let client = ctx.client.clone();
+    start(fence, state, async move {
+        mixes::mixes(&client, &browser_time_zone()).await
+    });
+}
+
+/// Upstream "Made For You": shown while loading or with mixes; Mood Mixer and Refresh in its header. Refresh draws
+/// again and refetches the list. Returns the section and the Mood Mixer dialog (kept outside the section, so a
+/// reload of the row never closes it).
+fn made_for_you(ctx: &Ctx, alive: &Rc<Cell<bool>>) -> (DomNode, DomNode) {
     let fence = Fence::new(alive.clone());
     let state: Value<Section<Mix>> = Value::new(Section::Loading);
     let refreshing = Value::new(false);
-    {
-        let client = ctx.client.clone();
-        start(&fence, &state, async move {
-            mixes::mixes(&client, &browser_time_zone()).await
-        });
-    }
+    load_mixes(ctx, &fence, &state);
+    let mixer_open = Value::new(false);
+    let reload: Rc<dyn Fn()> = Rc::new(bind!(ctx, fence, state, || load_mixes(
+        &ctx, &fence, &state
+    )));
+    let mixer = mood_mixer::dialog(ctx, &mixer_open, &Fence::new(alive.clone()), reload);
 
     let refresh = bind!(ctx, fence, state, refreshing, |_| {
         if vertigo::transaction(|c| refreshing.get(c)) || !get_driver().is_browser() {
@@ -584,6 +594,7 @@ fn made_for_you(ctx: &Ctx, alive: &Rc<Cell<bool>>) -> DomNode {
         refresh_label,
         refreshing,
         refresh_disabled,
+        mixer_open,
         || {
             let refresh_icon = refreshing.render_value(|busy| {
                 if busy {
@@ -597,6 +608,7 @@ fn made_for_you(ctx: &Ctx, alive: &Rc<Cell<bool>>) -> DomNode {
             });
             let action = dom! {
                 <span class="shrink-0 flex items-center gap-2">
+                    {mood_mixer::button(&ctx, &mixer_open)}
                     <button type="button" class={SMALL_BUTTON} aria-label={ctx.prefs.text(Msg::RefreshMixes)} disabled={refresh_disabled.clone()}
                         on_click={refresh.clone()}>
                         {refresh_icon}
@@ -613,7 +625,7 @@ fn made_for_you(ctx: &Ctx, alive: &Rc<Cell<bool>>) -> DomNode {
         }
     ));
     let ctx = ctx.clone();
-    state.render_value(move |s| {
+    let section = state.render_value(move |s| {
         let body = match s {
             Section::Hidden => return dom! { <span class="hidden" /> },
             Section::Loading => placeholder(&ctx),
@@ -625,7 +637,8 @@ fn made_for_you(ctx: &Ctx, alive: &Rc<Cell<bool>>) -> DomNode {
                 {body}
             </section>
         }
-    })
+    });
+    (section, mixer)
 }
 
 fn simple_head(
@@ -698,7 +711,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
         &added,
         |a, token| Some(artist_tile(a, token)),
     );
-    let mixes = made_for_you(ctx, &alive);
+    let (mixes, mixer) = made_for_you(ctx, &alive);
     let recommended = row_section(
         ctx,
         "home-recommended",
@@ -728,7 +741,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
             {recommended}
         </div>
     });
-    root.into()
+    root.child(mixer).into()
 }
 
 #[cfg(test)]

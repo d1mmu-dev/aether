@@ -10,6 +10,7 @@ pub mod identification;
 pub mod library_detail;
 pub mod login;
 pub mod mixes;
+pub mod mood_mixer;
 pub mod onboarding;
 pub mod playlists;
 pub mod podcasts;

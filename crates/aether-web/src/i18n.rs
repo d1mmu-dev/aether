@@ -117,6 +117,23 @@ catalogue! {
     ShowAll => ("Show all", "Pokaż wszystko"),
     RadioStations => ("Radio stations", "Stacje radiowe"),
     RadioRowRetry => ("Didn't load. Try again", "Nie wczytano. Spróbuj ponownie"),
+    // mood mixer
+    MoodMixer => ("Mood mixer", "Mikser nastrojów"),
+    PickYourVibe => ("Pick your vibe", "Wybierz klimat"),
+    MoodUpbeatHint => ("Bright & uplifting", "Jasny i podnoszący na duchu"),
+    MoodEnergeticHint => ("Lively & danceable", "Żywy i taneczny"),
+    MoodCalmHint => ("Relaxed & mellow", "Wyluzowany i łagodny"),
+    MoodMelancholicHint => ("Wistful & reflective", "Tęskny i refleksyjny"),
+    MoodIntenseHint => ("Heavy & powerful", "Ciężki i mocny"),
+    MoodsFromAnalysis => ("Moods are based on audio analysis of your library", "Nastroje wynikają z analizy dźwięku Twojej biblioteki"),
+    MoodPresetsFailed => ("Failed to load mood presets", "Nie udało się wczytać nastrojów"),
+    MoodNotEnough => (
+        "Not enough tracks for this mood. Analyse more music or choose a different mood.",
+        "Za mało utworów dla tego nastroju. Przeanalizuj więcej muzyki albo wybierz inny nastrój.",
+    ),
+    MoodMixFailed => ("Failed to generate mix", "Nie udało się utworzyć miksu"),
+    MoodMixNotSaved => ("This mix could not be saved", "Nie udało się zapisać tego miksu"),
+    MoodMixNoPlayable => ("None of its songs can be played.", "Żadnego z jego utworów nie da się odtworzyć."),
     // header
     Home => ("Home", "Strona główna"),
     SearchPlaceholder => ("What do you want to play?", "Czego chcesz posłuchać?"),
@@ -1735,6 +1752,40 @@ pub fn track_total(locale: Locale, n: i64) -> String {
         ("track", "tracks"),
         ("utwór", "utwory", "utworów"),
     )
+}
+
+/// A disabled mood's tooltip while songs still wait for analysis (upstream `Not analysed yet — N tracks still being
+/// analysed`, kept in its own case, D-321).
+pub fn mood_not_analysed(locale: Locale, pending: i64) -> String {
+    let tracks = track_total(locale, pending);
+    match locale {
+        Locale::En => format!("Not analysed yet — {tracks} still being analysed"),
+        Locale::Pl => format!("Jeszcze nie przeanalizowano — w analizie: {tracks}"),
+    }
+}
+
+/// A disabled mood's tooltip once analysis is done (upstream `Need at least 8 tracks (have N)`).
+pub fn mood_need_more(locale: Locale, have: i64) -> String {
+    let have = grouped(locale, have);
+    match locale {
+        Locale::En => format!("Need at least 8 tracks (have {have})"),
+        Locale::Pl => format!("Potrzeba co najmniej 8 utworów (jest {have})"),
+    }
+}
+
+/// The Mood Mixer's footnote while songs wait for analysis.
+pub fn mood_pending_note(locale: Locale, pending: i64) -> String {
+    let tracks = track_total(locale, pending);
+    match locale {
+        Locale::En => {
+            format!("Moods not analysed yet for {tracks} — mixes fill in as analysis finishes")
+        }
+        Locale::Pl => {
+            format!(
+                "Analiza nastrojów trwa (zostało: {tracks}) — miksy uzupełnią się po jej zakończeniu"
+            )
+        }
+    }
 }
 
 /// A mix page's "20 songs" (grouped digits).
