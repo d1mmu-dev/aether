@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Lista zmian (D-322):** ekran `/changelog` z wersjami i opisem zmian; wejście przez znacznik wersji i menu na telefonie. Katalog wydań Aether jest na razie pusty. Prawdziwa przeglądarka 12/12.
+
 **Oryginalna pisownia (D-321):** interfejs nie zamienia już tekstu na małe litery; tytuły i nazwy są pokazywane tak jak w tagach. Prawdziwa przeglądarka 10/10.
 
 **Album do playlisty (D-320):** przycisk na stronie albumu dodaje cały album do wybranej playlisty; duplikaty są pomijane. Drobne poprawki stron albumu/artysty i ustawień podcastów. Prawdziwa przeglądarka 14/14.
