@@ -1249,6 +1249,30 @@ catalogue! {
     ChangelogStateOpen => ("Open", "Otwarte"),
     ChangelogStateDone => ("Done", "Gotowe"),
     ChangelogUnanswered => ("You haven't answered. It stays off.", "Brak odpowiedzi. Pozostaje wyłączone."),
+    // the release window (upstream WhatsNewWindow)
+    WhatsNewInThisRelease => ("In this release", "W tym wydaniu"),
+    WhatsNewNeedsYou => ("Needs you", "Czeka na ciebie"),
+    WhatsNewWhatChanged => ("What changed", "Co się zmieniło"),
+    WhatsNewBeforeThis => ("Before this", "Wcześniej"),
+    WhatsNewFullHistory => (
+        "The full history lives at /changelog, newest first.",
+        "Pełna historia jest na stronie /changelog, od najnowszych.",
+    ),
+    WhatsNewPickOne => ("Pick anything from the list to read it.", "Wybierz cokolwiek z listy, aby to przeczytać."),
+    WhatsNewBack => ("What's new", "Co nowego"),
+    WhatsNewLeaves => ("What leaves your server: ", "Co opuszcza twój serwer: "),
+    WhatsNewTurnOn => ("Turn it on", "Włącz"),
+    WhatsNewNoThanks => ("No thanks", "Nie, dziękuję"),
+    WhatsNewStaysOff => ("If you don't answer, it stays off.", "Bez odpowiedzi pozostaje wyłączone."),
+    WhatsNewOn => ("On", "Włączone"),
+    WhatsNewOff => ("Off", "Wyłączone"),
+    WhatsNewSaveFailed => ("Couldn't save. Try again.", "Nie udało się zapisać. Spróbuj ponownie."),
+    WhatsNewStaysAsIs => ("Anything you don't answer stays as it is.", "Wszystko bez odpowiedzi zostaje bez zmian."),
+    WhatsNewEscHint => ("Press Esc to close.", "Naciśnij Esc, aby zamknąć."),
+    WhatsNewSaving => ("Saving…", "Zapisywanie…"),
+    WhatsNewDone => ("Done", "Gotowe"),
+    WhatsNewOpenFailed => ("Couldn't open what's new.", "Nie udało się otworzyć nowości."),
+    WhatsNewChoiceFailed => ("Couldn't save your choice.", "Nie udało się zapisać wyboru."),
 }
 
 impl Msg {
@@ -1294,6 +1318,68 @@ pub fn whats_new_in(locale: Locale, version: &str) -> String {
     match locale {
         Locale::En => format!("What's new in v{version}"),
         Locale::Pl => format!("Co nowego w v{version}"),
+    }
+}
+
+/// The version chip's open count (`· 2 open`): what releases asked that the server cannot see done yet.
+pub fn whats_new_open(locale: Locale, n: usize) -> String {
+    let n = n as u64;
+    match (locale, pl_plural(n)) {
+        (Locale::En, _) => format!("· {n} open"),
+        (Locale::Pl, PlPlural::One) => format!("· {n} otwarta"),
+        (Locale::Pl, PlPlural::Few) => format!("· {n} otwarte"),
+        (Locale::Pl, PlPlural::Many) => format!("· {n} otwartych"),
+    }
+}
+
+/// The version chip's accessible name (upstream `useVersionChip` label), with the update and open count it shows.
+pub fn whats_new_chip_label(
+    locale: Locale,
+    version: &str,
+    update: Option<&str>,
+    open: usize,
+) -> String {
+    let mut label = whats_new_in(locale, version);
+    if let Some(latest) = update {
+        label.push_str(&match locale {
+            Locale::En => format!(" — update available: v{latest}"),
+            Locale::Pl => format!(" — dostępna aktualizacja: v{latest}"),
+        });
+    }
+    if open > 0 {
+        let count = whats_new_open(locale, open);
+        label.push_str(" — ");
+        label.push_str(count.trim_start_matches("· "));
+    }
+    label
+}
+
+/// The version chip's tooltip: the update when there is one.
+pub fn whats_new_chip_title(locale: Locale, version: &str, update: Option<&str>) -> String {
+    match (locale, update) {
+        (Locale::En, Some(latest)) => format!("Update available: v{latest}"),
+        (Locale::Pl, Some(latest)) => format!("Dostępna aktualizacja: v{latest}"),
+        (_, None) => whats_new_in(locale, version),
+    }
+}
+
+/// The window's footer link to the decisions still open.
+pub fn whats_new_waiting(locale: Locale, n: usize, first_title: &str) -> String {
+    let n = n as u64;
+    match (locale, pl_plural(n)) {
+        (Locale::En, _) if n == 1 => format!("Needs you: {first_title}"),
+        (Locale::En, _) => format!("{n} things need you"),
+        (Locale::Pl, PlPlural::One) => format!("Czeka na ciebie: {first_title}"),
+        (Locale::Pl, PlPlural::Few) => format!("{n} rzeczy czekają na ciebie"),
+        (Locale::Pl, PlPlural::Many) => format!("{n} rzeczy czeka na ciebie"),
+    }
+}
+
+/// An older release's row: its note's author, as received.
+pub fn whats_new_older_note(locale: Locale, from: &str) -> String {
+    match locale {
+        Locale::En => format!(" — a note from {from}"),
+        Locale::Pl => format!(" — notatka od: {from}"),
     }
 }
 

@@ -25,6 +25,7 @@ mod style;
 mod theme;
 mod tracklist;
 mod ui;
+mod whats_new;
 
 use vertigo::{DomNode, main};
 

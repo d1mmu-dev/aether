@@ -19,6 +19,7 @@ use crate::prefs::Prefs;
 use crate::route::Route;
 use crate::style::BRAND_GRADIENT;
 use crate::ui::{Ctx, flag, flag_now};
+use crate::whats_new::{self, WhatsNew};
 
 /// Polls a scan job once a second for at most this many seconds.
 const SCAN_POLL_SECS: u32 = 600;
@@ -110,6 +111,12 @@ fn route_of(ctx: &Ctx) -> Computed<Route> {
 pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
     let route = route_of(ctx);
     let panel_open = Value::new(false);
+    // What's new is read once per signed-in frame; the page behind its window is inert while it shows.
+    let wn = WhatsNew::default();
+    wn.start(ctx);
+    let actions = wn.actions(ctx);
+    let open_whats_new: Rc<dyn Fn()> = Rc::new(bind!(ctx, wn, || wn.chip_click(&ctx)));
+    let inert = flag(wn.is_shown());
     let toast = ctx.toast.to_computed().render_value(|t| match t {
         Some((_, message)) => dom! {
             <div role="status" class="fixed top-20 right-4 z-(--z-dropdown) max-w-sm rounded-lg border border-white/10 bg-[var(--bg-hover)] px-4 py-3 text-sm text-white shadow-lg">
@@ -120,11 +127,12 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
     });
     dom! {
         <div class="h-screen bg-black overflow-hidden flex flex-col pt-16 tablet:pt-0">
+            <div class="contents" inert={inert}>
             <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-(--z-panel) focus:px-4 focus:py-2 focus:bg-white focus:text-black focus:rounded-lg focus:font-medium">{ctx.prefs.text(Msg::SkipToContent)}</a>
             {ctx.player.audio_view()}
-            {top_bar_desktop(ctx, route.clone())}
+            {top_bar_desktop(ctx, route.clone(), version_chip(&ctx.prefs, &wn, open_whats_new.clone()))}
             {top_bar_mobile(ctx, route.clone())}
-            {drawer(ctx)}
+            {drawer(ctx, &wn, open_whats_new)}
             <div class="flex-1 flex gap-2 p-2 pt-0 overflow-hidden tablet:contents">
                 {sidebar(ctx, route.clone())}
                 <main id="main-content" tabindex="-1"
@@ -140,6 +148,8 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
             {ctx.player.desktop_bar(vibe_button(ctx), ctx.prefs.locale.to_computed())}
             {ctx.player.mobile_mini(ctx.prefs.locale.to_computed())}
             {bottom_nav(&ctx.prefs, route)}
+            </div>
+            {whats_new::gate(&ctx.prefs, &wn, &actions)}
             {toast}
         </div>
     }
@@ -309,7 +319,7 @@ fn on_search_submit(ctx: &Ctx) {
     }
 }
 
-fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>) -> DomNode {
+fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>, version_chip: DomNode) -> DomNode {
     let scanning = Value::new(false);
     let admin = admin_session(ctx);
     let scan_disabled = Computed::from(bind!(scanning, admin, |c| {
@@ -347,7 +357,7 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                 <a class="flex items-center gap-2 group" href={Route::Home.to_string()}>
                     {aether_mark(32, "aether-mark inline-block shrink-0 group-hover:scale-105 transition-transform")}
                 </a>
-                {version_chip(&ctx.prefs)}
+                {version_chip}
             </div>
             <div class="flex-1 flex items-center justify-center gap-3 max-w-3xl mx-auto">
                 <a class={route.map(|r| home_link_class(&r, false).to_owned())} data-testid="top-bar-home"
@@ -784,42 +794,39 @@ fn bottom_nav(prefs: &crate::prefs::Prefs, route: Computed<Route>) -> DomNode {
     }
 }
 
-/// The version beside the logo (upstream `TopBar` version chip). Upstream opens the unread what's-new window
-/// first; aether-web has no window yet, so the chip always opens the permanent changelog.
-fn version_chip(prefs: &Prefs) -> DomNode {
-    let version = env!("CARGO_PKG_VERSION");
-    let label = prefs.format(move |l| crate::i18n::whats_new_in(l, version));
-    dom! {
-        <a href={Route::Changelog.to_string()} aria-label={label.clone()} title={label} data-testid="version-chip"
-            class="relative ml-2 px-1.5 py-0.5 text-micro font-medium text-brand/80 bg-brand/[0.06] rounded border border-brand/25 transition-colors hover:text-brand hover:bg-brand/10 hover:border-brand/50 focus-visible:outline-2 focus-visible:outline-brand">
-            {format!("v{version}")}
-        </a>
-    }
+/// The version beside the logo (upstream `TopBar` version chip): unread news opens the window, otherwise
+/// `/changelog`.
+fn version_chip(prefs: &Prefs, wn: &WhatsNew, open: Rc<dyn Fn()>) -> DomNode {
+    whats_new::chip(prefs, wn, open)
 }
 
-/// The phone menu's "What's new in vX" row above Sign out (upstream `MobileSidebar`).
-fn whats_new_entry(prefs: &Prefs, close: impl Fn(vertigo::ClickEvent) + 'static) -> DomNode {
-    let version = env!("CARGO_PKG_VERSION");
-    let label = prefs.format(move |l| crate::i18n::whats_new_in(l, version));
-    dom! {
-        <a href={Route::Changelog.to_string()} on_click={close} data-testid="drawer-whats-new"
-            class="w-full flex items-center gap-3 px-3 py-3 rounded-lg text-[var(--text-muted)] hover:text-white hover:bg-white/5 transition-colors duration-200">
-            <span class="relative text-sm">{label}</span>
-        </a>
-    }
+/// The phone menu's "What's new in vX" row above Sign out (upstream `MobileSidebar`): closes the menu first.
+fn whats_new_entry(
+    prefs: &Prefs,
+    wn: &WhatsNew,
+    close_menu: Value<bool>,
+    open: Rc<dyn Fn()>,
+) -> DomNode {
+    whats_new::menu_entry(
+        prefs,
+        wn,
+        Rc::new(move || {
+            close_menu.set(false);
+            open();
+        }),
+    )
 }
 
-fn drawer(ctx: &Ctx) -> DomNode {
+fn drawer(ctx: &Ctx, wn: &WhatsNew, open_whats_new: Rc<dyn Fn()>) -> DomNode {
     let scanning = Value::new(false);
     let admin = admin_session(ctx);
     ctx.menu_open
         .to_computed()
-        .render_value(bind!(ctx, scanning, admin, |open: bool| {
+        .render_value(bind!(ctx, scanning, admin, wn, open_whats_new, |open: bool| {
             if !open {
                 return dom! { <span /> };
             }
             let close = bind!(ctx, |_| ctx.menu_open.set(false));
-            let close_whats_new = close.clone();
             let scan = bind!(ctx, scanning, |_| {
                 ctx.menu_open.set(false);
                 start_scan(&ctx, scanning.clone());
@@ -889,7 +896,7 @@ fn drawer(ctx: &Ctx) -> DomNode {
                             </div>
                         </nav>
                         <div class="border-t border-white/[0.06] p-3">
-                            {whats_new_entry(&ctx.prefs, close_whats_new)}
+                            {whats_new_entry(&ctx.prefs, &wn, ctx.menu_open.clone(), open_whats_new.clone())}
                             <button class="w-full flex items-center gap-3 px-3 py-3 rounded-lg text-danger-light hover:brightness-125 hover:bg-danger/10 transition-colors duration-200" on_click={sign_out}>
                                 {icon("power", "w-5 h-5")}
                                 <span class="text-sm font-medium">{ctx.prefs.text(Msg::Logout)}</span>
@@ -962,6 +969,7 @@ mod whats_new_tests {
     use crate::auth::MemoryStorage;
     use crate::i18n::Locale;
     use crate::prefs::Prefs;
+    use crate::whats_new::WhatsNew;
 
     fn link(f: &DomDebugFragment) -> Vec<(String, Option<String>)> {
         f.map
@@ -980,35 +988,48 @@ mod whats_new_tests {
         f.map.values().filter_map(|n| n.text.clone()).collect()
     }
 
+    fn buttons(f: &DomDebugFragment, testid: &str) -> usize {
+        f.map
+            .values()
+            .filter(|n| {
+                n.name.as_str() == "button"
+                    && n.attrs
+                        .get(&"data-testid".into())
+                        .is_some_and(|v| v == testid)
+            })
+            .count()
+    }
+
+    /// Upstream's chip is a button: unread news opens the window, otherwise it goes to /changelog.
     #[test]
-    fn the_version_chip_opens_the_changelog() {
+    fn the_version_chip_asks_whats_new_instead_of_linking() {
         let prefs = Prefs::new(Rc::new(MemoryStorage::default()), None);
         log_start();
-        let node = super::version_chip(&prefs);
+        let node = super::version_chip(&prefs, &WhatsNew::default(), Rc::new(|| {}));
         let f = DomDebugFragment::from_log();
         drop(node);
         let version = env!("CARGO_PKG_VERSION");
-        assert_eq!(
-            link(&f),
-            vec![(
-                "/changelog".to_owned(),
-                Some(format!("What's new in v{version}"))
-            )]
-        );
+        assert!(link(&f).is_empty(), "{:?}", link(&f));
+        assert_eq!(buttons(&f, "version-chip"), 1);
         assert!(texts(&f).contains(&format!("v{version}")));
     }
 
     #[test]
-    fn the_phone_menu_says_whats_new_and_opens_the_changelog() {
+    fn the_phone_menu_entry_asks_whats_new_instead_of_linking() {
         let prefs = Prefs::new(Rc::new(MemoryStorage::default()), None);
         prefs.set_locale(Locale::Pl);
         log_start();
-        let node = super::whats_new_entry(&prefs, |_| {});
+        let node = super::whats_new_entry(
+            &prefs,
+            &WhatsNew::default(),
+            vertigo::Value::new(true),
+            Rc::new(|| {}),
+        );
         let f = DomDebugFragment::from_log();
         drop(node);
         let version = env!("CARGO_PKG_VERSION");
-        assert_eq!(link(&f).len(), 1);
-        assert_eq!(link(&f)[0].0, "/changelog");
+        assert!(link(&f).is_empty(), "{:?}", link(&f));
+        assert_eq!(buttons(&f, "drawer-whats-new"), 1);
         assert!(
             texts(&f).contains(&format!("Co nowego w v{version}")),
             "{:?}",
