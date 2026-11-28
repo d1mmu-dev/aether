@@ -24,13 +24,59 @@ fn token(ctx: &Ctx) -> Option<String> {
     ctx.session.current_token()
 }
 
+#[derive(Default)]
+struct RowTap {
+    previous: Option<u64>,
+}
+
+impl RowTap {
+    fn tap(&mut self, now: u64, pointer: bool, modified: bool) -> bool {
+        if !pointer || modified {
+            self.previous = None;
+            return false;
+        }
+        let paired = self
+            .previous
+            .take()
+            .is_some_and(|then| now.checked_sub(then).is_some_and(|elapsed| elapsed <= 300));
+        if !paired {
+            self.previous = Some(now);
+        }
+        paired
+    }
+}
+
+/// Each mounted row owns its tap pair; controls stop propagation before reaching it.
+fn row_play(
+    ctx: &Ctx,
+    tracks: &Rc<Vec<Track>>,
+    i: usize,
+) -> impl Fn(vertigo::ClickEvent) + 'static {
+    let taps = std::cell::RefCell::new(RowTap::default());
+    let play = play_from(ctx, tracks, i);
+    move |event| {
+        if taps.borrow_mut().tap(
+            get_driver().utc_now(),
+            event.position.is_some(),
+            event.alt_key || event.ctrl_key || event.shift_key || event.meta_key,
+        ) {
+            play(event);
+        }
+    }
+}
+
+fn stop_row_tap(event: vertigo::ClickEvent) {
+    event.stop_propagation();
+}
+
 fn play_from(
     ctx: &Ctx,
     tracks: &Rc<Vec<Track>>,
     i: usize,
 ) -> impl Fn(vertigo::ClickEvent) + 'static {
     let (ctx, tracks) = (ctx.clone(), tracks.clone());
-    move |_| {
+    move |event| {
+        event.stop_propagation();
         let queue = tracks.iter().map(queue_item).collect();
         ctx.player.play_queue(queue, i);
     }
@@ -47,7 +93,8 @@ fn queue_button(ctx: &Ctx, track: &Track, class: &'static str) -> DomNode {
     let (ctx, track) = (ctx.clone(), track.clone());
     let ctx_label = ctx.prefs.text(crate::i18n::Msg::AddToQueue);
     let ctx_hint = ctx.prefs.text(crate::i18n::Msg::AddToQueue);
-    let add = move |_: vertigo::ClickEvent| {
+    let add = move |event: vertigo::ClickEvent| {
+        event.stop_propagation();
         ctx.player.enqueue(queue_item(&track));
         ctx.notify(crate::i18n::added_to_queue(
             ctx.prefs.current(),
@@ -144,7 +191,7 @@ pub fn playlist_picker(ctx: &Ctx, button: PickerButton, on_pick: OnPick) -> DomN
     let aria_disabled = button.disabled.map(|d| d.to_string());
     let icon_node = icon(button.icon, button.icon_class);
     dom! {
-        <div class="relative">
+        <div class="relative" on_click={stop_row_tap}>
             <button type="button" name="add-to-playlist" data-testid={button.testid} class={button.class}
                 aria-disabled={aria_disabled}
                 title={ctx.prefs.text(button.label)} aria-label={ctx.prefs.text(button.label)} on_click={toggle}>
@@ -271,6 +318,7 @@ pub fn library_rows_with(
                 }
             });
             let play = play_from(ctx, &tracks, i);
+            let row_tap = row_play(ctx, &tracks, i);
             let title = t.title.clone();
             let artist = t.artist.name.clone();
             let album_cell = if album_column {
@@ -292,7 +340,7 @@ pub fn library_rows_with(
             let mobile_badge = quality_badge(ctx, t);
             let style = format!("--i: {};", i.min(20));
             dom! {
-                <div data-track-row="true" class={row_class} style={style}>
+                <div data-track-row="true" on_click={row_tap} class={row_class} style={style}>
                     <div class="w-8 flex items-center justify-center">
                         <button class="group/play w-10 h-10 flex items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                             aria-label={ctx.prefs.text(Msg::Play)} title={ctx.prefs.text(Msg::Play)} on_click={play}>
@@ -311,7 +359,7 @@ pub fn library_rows_with(
                         </div>
                     </div>
                     {album_cell}
-                    <div class="flex items-center gap-1">
+                    <div class="flex items-center gap-1" on_click={stop_row_tap}>
                         {queue}
                         {add}
                         <span class="text-sm tabular-nums font-bold text-[var(--text-muted)] w-12 text-right">{len}</span>
@@ -371,6 +419,7 @@ pub fn compact_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
                 )
             });
             let play = play_from(ctx, &tracks, i);
+            let row_tap = row_play(ctx, &tracks, i);
             let title = t.title.clone();
             let artist = t.artist.name.clone();
             let album_title = t.album.title.clone();
@@ -382,7 +431,7 @@ pub fn compact_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
             let badge = quality_badge(ctx, t);
             let add = add_to_playlist(ctx, t.id.to_string(), "w-8 h-8 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all");
             dom! {
-                <div data-track-row="true" class="flex items-center gap-3 p-2 rounded-md group transition-colors hover:bg-white/5">
+                <div data-track-row="true" on_click={row_tap} class="flex items-center gap-3 p-2 rounded-md group transition-colors hover:bg-white/5">
                     <button class="w-10 h-10 flex items-center justify-center flex-shrink-0" aria-label={ctx.prefs.text(Msg::Play)} title={ctx.prefs.text(Msg::Play)} on_click={play}>
                         <span class="text-sm text-[var(--text-secondary)] group-hover:hidden">{n}</span>
                         {icon("play", "w-4 h-4 text-white hidden group-hover:block ml-0.5")}
@@ -391,9 +440,9 @@ pub fn compact_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
                     <div class="flex-1 min-w-0">
                         <p class={title_class}>{title}</p>
                         <p class="text-xs text-[var(--text-secondary)] truncate">
-                            <a class="hover:underline hover:text-white" href={artist_href}>{artist}</a>
+                            <a on_click={stop_row_tap} class="hover:underline hover:text-white" href={artist_href}>{artist}</a>
                             <span class="mx-1">"•"</span>
-                            <a class="hover:underline hover:text-white" href={album_href}>{album_title}</a>
+                            <a on_click={stop_row_tap} class="hover:underline hover:text-white" href={album_href}>{album_title}</a>
                         </p>
                     </div>
                     {badge}
@@ -421,6 +470,7 @@ pub fn playlist_rows(ctx: &Ctx, tracks: Vec<Track>, extra: RowExtra) -> DomNode 
                 )
             });
             let play = play_from(ctx, &tracks, i);
+            let row_tap = row_play(ctx, &tracks, i);
             let title = t.title.clone();
             let artist = t.artist.name.clone();
             let album_title = t.album.title.clone();
@@ -432,7 +482,7 @@ pub fn playlist_rows(ctx: &Ctx, tracks: Vec<Track>, extra: RowExtra) -> DomNode 
             let more = extra(t);
             let badge = quality_badge(ctx, t);
             dom! {
-                <div data-track-row="true" class="grid grid-cols-[40px_minmax(0,1fr)_96px] md:grid-cols-[64px_minmax(0,2fr)_minmax(0,1fr)_56px_160px] gap-2 md:gap-4 px-4 py-2 rounded-lg hover:bg-white/[0.03] transition-all group cursor-pointer border border-transparent hover:border-white/5 touch-manipulation">
+                <div data-track-row="true" on_click={row_tap} class="grid grid-cols-[40px_minmax(0,1fr)_96px] md:grid-cols-[64px_minmax(0,2fr)_minmax(0,1fr)_56px_160px] gap-2 md:gap-4 px-4 py-2 rounded-lg hover:bg-white/[0.03] transition-all group cursor-pointer border border-transparent hover:border-white/5 touch-manipulation">
                     <div class="flex items-center justify-center gap-1">
                         <button class="w-8 h-8 flex items-center justify-center" aria-label={ctx.prefs.text(Msg::Play)} title={ctx.prefs.text(Msg::Play)} on_click={play}>
                             <span class="text-xs group-hover:hidden text-[var(--text-muted)]">{n}</span>
@@ -451,7 +501,7 @@ pub fn playlist_rows(ctx: &Ctx, tracks: Vec<Track>, extra: RowExtra) -> DomNode 
                     </div>
                     <p class="hidden md:block self-center text-xs tabular-nums text-[var(--text-muted)] truncate">{album_title}</p>
                     <span class="hidden md:block self-center text-xs tabular-nums text-[var(--text-muted)] text-right">{len}</span>
-                    <div class="flex items-center justify-end gap-1">
+                    <div class="flex items-center justify-end gap-1" on_click={stop_row_tap}>
                         {queue}
                         {more}
                     </div>
@@ -476,6 +526,37 @@ pub fn playlist_rows(ctx: &Ctx, tracks: Vec<Track>, extra: RowExtra) -> DomNode 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_plays_only_on_the_second_pointer_tap_within_300_ms() {
+        let mut row = RowTap::default();
+        assert!(!row.tap(1000, true, false));
+        assert!(row.tap(1300, true, false));
+        assert!(
+            !row.tap(1400, true, false),
+            "a triple tap must not play twice"
+        );
+        assert!(!row.tap(1800, true, false), "late tap starts a new pair");
+        assert!(row.tap(1900, true, false));
+    }
+
+    #[test]
+    fn modified_keyboard_or_backwards_taps_never_complete_a_pair() {
+        let mut row = RowTap::default();
+        assert!(!row.tap(1000, true, false));
+        assert!(!row.tap(1100, true, true));
+        assert!(!row.tap(1200, true, false));
+        assert!(!row.tap(1250, false, false));
+        assert!(!row.tap(1300, true, false));
+        assert!(!row.tap(1200, true, false));
+    }
+
+    #[test]
+    fn taps_on_different_rows_do_not_form_a_pair() {
+        let (mut a, mut b) = (RowTap::default(), RowTap::default());
+        assert!(!a.tap(1000, true, false));
+        assert!(!b.tap(1100, true, false));
+    }
 
     fn answer(added: i64) -> AddItemsResponse {
         AddItemsResponse {
