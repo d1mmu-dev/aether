@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Kolejka i sterowanie odtwarzaniem (D-350):** panel kolejki na komputerze i telefonie: odtwórz teraz, przesuń, usuń, wyczyść z potwierdzeniem; kolejka zachowana po przeładowaniu, skróty klawiaturowe i sterowanie systemowe. Naprawione zasłanianie przycisków przez zwinięty panel. Przeglądarka na wdrożonej wersji: 36/36.
+
 **Co nowego i przycisk Home (D-324):** przycisk Home podświetlony na stronie głównej; znacznik wersji otwiera okno „Co nowego” przy nieprzeczytanym wydaniu, inaczej listę zmian. Prawdziwa przeglądarka 12/12.
 
 **Strona główna (D-323):** sekcje jak w oryginale tam, gdzie Aether ma dane: radio z biblioteki, słuchaj dalej, ostatnio dodane, dla Ciebie z mikserem nastrojów, polecane, popularne podcasty; karuzele ze strzałkami. Prawdziwa przeglądarka 16/16.
