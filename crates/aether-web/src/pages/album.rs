@@ -118,6 +118,7 @@ pub(super) fn play_buttons(
     name: &str,
     tracks: &[Track],
     testid: &'static str,
+    source: crate::player::QueueSource,
 ) -> DomNode {
     if tracks.is_empty() {
         return dom! { <span class="hidden" /> };
@@ -125,20 +126,23 @@ pub(super) fn play_buttons(
     let queue: Vec<_> = tracks.iter().map(queue_item).collect();
     let play = {
         let name = name.to_owned();
-        let label = ctx.prefs.format(move |l| i18n::play_mix(l, &name, false));
-        let click = bind!(ctx, queue, |_| ctx.player.play_queue(queue.clone(), 0));
+        let label = ctx.player.source_label(&ctx.prefs, source.clone(), name);
+        let glyph = ctx.player.source_icon(source.clone());
+        let click = bind!(ctx, queue, source, |_| ctx
+            .player
+            .play_source(source.clone(), queue.clone()));
         dom! {
-            <button type="button" data-testid={testid} aria-label={label} title={ctx.prefs.text(Msg::Play)} on_click={click} class={PLAY_BUTTON}>
-                {icon("play", "w-5 h-5 fill-current text-[var(--color-on-brand)] ml-0.5")}
+            <button type="button" data-testid={testid} aria-label={label.clone()} title={label} on_click={click} class={PLAY_BUTTON}>
+                {glyph}
             </button>
         }
     };
     let shuffle = if queue.len() > 1 {
         let name = name.to_owned();
         let label = ctx.prefs.format(move |l| i18n::play_mix(l, &name, true));
-        let click = bind!(ctx, queue, |_| ctx
+        let click = bind!(ctx, queue, source, |_| ctx
             .player
-            .play_queue(shuffled(queue.clone()), 0));
+            .replace_source(source.clone(), shuffled(queue.clone())));
         let id = format!("{}-shuffle", testid.trim_end_matches("-play"));
         dom! {
             <button type="button" data-testid={id} aria-label={label} title={ctx.prefs.text(Msg::ShufflePlay)} on_click={click} class={SHUFFLE_BUTTON}>
@@ -356,7 +360,13 @@ fn album_body(ctx: &Ctx, detail: &Rc<AlbumDetail>, alive: &Rc<Cell<bool>>) -> Do
                 (at, node)
             })
             .collect();
-        library_rows_with(ctx, detail.tracks.clone(), headers, false)
+        library_rows_with(
+            ctx,
+            detail.tracks.clone(),
+            headers,
+            false,
+            Some(crate::player::QueueSource::Album(album.id.to_string())),
+        )
     };
     let actions = if detail.tracks.is_empty() {
         dom! { <span class="hidden" /> }
@@ -367,7 +377,7 @@ fn album_body(ctx: &Ctx, detail: &Rc<AlbumDetail>, alive: &Rc<Cell<bool>>) -> Do
         <div data-state="ready">
             {hero(art, Msg::AlbumEyebrow, "bg-type-album", ctx, title.clone(), meta)}
             <div class="page-shell py-4 flex items-center gap-4">
-                {play_buttons(ctx, &title, &detail.tracks, "album-play")}
+                {play_buttons(ctx, &title, &detail.tracks, "album-play", crate::player::QueueSource::Album(album.id.to_string()))}
                 {actions}
             </div>
             <div class="page-shell page-end" data-testid="album-tracks">{list}</div>

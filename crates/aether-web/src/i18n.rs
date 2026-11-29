@@ -814,7 +814,6 @@ catalogue! {
     ),
     PlaylistEyebrow => ("Playlist", "Playlista"),
     PlaylistName => ("Playlist name", "Nazwa playlisty"),
-    PlayAll => ("Play all", "Odtwórz wszystko"),
     ShufflePlay => ("Shuffle play", "Odtwarzaj losowo"),
     MakePrivate => ("Make private", "Ustaw jako prywatną"),
     MakePublic => ("Make public", "Ustaw jako publiczną"),

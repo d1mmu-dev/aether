@@ -53,20 +53,27 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
     let editing = Value::new(false);
     let confirming = Value::new(false);
 
+    let source = crate::player::QueueSource::Playlist(id.clone());
+    let play_label = ctx
+        .player
+        .source_label(&prefs, source.clone(), playlist_name.clone());
+    let play_glyph = ctx.player.source_icon(source.clone());
     let play_all = {
         let queue: Vec<_> = tracks.iter().map(queue_item).collect();
-        bind!(ctx, |_| ctx.player.play_queue(queue.clone(), 0))
+        bind!(ctx, source, |_| ctx
+            .player
+            .play_source(source.clone(), queue.clone()))
     };
     let shuffle_play = {
         let queue: Vec<_> = tracks.iter().map(queue_item).collect();
-        bind!(ctx, |_| {
+        bind!(ctx, source, |_| {
             // Fisher-Yates with the browser's random source.
             let mut queue = queue.clone();
             for i in (1..queue.len()).rev() {
                 let j = get_driver().get_random(0, i as u32) as usize;
                 queue.swap(i, j);
             }
-            ctx.player.play_queue(queue, 0);
+            ctx.player.replace_source(source.clone(), queue);
         })
     };
 
@@ -314,9 +321,9 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
         dom! { <span class="hidden" /> }
     } else {
         dom! {
-            <button name="play-all" aria-label={prefs.text(Msg::PlayAll)} on_click={play_all}
+            <button name="play-all" aria-label={play_label.clone()} title={play_label} on_click={play_all}
                 class="h-12 w-12 rounded-lg bg-brand hover:bg-brand-hover hover:scale-105 flex items-center justify-center transition-all">
-                {icon("play", "w-5 h-5 fill-current text-black ml-0.5")}
+                {play_glyph}
             </button>
         }
     };
@@ -370,7 +377,7 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
         dom! {
             <div class="w-full">
                 {section_header(Kind::Playlist, prefs.text(Msg::TabTracks), tracks.len() as i64)}
-                {playlist_rows(ctx, tracks.clone(), remove)}
+                {playlist_rows(ctx, tracks.clone(), remove, source.clone())}
             </div>
         }
     };

@@ -258,6 +258,7 @@ struct Inner {
     client: ApiClient,
     session: Session,
     queue: Value<Vec<QueueItem>>,
+    source: Value<Option<QueueSource>>,
     index: Value<usize>,
     playing: Value<bool>,
     position: Value<f64>,
@@ -338,6 +339,14 @@ impl AudioIntent {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueueSource {
+    Album(String),
+    Artist(String),
+    Mix(String),
+    Playlist(String),
+}
+
 #[derive(Clone)]
 pub struct Player(Rc<Inner>);
 
@@ -352,6 +361,7 @@ impl Player {
             client,
             session,
             queue: Value::new(Vec::new()),
+            source: Value::new(None),
             index: Value::new(0),
             playing: Value::new(false),
             position: Value::new(0.0),
@@ -414,12 +424,66 @@ impl Player {
         queue.get(Self::read(&self.0.index)).cloned()
     }
 
+    /// Starts a named source, or toggles its already loaded queue without replacing edits.
+    pub fn play_source(&self, source: QueueSource, queue: Vec<QueueItem>) {
+        if Self::read(&self.0.source).as_ref() == Some(&source) && self.current_item().is_some() {
+            self.toggle();
+        } else if !queue.is_empty() {
+            self.replace_source(source, queue);
+        }
+    }
+
+    /// Explicit Shuffle starts a new queue even when this source is already active.
+    pub fn replace_source(&self, source: QueueSource, queue: Vec<QueueItem>) {
+        self.replace_source_at(source, queue, 0);
+    }
+
+    pub fn replace_source_at(&self, source: QueueSource, queue: Vec<QueueItem>, start: usize) {
+        if !queue.is_empty() {
+            self.play_queue(queue, start);
+            self.0.source.set(Some(source));
+        }
+    }
+
+    pub fn source_icon(&self, source: QueueSource) -> DomNode {
+        self.source_playing(source).render_value(|active| {
+            icon(
+                if active { "pause" } else { "play" },
+                "w-5 h-5 fill-current text-[var(--color-on-brand)]",
+            )
+        })
+    }
+
+    pub fn source_label(
+        &self,
+        prefs: &crate::prefs::Prefs,
+        source: QueueSource,
+        name: String,
+    ) -> Computed<String> {
+        let active = self.source_playing(source);
+        let locale = prefs.locale.clone();
+        Computed::from(move |c| {
+            let locale = locale.get(c);
+            if active.get(c) {
+                format!("{} {}", Msg::Pause.text(locale), name)
+            } else {
+                i18n::play_mix(locale, &name, false)
+            }
+        })
+    }
+
+    pub fn source_playing(&self, source: QueueSource) -> Computed<bool> {
+        let me = self.clone();
+        Computed::from(move |c| me.0.source.get(c).as_ref() == Some(&source) && me.0.playing.get(c))
+    }
+
     /// Replaces the queue and starts playing `start`.
     pub fn play_queue(&self, queue: Vec<QueueItem>, start: usize) {
         if queue.is_empty() {
             return;
         }
         let start = start.min(queue.len() - 1);
+        self.0.source.set(None);
         self.end_station();
         self.0.queue_ended.set(false);
         let before = self.current_item();
@@ -857,6 +921,7 @@ impl Player {
         is_shuffle: bool,
         resume: Option<f64>,
     ) {
+        self.0.source.set(None);
         self.0.intent.set(AudioIntent::default());
         self.0.pending_seek.set(resume);
         vertigo::transaction(|_| {
@@ -895,6 +960,7 @@ impl Player {
                 me.0.station_live.set(false);
                 me.0.quality.set(NowQuality::default());
                 me.0.queue.set(Vec::new());
+                me.0.source.set(None);
                 me.0.index.set(0);
                 me.0.playing.set(false);
                 me.0.position.set(0.0);
@@ -1147,6 +1213,7 @@ impl Player {
         self.0.ended_handled.set(None);
         vertigo::transaction(|_| {
             self.0.queue.set(Vec::new());
+            self.0.source.set(None);
             self.0.index.set(0);
             self.0.position.set(0.0);
             self.0.duration.set(0.0);
@@ -1897,6 +1964,68 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clicking_the_same_source_keeps_the_current_track_and_queue_edits() {
+        let p = player();
+        let source = QueueSource::Album("album-a".into());
+        p.play_source(
+            source.clone(),
+            vec![plain_item("a"), plain_item("b"), plain_item("c")],
+        );
+        p.jump_to(1);
+        p.0.position.set(17.0);
+        p.enqueue(plain_item("extra"));
+        let before = ids(&p);
+        p.0.playing.set(true);
+        p.play_source(
+            source.clone(),
+            vec![plain_item("a"), plain_item("b"), plain_item("c")],
+        );
+        assert_eq!(Player::read(&p.0.index), 1);
+        assert_eq!(Player::read(&p.0.position), 17.0);
+        assert_eq!(ids(&p), before);
+        assert!(!p.0.intent.get().wants_play);
+        p.play_source(source, vec![plain_item("a"), plain_item("b")]);
+        assert!(p.0.intent.get().wants_play);
+        assert_eq!(Player::read(&p.0.index), 1);
+    }
+
+    #[test]
+    fn sources_with_identical_tracks_are_not_the_same_collection() {
+        let p = player();
+        p.play_source(
+            QueueSource::Album("same-id".into()),
+            vec![plain_item("a"), plain_item("b")],
+        );
+        p.jump_to(1);
+        p.0.position.set(17.0);
+        p.play_source(
+            QueueSource::Playlist("same-id".into()),
+            vec![plain_item("a"), plain_item("b")],
+        );
+        assert_eq!(Player::read(&p.0.index), 0);
+        assert_eq!(Player::read(&p.0.position), 0.0);
+        assert_eq!(
+            Player::read(&p.0.source),
+            Some(QueueSource::Playlist("same-id".into()))
+        );
+    }
+
+    #[test]
+    fn anonymous_replacement_clear_and_restore_forget_the_source() {
+        let p = player();
+        let source = QueueSource::Mix("m".into());
+        p.play_source(source.clone(), vec![plain_item("a")]);
+        p.play_queue(vec![plain_item("b")], 0);
+        assert_eq!(Player::read(&p.0.source), None);
+        p.play_source(source.clone(), vec![plain_item("a")]);
+        p.clear_queue();
+        assert_eq!(Player::read(&p.0.source), None);
+        p.play_source(source, vec![plain_item("a")]);
+        p.apply_saved_state(vec![plain_item("b")], 0, false, None);
+        assert_eq!(Player::read(&p.0.source), None);
+    }
 
     fn plain_item(id: &str) -> QueueItem {
         QueueItem {

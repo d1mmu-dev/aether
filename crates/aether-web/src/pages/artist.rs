@@ -143,7 +143,7 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>) -> DomNode {
     dom! {
         <div data-state="ready">
             {hero(art, Msg::ArtistEyebrow, "bg-type-artist", ctx, name.clone(), meta)}
-            <div class="page-shell py-4">{play_buttons(ctx, &name, &queue, "artist-play")}</div>
+            <div class="page-shell py-4">{play_buttons(ctx, &name, &queue, "artist-play", crate::player::QueueSource::Artist(detail.artist.id.to_string()))}</div>
             <div class="page-shell page-end space-y-10">
                 {about}
                 <section data-testid="artist-discography">

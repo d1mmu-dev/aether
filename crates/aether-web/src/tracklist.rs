@@ -51,9 +51,10 @@ fn row_play(
     ctx: &Ctx,
     tracks: &Rc<Vec<Track>>,
     i: usize,
+    source: Option<crate::player::QueueSource>,
 ) -> impl Fn(vertigo::ClickEvent) + 'static {
     let taps = std::cell::RefCell::new(RowTap::default());
-    let play = play_from(ctx, tracks, i);
+    let play = play_from(ctx, tracks, i, source);
     move |event| {
         if taps.borrow_mut().tap(
             get_driver().utc_now(),
@@ -73,12 +74,17 @@ fn play_from(
     ctx: &Ctx,
     tracks: &Rc<Vec<Track>>,
     i: usize,
+    source: Option<crate::player::QueueSource>,
 ) -> impl Fn(vertigo::ClickEvent) + 'static {
     let (ctx, tracks) = (ctx.clone(), tracks.clone());
     move |event| {
         event.stop_propagation();
         let queue = tracks.iter().map(queue_item).collect();
-        ctx.player.play_queue(queue, i);
+        if let Some(source) = source.as_ref() {
+            ctx.player.replace_source_at(source.clone(), queue, i);
+        } else {
+            ctx.player.play_queue(queue, i);
+        }
     }
 }
 
@@ -272,7 +278,7 @@ const ROW_ACTION: &str = "w-10 h-10 rounded-lg flex items-center justify-center 
 
 /// The collection page's rows: `# | cover, title, artist | album | actions, duration`.
 pub fn library_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
-    library_rows_with(ctx, tracks, Vec::new(), true)
+    library_rows_with(ctx, tracks, Vec::new(), true, None)
 }
 
 /// [`library_rows`] with section headers (the album page's discs): each `(index, node)` goes before row
@@ -283,6 +289,7 @@ pub fn library_rows_with(
     tracks: Vec<Track>,
     headers: Vec<(usize, DomNode)>,
     album_column: bool,
+    source: Option<crate::player::QueueSource>,
 ) -> DomNode {
     let grid = row_grid(album_column);
     let tracks = Rc::new(tracks);
@@ -317,8 +324,8 @@ pub fn library_rows_with(
                     dom! { <span class="text-sm tabular-nums font-bold group-hover:hidden text-[var(--text-muted)]">{number.clone()}</span> }
                 }
             });
-            let play = play_from(ctx, &tracks, i);
-            let row_tap = row_play(ctx, &tracks, i);
+            let play = play_from(ctx, &tracks, i, source.clone());
+            let row_tap = row_play(ctx, &tracks, i, source.clone());
             let title = t.title.clone();
             let artist = t.artist.name.clone();
             let album_cell = if album_column {
@@ -406,6 +413,7 @@ fn with_headers<T>(rows: Vec<T>, headers: Vec<(usize, T)>) -> Vec<T> {
 
 /// The search page's compact rows: `n | cover | title, artist • album | duration`.
 pub fn compact_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
+    let source = None;
     let tracks = Rc::new(tracks);
     let rows: Vec<DomNode> = tracks
         .iter()
@@ -418,8 +426,8 @@ pub fn compact_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
                     if current { "text-brand" } else { "text-white" }
                 )
             });
-            let play = play_from(ctx, &tracks, i);
-            let row_tap = row_play(ctx, &tracks, i);
+            let play = play_from(ctx, &tracks, i, source.clone());
+            let row_tap = row_play(ctx, &tracks, i, source.clone());
             let title = t.title.clone();
             let artist = t.artist.name.clone();
             let album_title = t.album.title.clone();
@@ -456,7 +464,13 @@ pub fn compact_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
 }
 
 /// The playlist page's rows: `n | cover, title, artist | album | duration | actions`.
-pub fn playlist_rows(ctx: &Ctx, tracks: Vec<Track>, extra: RowExtra) -> DomNode {
+pub fn playlist_rows(
+    ctx: &Ctx,
+    tracks: Vec<Track>,
+    extra: RowExtra,
+    source: crate::player::QueueSource,
+) -> DomNode {
+    let source = Some(source);
     let tracks = Rc::new(tracks);
     let rows: Vec<DomNode> = tracks
         .iter()
@@ -469,8 +483,8 @@ pub fn playlist_rows(ctx: &Ctx, tracks: Vec<Track>, extra: RowExtra) -> DomNode 
                     if current { "text-brand" } else { "text-white" }
                 )
             });
-            let play = play_from(ctx, &tracks, i);
-            let row_tap = row_play(ctx, &tracks, i);
+            let play = play_from(ctx, &tracks, i, source.clone());
+            let row_tap = row_play(ctx, &tracks, i, source.clone());
             let title = t.title.clone();
             let artist = t.artist.name.clone();
             let album_title = t.album.title.clone();

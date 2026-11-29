@@ -140,6 +140,7 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
     let mix = &detail.mix;
     let token = ctx.session.current_token();
     let queue: Vec<_> = detail.tracks.iter().map(mix_item).collect();
+    let source = crate::player::QueueSource::Mix(id.to_owned());
     let saving = Value::new(false);
 
     let covers = mix_covers(mix, token.as_deref());
@@ -173,21 +174,24 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
         dom! { <span class="hidden" /> }
     } else {
         let name = mix.name.clone();
-        let label = ctx.prefs.format(move |l| i18n::play_mix(l, &name, false));
-        let click = bind!(ctx, queue, |_| ctx.player.play_queue(queue.clone(), 0));
+        let label = ctx.player.source_label(&ctx.prefs, source.clone(), name);
+        let glyph = ctx.player.source_icon(source.clone());
+        let click = bind!(ctx, queue, source, |_| ctx
+            .player
+            .play_source(source.clone(), queue.clone()));
         dom! {
             <button type="button" name="play-mix" aria-label={label} on_click={click}
                 class="h-12 w-12 rounded-full bg-brand hover:scale-105 active:scale-95 flex items-center justify-center transition-all">
-                {icon("play", "w-5 h-5 fill-current text-[var(--color-on-brand)] ml-0.5")}
+                {glyph}
             </button>
         }
     };
     let shuffle = if queue.len() > 1 {
         let name = mix.name.clone();
         let label = ctx.prefs.format(move |l| i18n::play_mix(l, &name, true));
-        let click = bind!(ctx, queue, |_| ctx
+        let click = bind!(ctx, queue, source, |_| ctx
             .player
-            .play_queue(shuffled(queue.clone()), 0));
+            .replace_source(source.clone(), shuffled(queue.clone())));
         dom! {
             <button type="button" name="shuffle-mix" aria-label={label} title={ctx.prefs.text(Msg::ShufflePlay)} on_click={click}
                 class="h-11 w-11 rounded-full hover:bg-white/10 flex items-center justify-center text-[var(--text-secondary)] hover:text-white transition-all">
@@ -369,7 +373,11 @@ fn track_row(
         let (ctx, detail) = (ctx.clone(), detail.clone());
         move |_: vertigo::ClickEvent| {
             let queue = detail.tracks.iter().map(mix_item).collect();
-            ctx.player.play_queue(queue, index);
+            ctx.player.replace_source_at(
+                crate::player::QueueSource::Mix(detail.mix.id.clone()),
+                queue,
+                index,
+            );
         }
     };
     let add = {
