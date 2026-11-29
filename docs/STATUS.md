@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Pauza i wznowienie kolekcji (D-352):** główne przyciski albumu, artysty, miksu i playlisty pauzują/wznawiają własną aktywną kolejkę bez restartowania utworu. Zachowane poprawki kolejki, indeks i pozycja. Test rzeczywistej przeglądarki 35/35; kolejka 36/36.
+
 **Dwuklik i podwójne dotknięcie (D-351):** wiersze utworów uruchamiają odtwarzanie po dwukliku/podwójnym dotknięciu; pojedynczy klik nie odtwarza. Kontrolki i linki pozostają niezależne. Przeglądarka: 10/10, regresja kolejki: 36/36.
 
 **Kolejka i sterowanie odtwarzaniem (D-350):** panel kolejki na komputerze i telefonie: odtwórz teraz, przesuń, usuń, wyczyść z potwierdzeniem; kolejka zachowana po przeładowaniu, skróty klawiaturowe i sterowanie systemowe. Naprawione zasłanianie przycisków przez zwinięty panel. Przeglądarka na wdrożonej wersji: 36/36.
