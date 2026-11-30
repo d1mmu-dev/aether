@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Rozwinięty odtwarzacz i teksty (D-353):** widok z dużą okładką, sterowaniem, pozycją, głośnością, jakością, kolejką i tekstem utworu. LRC podświetla aktywny wers; kliknięcie wersu przewija audio. Otwarcie/zamknięcie nie przerywa muzyki. Pierwszy fragment S4; dodatkowe kontrolki i dopracowanie pozostają otwarte. Przeglądarka 28/28 (audio rzeczywiste, teksty testowe podstawione), regresje kolejki 36/36 i źródła 35/35.
+
 **Zakres 1.0 — decyzja właściciela:** kończymy **M10 → M12 → M8**, dokładnie w tej kolejności, a potem odbiór wydania. Audiobooki (opcjonalne), casting M11 i reszta integracji M7 są na kolejną wersję; audiobooki przed pozostałymi dwoma etapami. Istniejący Soulseek/slskd zostaje. Brakujące ekrany zależne od odłożonych integracji nie blokują M10 ani 1.0.
 
 **Pauza i wznowienie kolekcji (D-352):** główne przyciski albumu, artysty, miksu i playlisty pauzują/wznawiają własną aktywną kolejkę bez restartowania utworu. Zachowane poprawki kolejki, indeks i pozycja. Test rzeczywistej przeglądarki 35/35; kolejka 36/36.
