@@ -6,6 +6,7 @@ mod apps;
 mod library;
 mod playback;
 mod profiles;
+mod server;
 mod soulseek;
 mod soulseek_account;
 mod soulseek_network;
@@ -69,6 +70,7 @@ enum Tab {
     Library,
     Sources,
     People,
+    Server,
 }
 
 impl Tab {
@@ -77,6 +79,7 @@ impl Tab {
             "library" | "identification" => Self::Library,
             "sources" | "soulseek" => Self::Sources,
             "people" | "users" => Self::People,
+            "server" | "artwork" => Self::Server,
             _ => Self::You,
         }
     }
@@ -86,6 +89,7 @@ impl Tab {
             Self::Library => "library",
             Self::Sources => "sources",
             Self::People => "people",
+            Self::Server => "server",
         }
     }
     fn label(self) -> Msg {
@@ -94,6 +98,7 @@ impl Tab {
             Self::Library => Msg::SettingsLibrary,
             Self::Sources => Msg::SettingsSources,
             Self::People => Msg::SettingsPeople,
+            Self::Server => Msg::SettingsServer,
         }
     }
     fn allowed(self, admin: bool) -> Self {
@@ -124,7 +129,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
         .get(c)
         .allowed(admin.get(c))));
     let navigation = admin.render_value(bind!(ctx, selected, effective, |admin| {
-        let buttons: Vec<DomNode> = [Tab::You, Tab::Library, Tab::Sources, Tab::People].into_iter()
+        let buttons: Vec<DomNode> = [Tab::You, Tab::Library, Tab::Sources, Tab::Server, Tab::People].into_iter()
             .filter(|tab| admin || *tab == Tab::You).map(|tab| {
                 let pressed = effective.map(move |current| (current == tab).to_string());
                 let pick = bind!(selected, |_| {
@@ -145,6 +150,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
         Tab::Library => dom! { <div class="section-stack">{library::render(&ctx, me.clone())}{identification_section(&ctx, me.clone())}</div> },
         Tab::Sources => soulseek::section(&ctx, me.clone()),
         Tab::People => users::render(&ctx, me.clone()),
+        Tab::Server => server::render(&ctx, me.clone()),
     }));
     dom! {
         <div class="min-h-screen bg-[var(--bg-primary)]">
