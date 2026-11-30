@@ -120,7 +120,85 @@ pub fn encode_query(q: &str) -> String {
     out
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Library,
+    Discover,
+}
+
+fn mode_bar(ctx: &Ctx, mode: &Value<Mode>) -> DomNode {
+    let buttons: Vec<DomNode> = [
+        (Mode::Library, "library", Msg::SearchLibraryMode),
+        (Mode::Discover, "discover", Msg::SearchDiscoverMode),
+    ].into_iter().map(|(value, id, label)| {
+        let pressed = mode.map(move |current| (current == value).to_string());
+        let pick = bind!(mode, |_| mode.set(value));
+        let id = format!("search-mode-{id}");
+        dom! {
+            <button type="button" data-testid={id} aria-pressed={pressed} on_click={pick}
+                class="rounded-full border border-white/10 px-4 py-2 text-sm aria-pressed:bg-brand/20 aria-pressed:text-brand focus-visible:ring-2 focus-visible:ring-brand/60">
+                {ctx.prefs.text(label)}
+            </button>
+        }
+    }).collect();
+    dom! { <div role="group" aria-label={ctx.prefs.text(Msg::SearchModes)} class="page-shell flex flex-wrap gap-2 pt-6">{..buttons}</div> }
+}
+
+fn discovery_results(
+    ctx: &Ctx,
+    found: &aether_api_types::podcasts::ShowSearch,
+    show_ai: bool,
+) -> DomNode {
+    use crate::pages::podcasts::{ai, image_url};
+    let (hits, hidden) = ai::visible(&found.results, show_ai, |hit| hit.ai_label);
+    let cards: Vec<DomNode> = hits
+        .into_iter()
+        .enumerate()
+        .map(|(index, hit)| {
+            media_card(
+                ctx.prefs.locale.to_computed(),
+                Card {
+                    href: Route::PodcastPreview {
+                        itunes_id: hit.id.to_string(),
+                    }
+                    .to_string(),
+                    covers: image_url(
+                        hit.cover_url.as_deref(),
+                        300,
+                        ctx.session.current_token().as_deref(),
+                    )
+                    .into_iter()
+                    .collect(),
+                    title: hit.name.clone(),
+                    subtitle: ai::labelled(
+                        &ctx.prefs,
+                        hit.artist.clone().unwrap_or_default(),
+                        hit.ai_label,
+                    ),
+                    kind: Kind::Podcast,
+                    on_play: None,
+                    index,
+                },
+            )
+        })
+        .collect();
+    let content = if cards.is_empty() {
+        empty_state(
+            "search",
+            ctx.prefs.text(Msg::NothingFound),
+            ctx.prefs.text(Msg::SearchDiscoverHint),
+        )
+    } else {
+        media_grid(cards)
+    };
+    let note = ai::hidden_note(&ctx.prefs, hidden);
+    dom! { <div data-testid="search-discovery-results">{note}{content}</div> }
+}
+
 pub fn render(ctx: &Ctx) -> DomNode {
+    let mode = Value::new(Mode::Library);
+    let bar = mode_bar(ctx, &mode);
+    let show_ai = crate::pages::podcasts::ai::show_ai_state(ctx);
     let selected = Value::new(Group::All);
     // The query the results are for: the top bar's text, once typing paused.
     let settled = Value::new(vertigo::transaction(|c| ctx.query.get(c)));
@@ -140,43 +218,69 @@ pub fn render(ctx: &Ctx) -> DomNode {
                 dom! { <span /> }
             }));
 
-    let body = settled
-        .to_computed()
-        .render_value(bind!(ctx, selected, |q: String| {
-            let Some(q) = normalize(&q) else {
-                return page(
-                    ctx.prefs.text(Msg::NavSearch),
-                    empty_state(
-                        "search",
-                        ctx.prefs.text(Msg::TypeToSearch),
-                        ctx.prefs.text(Msg::TypeToSearchHelp),
-                    ),
-                );
-            };
-            // The query is the user's own text: shown as typed, never translated.
-            let heading = fixed_text(q.clone());
-            let resource = load(bind!(ctx, async move {
-                ctx.client
-                    .get::<SearchResponse>(&format!(
-                        "/api/search?q={}&limit={LIMIT}",
-                        encode_query(&q)
-                    ))
-                    .await
-            }));
-            page(
-                heading,
-                resource_view(
-                    &ctx.prefs,
-                    resource,
-                    bind!(ctx, selected, |found: Rc<SearchResponse>| {
-                        let bar = filters(&ctx, &found, selected.clone());
-                        let content = selected
-                            .render_value(bind!(ctx, found, |group| groups(&ctx, &found, group)));
-                        dom! { <div>{bar}{content}</div> }
-                    }),
+    let query_mode = Computed::from(bind!(settled, mode, |c| (settled.get(c), mode.get(c))));
+    let body = query_mode.render_value(bind!(ctx, selected, show_ai, |(q, mode): (
+        String,
+        Mode
+    )| {
+        let Some(q) = normalize(&q) else {
+            return page(
+                ctx.prefs.text(Msg::NavSearch),
+                empty_state(
+                    "search",
+                    ctx.prefs.text(Msg::TypeToSearch),
+                    ctx.prefs.text(Msg::TypeToSearchHelp),
                 ),
-            )
+            );
+        };
+        // The query is the user's own text: shown as typed, never translated.
+        let heading = fixed_text(q.clone());
+        if mode == Mode::Discover {
+            let resource = load(bind!(ctx, async move {
+                crate::api::podcasts::search_shows(&ctx.client, &q).await
+            }));
+            let pill = crate::pages::podcasts::ai::pill(&ctx.prefs, &show_ai);
+            let results = resource_view(
+                &ctx.prefs,
+                resource,
+                bind!(ctx, show_ai, |found: Rc<
+                    aether_api_types::podcasts::ShowSearch,
+                >| {
+                    crate::pages::podcasts::ai::when_known(
+                        &show_ai,
+                        bind!(ctx, found, |on| discovery_results(&ctx, &found, on)),
+                    )
+                }),
+            );
+            return page(
+                heading,
+                dom! {
+                    <div class="space-y-4">
+                        <p class="t-meta">{ctx.prefs.text(Msg::SearchDiscoverHint)}</p>
+                        {pill}{results}
+                    </div>
+                },
+            );
+        }
+        let resource = load(bind!(ctx, async move {
+            ctx.client
+                .get::<SearchResponse>(&format!("/api/search?q={}&limit={LIMIT}", encode_query(&q)))
+                .await
         }));
+        page(
+            heading,
+            resource_view(
+                &ctx.prefs,
+                resource,
+                bind!(ctx, selected, |found: Rc<SearchResponse>| {
+                    let bar = filters(&ctx, &found, selected.clone());
+                    let content = selected
+                        .render_value(bind!(ctx, found, |group| groups(&ctx, &found, group)));
+                    dom! { <div>{bar}{content}</div> }
+                }),
+            ),
+        )
+    }));
 
     // The administrator can carry the same text over to a Soulseek search (the page reads the box).
     let soulseek = crate::shell::admin_session(ctx).render_value(bind!(ctx, |admin: bool| {
@@ -192,7 +296,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
         }
     }));
 
-    dom! { <div>{watcher}{soulseek}{body}</div> }
+    dom! { <div>{watcher}{bar}{soulseek}{body}</div> }
 }
 
 fn page(heading: Computed<String>, content: DomNode) -> DomNode {

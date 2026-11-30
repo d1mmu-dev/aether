@@ -742,6 +742,10 @@ catalogue! {
     // collection: tabs, refine panel, toolbar
     TabArtists => ("Artists", "Artyści"),
     TabAlbums => ("Albums", "Albumy"),
+    SearchLibraryMode => ("Your library", "Twoja biblioteka"),
+    SearchDiscoverMode => ("Find podcasts", "Znajdź podcasty"),
+    SearchModes => ("Search source", "Źródło wyszukiwania"),
+    SearchDiscoverHint => ("Apple podcast catalogue. Up to 8 shows; open a preview before following. Music discovery is not available here.", "Katalog podcastów Apple. Do 8 audycji; przed obserwowaniem otwórz podgląd. Odkrywanie muzyki nie jest tu dostępne."),
     SearchAll => ("All", "Wszystko"),
     SearchFilters => ("Filter search results", "Filtruj wyniki wyszukiwania"),
     SearchGroupLimit => ("Maximum results per group", "Maksymalna liczba wyników w grupie"),
