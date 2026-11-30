@@ -1,5 +1,5 @@
 //! The up-next panel (upstream `features/vibe/tabs/QueueTab.tsx`): the playing track, the queue's count with
-//! a clear button (asks first), then every other queue entry. Entries already played are dimmed; upcoming
+//! a clear button (asks first), then every queue entry, including the current track at its original position. Entries already played are dimmed; upcoming
 //! ones can play now, move up or down, or leave the queue. The desktop rail and the phone / tablet sheet
 //! draw the same view; `scope` keeps their element ids apart.
 
@@ -54,12 +54,7 @@ pub fn queue_view(ctx: &Ctx, scope: &'static str, clearing: Value<bool>) -> DomN
         } else {
             dom! { <span /> }
         };
-        let rows: Vec<DomNode> = items
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != current)
-            .map(|(i, item)| row(&player, scope, item, i, current, items.len(), locale))
-            .collect();
+        let rows = list_rows(&player, scope, &items, current, locale);
         dom! {
             <div class="flex-1 flex flex-col overflow-hidden">
                 {now}
@@ -73,6 +68,20 @@ pub fn queue_view(ctx: &Ctx, scope: &'static str, clearing: Value<bool>) -> DomN
     dom! {
         <div id={id} tabindex="-1" data-testid="queue-panel" class="flex-1 flex flex-col overflow-hidden outline-none">{body}</div>
     }
+}
+
+fn list_rows(
+    player: &Player,
+    scope: &'static str,
+    items: &[QueueItem],
+    current: usize,
+    locale: Locale,
+) -> Vec<DomNode> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| row(player, scope, item, i, current, items.len(), locale))
+        .collect()
 }
 
 /// The playing track: a press pauses or resumes it.
@@ -147,14 +156,23 @@ fn row(
         .as_ref()
         .map(|a| a.name.clone())
         .unwrap_or_default();
-    let play = bind!(player, |_| player.jump_to(index));
+    let is_current = index == current;
+    let play = bind!(player, |_| {
+        if is_current {
+            player.toggle();
+        } else {
+            player.jump_to(index);
+        }
+    });
     let duration_class = if upcoming {
         // The actions take the duration's place on rows that have them.
         "text-xs text-[var(--text-muted)] tabular-nums shrink-0 hidden can-hover:block can-hover:group-hover:hidden can-hover:group-focus-within:hidden"
     } else {
         "text-xs text-[var(--text-muted)] tabular-nums shrink-0"
     };
-    let row_class = if upcoming {
+    let row_class = if is_current {
+        "group flex w-full items-center gap-1 pr-2 bg-brand/10 border-l-2 border-brand focus-within:bg-brand/20"
+    } else if upcoming {
         "group flex w-full items-center gap-1 pr-2 transition-colors hover:bg-white/5 focus-within:bg-white/5"
     } else {
         "group flex w-full items-center gap-1 pr-2 transition-colors hover:bg-white/5 focus-within:bg-white/5 opacity-50"
@@ -164,16 +182,46 @@ fn row(
     } else {
         dom! { <span /> }
     };
-    let play_label = queue_action(locale, QueueAction::Play, &title);
+    let play_label = {
+        let title = title.clone();
+        player.playing().map(move |playing| {
+            queue_action(
+                locale,
+                if is_current && playing {
+                    QueueAction::Pause
+                } else {
+                    QueueAction::Play
+                },
+                &title,
+            )
+        })
+    };
+    let current_attr = is_current.to_string();
+    let button_testid = if is_current {
+        "queue-current-toggle"
+    } else {
+        "queue-play-now"
+    };
+    let title_class = if is_current {
+        "text-sm text-brand font-semibold truncate"
+    } else {
+        "text-sm text-[var(--text-primary)] truncate"
+    };
+    let marker = if is_current {
+        dom! { <span data-testid="queue-current-indicator" class="text-micro text-brand">{Msg::FullPlayer.text(locale)}</span> }
+    } else {
+        dom! { <span /> }
+    };
     let play_id = format!("{scope}-play-{index}");
     dom! {
-        <div role="listitem" data-queue-row="" data-testid="queue-item" data-queue-index={index.to_string()} class={row_class}>
-            <button type="button" id={play_id} data-testid="queue-play-now" aria-label={play_label} on_click={play}
+        <div role="listitem" data-queue-row="" data-testid="queue-item" data-queue-index={index.to_string()} aria-current={current_attr} class={row_class}>
+            <button type="button" id={play_id} data-testid={button_testid} aria-label={play_label} on_click={play}
                 class="flex min-w-0 flex-1 items-center gap-3 py-2 pl-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/60">
                 {cover(player, item)}
                 <div class="flex-1 min-w-0">
-                    <p class="text-sm text-[var(--text-primary)] truncate">{title}</p>
+                    <p class={title_class}>{title}</p>
                     <p class="text-xs text-[var(--text-muted)] truncate">{artist}</p>
+                    {marker}
                 </div>
                 <span class={duration_class}>{format_time(item.duration)}</span>
             </button>
@@ -331,7 +379,67 @@ pub fn clear_dialog(ctx: &Ctx, clearing: Value<bool>) -> DomNode {
 
 #[cfg(test)]
 mod tests {
-    use super::js_string;
+    use super::*;
+
+    #[test]
+    fn the_current_track_stays_at_its_original_position_in_the_list() {
+        use std::rc::Rc;
+        use vertigo::{
+            DomElement,
+            dev::inspect::{DomDebugFragment, log_start},
+        };
+        let session = crate::auth::Session::new(Rc::new(crate::auth::MemoryStorage::default()));
+        let player = Player::new(
+            crate::api::client::ApiClient::new(session.token(), || {}),
+            session,
+        );
+        let items: Vec<_> = ["Past", "Playing", "Next"]
+            .iter()
+            .map(|title| QueueItem {
+                id: title.to_string(),
+                title: title.to_string(),
+                duration: 60.0,
+                artist: None,
+                album: None,
+            })
+            .collect();
+        log_start();
+        let rows = list_rows(&player, "test", &items, 1, Locale::En);
+        let node: DomNode = DomElement::new("div")
+            .child(dom! { <div>{..rows}</div> })
+            .into();
+        let f = DomDebugFragment::from_log();
+        let listed: Vec<_> = f
+            .map
+            .values()
+            .filter(|n| {
+                n.attrs
+                    .get(&"data-testid".into())
+                    .is_some_and(|v| v == "queue-item")
+            })
+            .collect();
+        assert_eq!(
+            listed.len(),
+            3,
+            "the playing row must not disappear from the queue"
+        );
+        let current = listed
+            .iter()
+            .find(|n| {
+                n.attrs
+                    .get(&"aria-current".into())
+                    .is_some_and(|v| v == "true")
+            })
+            .expect("current row is explicitly marked");
+        assert_eq!(
+            current
+                .attrs
+                .get(&"data-queue-index".into())
+                .map(String::as_str),
+            Some("1")
+        );
+        drop(node);
+    }
 
     #[test]
     fn focus_ids_cannot_break_out_of_the_script() {
