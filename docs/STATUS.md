@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Wyszukiwanie — filtry i podcasty (D-359):** filtry Wszystko/Artyści/Albumy/Utwory/Podcasty/Odcinki z licznikami; zmiana filtra nie powtarza zapytania. Wyniki uwzględniają audycje obserwowane przez profil i ich odcinki; odcinek prowadzi do audycji. Na telefonie pasek filtrów przewijany poziomo. Przeglądarka 26/26, SSR 12/12. S5 nadal częściowe: odkrywanie podcastów i pełne zakładki wyszukiwania pozostają otwarte.
+
 **Przerwy instrumentalne w tekście (D-358):** puste znaczniki LRC kończą podświetlenie poprzedniego wersu zamiast być ignorowane. Znaczniki źródłowe nadal decydują o synchronizacji; aplikacja nie wykrywa obecności wokalu. Test przeglądarkowy 13/13.
 
 **Płynne śledzenie tekstu (D-357):** automatyczne przewijanie jest animowane, ale ręczna interakcja natychmiast je przerywa i zachowuje 3-sekundową pauzę. Respektuje ograniczenie animacji systemu. Przeglądarka 31/31.
