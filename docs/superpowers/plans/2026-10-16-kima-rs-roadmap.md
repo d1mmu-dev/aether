@@ -14,6 +14,8 @@ This decision supersedes older scheduling/dependency-order notes in the historic
 
 ## M10 current functional slice
 
+Current S9c checkpoint (D-367): metadata-request concurrency save/readback and six scoped rebuild controls delivered, requiring exact typed confirmation and shared mutation serialization. Browser28/library5/SSR12 plus operator regression31; resets were intercepted, not run against the live library. Refile, missing cache/job maintenance APIs and CPU/CLAP worker routes remain explicit gaps. Next functional priority: remaining radio/mix handoff (S6), retaining those settings/backend gaps for later M10 closure.
+
 Current S9b checkpoint (D-366): all five Settings navigation groups exist with supported content. Server adds update checks and Fanart credential/probe flow; address and stored root explicitly read-only (effective MUSIC_PATH unavailable from API). Browser28/payload1/SSR12 verified. S8 core navigation/playback/users complete; full original settings parity is not claimed. Remaining S9 maintenance/performance and other M10 functional/visual gates stay open.
 
 Current S9a checkpoint (D-365): Library status/progress/failures and bounded operator controls implemented. Logic2/SSR12/browser31 plus settings regression24; real progress reads and browser-intercepted commands verified without changing the live queue. Destructive maintenance/performance controls and Server settings remain open; next prioritize Server settings over further optional polish.
