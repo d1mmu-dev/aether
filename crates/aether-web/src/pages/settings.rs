@@ -61,7 +61,7 @@ fn eyebrow_text(text: vertigo::Computed<String>) -> DomNode {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     You,
     Library,
@@ -70,9 +70,9 @@ enum Tab {
 
 impl Tab {
     fn initial(hash: &str) -> Self {
-        match hash {
-            "#library" | "#identification" => Self::Library,
-            "#sources" | "#soulseek" => Self::Sources,
+        match hash.trim_start_matches('#') {
+            "library" | "identification" => Self::Library,
+            "sources" | "soulseek" => Self::Sources,
             _ => Self::You,
         }
     }
@@ -95,22 +95,26 @@ impl Tab {
     }
 }
 
+impl From<String> for Tab {
+    fn from(hash: String) -> Self {
+        Self::initial(&hash)
+    }
+}
+impl std::fmt::Display for Tab {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.id())
+    }
+}
+
 pub fn render(ctx: &Ctx) -> DomNode {
-    let hash = if get_driver().is_browser() {
-        match vertigo::js! { window.location.hash } {
-            vertigo::JsJson::String(h) => h,
-            _ => String::new(),
-        }
-    } else {
-        String::new()
-    };
-    let selected = Value::new(Tab::initial(&hash));
+    let selected = vertigo::router::Router::<Tab>::new_hash_router();
     let me = load(bind!(ctx, async move {
         ctx.client.get::<MeResponse>("/api/auth/me").await
     }));
     let admin =
         me.map(|state| matches!(state, vertigo::Resource::Ready(me) if crate::auth::is_admin(&me)));
     let effective = vertigo::Computed::from(bind!(selected, admin, |c| selected
+        .route
         .get(c)
         .allowed(admin.get(c))));
     let navigation = admin.render_value(bind!(ctx, selected, effective, |admin| {
@@ -119,7 +123,6 @@ pub fn render(ctx: &Ctx) -> DomNode {
                 let pressed = effective.map(move |current| (current == tab).to_string());
                 let pick = bind!(selected, |_| {
                     selected.set(tab);
-                    get_driver().history_replace(&format!("/settings#{}", tab.id()));
                 });
                 dom! {
                     <button type="button" data-settings-tab={tab.id()} aria-pressed={pressed} on_click={pick}
@@ -496,6 +499,15 @@ fn password_form(ctx: &Ctx) -> DomNode {
 mod tests {
     use super::*;
     use crate::i18n::Locale;
+
+    #[test]
+    fn settings_tabs_keep_legacy_fragments_and_guard_administrative_panels() {
+        assert_eq!(Tab::initial("#identification"), Tab::Library);
+        assert_eq!(Tab::initial("soulseek"), Tab::Sources);
+        assert_eq!(Tab::initial("#podcasts"), Tab::You);
+        assert_eq!(Tab::Sources.allowed(false), Tab::You);
+        assert_eq!(Tab::Library.allowed(true), Tab::Library);
+    }
 
     #[test]
     fn password_validation_errors_are_catalogue_messages() {
