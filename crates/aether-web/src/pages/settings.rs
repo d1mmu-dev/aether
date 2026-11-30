@@ -8,6 +8,7 @@ mod profiles;
 mod soulseek;
 mod soulseek_account;
 mod soulseek_network;
+mod users;
 
 const FIELD: &str = "w-full bg-white/5 text-white text-sm px-3 py-2 rounded-lg border border-white/10 outline-none focus:ring-2 focus:ring-brand/30 disabled:opacity-50";
 const BUTTON: &str = "inline-flex items-center justify-center rounded-lg border border-white/20 px-3 py-2 text-sm text-white hover:bg-white/10 aria-pressed:bg-brand/20 aria-pressed:border-brand disabled:opacity-50 disabled:cursor-not-allowed";
@@ -66,6 +67,7 @@ enum Tab {
     You,
     Library,
     Sources,
+    People,
 }
 
 impl Tab {
@@ -73,6 +75,7 @@ impl Tab {
         match hash.trim_start_matches('#') {
             "library" | "identification" => Self::Library,
             "sources" | "soulseek" => Self::Sources,
+            "people" | "users" => Self::People,
             _ => Self::You,
         }
     }
@@ -81,6 +84,7 @@ impl Tab {
             Self::You => "you",
             Self::Library => "library",
             Self::Sources => "sources",
+            Self::People => "people",
         }
     }
     fn label(self) -> Msg {
@@ -88,6 +92,7 @@ impl Tab {
             Self::You => Msg::SettingsYou,
             Self::Library => Msg::SettingsLibrary,
             Self::Sources => Msg::SettingsSources,
+            Self::People => Msg::SettingsPeople,
         }
     }
     fn allowed(self, admin: bool) -> Self {
@@ -118,7 +123,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
         .get(c)
         .allowed(admin.get(c))));
     let navigation = admin.render_value(bind!(ctx, selected, effective, |admin| {
-        let buttons: Vec<DomNode> = [Tab::You, Tab::Library, Tab::Sources].into_iter()
+        let buttons: Vec<DomNode> = [Tab::You, Tab::Library, Tab::Sources, Tab::People].into_iter()
             .filter(|tab| admin || *tab == Tab::You).map(|tab| {
                 let pressed = effective.map(move |current| (current == tab).to_string());
                 let pick = bind!(selected, |_| {
@@ -138,6 +143,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
         Tab::You => personal(&ctx),
         Tab::Library => identification_section(&ctx, me.clone()),
         Tab::Sources => soulseek::section(&ctx, me.clone()),
+        Tab::People => users::render(&ctx, me.clone()),
     }));
     dom! {
         <div class="min-h-screen bg-[var(--bg-primary)]">
