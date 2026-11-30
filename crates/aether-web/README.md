@@ -194,7 +194,7 @@ token: `localStorage` record `aether-web.session` (the legacy Next.js app uses `
   Hide/restore is per profile, with a "Show hidden playlists" list toggle. Hidden playlists are omitted
   from the sidebar and add picker; the picker offers only writable playlists. Public playlists of other
   profiles remain playable/readable but have no edit controls. Share links (M8) and drag reordering are not provided.
-- **Settings** (`pages/settings.rs`, `pages/settings/{profiles,apps,soulseek}.rs`): username and role from
+- **Settings** (`pages/settings.rs`, `pages/settings/{profiles,apps,soulseek,playback}.rs`): You/Library/Sources hash tabs over implemented sections; administrative tabs require admin+main. Profile playback quality has four choices and explicit Save, applies to the next stream and never restarts current audio. Server/People and full Library sections remain open in M10. Username and role from
   `GET /auth/me`, main-only password/profile management, the per-profile podcast AI preference and
   current-profile app tokens (M-PROF, described above). Password changes revoke old tokens and return
   a new pair, which replaces the stored session; the audio element of a track that is already playing

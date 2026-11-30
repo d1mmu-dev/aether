@@ -14,6 +14,8 @@ This decision supersedes older scheduling/dependency-order notes in the historic
 
 ## M10 current functional slice
 
+Current S8a checkpoint (D-363): existing settings grouped into You/Library/Sources with guarded hash navigation; per-profile playback-quality preference saves without restarting current audio. Settings12/SSR12/browser24 verified. S8 is partial: users management and full Server/Library panels remain; no empty placeholder pages added.
+
 Latest bounded acceptance: playlist hide/restore and up/down ordering (D-362) complete, including reversed order, profile isolation, sidebar/picker filtering and read-only public controls. Browser29/29, native playlist2/2 and rows6/6, required SSR12/12. This closes S7 buttons, not M10 as a whole; drag is optional and share links remain M8. Next functional slice: Settings shell/playback/users (S8), with earlier radio handoff and search combined-result/visual gaps still explicit.
 
 Listening statistics (`/stats`, D-313, code `4ca7669`) now work in the isolated preview: profile-scoped periods, totals and top10 rankings, explicit empty/error/retry and late-response fences. Scoped statistics/routing, Clippy, current WASM/server, guarded SSR and browser19/19 passed. This does not complete M10 or its visual/source-parity gates. The minimum slskd flow preceding it has one verified real peer download through publication and library indexing; native P2P/Lidarr and other M7 gates remain open.
