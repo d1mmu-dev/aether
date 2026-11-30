@@ -388,6 +388,10 @@ library (stations, refill at the queue end, shuffle rule, profile switch; privat
 
 ## Made for you and mix pages (M5b Phase F Task 23, D-283)
 
+**Current M10 update (D-368):** the historical baseline below is superseded by the Home/Mood Mixer/cache/source-playback slices and the save handoff. Save200/409 opens the resulting `/playlists/<id>` even after leaving the mix (including a late response), remains locked through its one-second delay, and refuses the handoff after sign-out/session-token change. Failed writes never redirect or automatically retry. Home Refresh already uses POST then GET; the POST reply is not the displayed list. Browser17/17 used intercepted writes (no real playlist created), with native mix4/API4/refresh1 and requiredSSR12. Remaining radio/no-repeat-shuffle and other S6 gaps stay open.
+
+**Historical baseline (2026-11-22/23):**
+
 aether-web has no Home page yet (owner 2026-11-22: a proper Home is M10), so `/` shows the **Made For You** row above the
 existing artists collection; `/collection` stays the collection alone, and the logo, the top bar's home button and the
 redirect after signing in go to `/`. Reference: upstream `frontend/app/page.tsx` (its "Made For You" section),
