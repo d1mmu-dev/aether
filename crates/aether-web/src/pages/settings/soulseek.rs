@@ -124,7 +124,7 @@ fn render(ctx: &Ctx) -> DomNode {
         None => dom! { <span class="hidden" /> },
     });
     let open = flag(s.net.unconfigured());
-    dom! { <section id="soulseek" class="space-y-4">
+    dom! { <section id="soulseek" data-settings="soulseek" class="space-y-4">
         <h2 class="text-lg font-bold text-white">{ctx.prefs.text(Msg::SectionSoulseek)}</h2>
         <p class="text-sm text-[var(--text-muted)]">{ctx.prefs.text(Msg::SoulseekIntro)}</p>
         {network::card(&s.net)}

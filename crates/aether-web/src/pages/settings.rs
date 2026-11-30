@@ -3,6 +3,7 @@
 
 mod appearance;
 mod apps;
+mod playback;
 mod profiles;
 mod soulseek;
 mod soulseek_account;
@@ -60,13 +61,100 @@ fn eyebrow_text(text: vertigo::Computed<String>) -> DomNode {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    You,
+    Library,
+    Sources,
+}
+
+impl Tab {
+    fn initial(hash: &str) -> Self {
+        match hash {
+            "#library" | "#identification" => Self::Library,
+            "#sources" | "#soulseek" => Self::Sources,
+            _ => Self::You,
+        }
+    }
+    fn id(self) -> &'static str {
+        match self {
+            Self::You => "you",
+            Self::Library => "library",
+            Self::Sources => "sources",
+        }
+    }
+    fn label(self) -> Msg {
+        match self {
+            Self::You => Msg::SettingsYou,
+            Self::Library => Msg::SettingsLibrary,
+            Self::Sources => Msg::SettingsSources,
+        }
+    }
+    fn allowed(self, admin: bool) -> Self {
+        if admin { self } else { Self::You }
+    }
+}
+
 pub fn render(ctx: &Ctx) -> DomNode {
+    let hash = if get_driver().is_browser() {
+        match vertigo::js! { window.location.hash } {
+            vertigo::JsJson::String(h) => h,
+            _ => String::new(),
+        }
+    } else {
+        String::new()
+    };
+    let selected = Value::new(Tab::initial(&hash));
+    let me = load(bind!(ctx, async move {
+        ctx.client.get::<MeResponse>("/api/auth/me").await
+    }));
+    let admin =
+        me.map(|state| matches!(state, vertigo::Resource::Ready(me) if crate::auth::is_admin(&me)));
+    let effective = vertigo::Computed::from(bind!(selected, admin, |c| selected
+        .get(c)
+        .allowed(admin.get(c))));
+    let navigation = admin.render_value(bind!(ctx, selected, effective, |admin| {
+        let buttons: Vec<DomNode> = [Tab::You, Tab::Library, Tab::Sources].into_iter()
+            .filter(|tab| admin || *tab == Tab::You).map(|tab| {
+                let pressed = effective.map(move |current| (current == tab).to_string());
+                let pick = bind!(selected, |_| {
+                    selected.set(tab);
+                    get_driver().history_replace(&format!("/settings#{}", tab.id()));
+                });
+                dom! {
+                    <button type="button" data-settings-tab={tab.id()} aria-pressed={pressed} on_click={pick}
+                        class="min-h-[44px] px-3 py-2 rounded-lg text-sm text-left border border-white/10 aria-pressed:text-brand aria-pressed:bg-brand/10 hover:bg-white/5">
+                        {ctx.prefs.text(tab.label())}
+                    </button>
+                }
+            }).collect();
+        dom! { <nav aria-label={ctx.prefs.text(Msg::SettingsSections)} class="flex flex-wrap md:flex-col gap-2">{..buttons}</nav> }
+    }));
+    // Mount only the selected panel, so hidden sources cannot keep polling in the background.
+    let body = effective.render_value(bind!(ctx, me, |tab| match tab {
+        Tab::You => personal(&ctx),
+        Tab::Library => identification_section(&ctx, me.clone()),
+        Tab::Sources => soulseek::section(&ctx, me.clone()),
+    }));
+    dom! {
+        <div class="min-h-screen bg-[var(--bg-primary)]">
+            <header class="page-shell pt-8 pb-6">
+                {eyebrow_text(ctx.prefs.text(Msg::SettingsEyebrow))}
+                <h1 class="text-4xl md:text-5xl font-bold tracking-tight">{ctx.prefs.text(Msg::SettingsTitle)}</h1>
+            </header>
+            <div class="page-shell pb-8 flex flex-col md:flex-row gap-8">
+                <div class="md:w-48 shrink-0 md:sticky md:top-8 self-start">{navigation}</div>
+                <div class="flex-1 min-w-0">{body}</div>
+            </div>
+        </div>
+    }
+}
+
+fn personal(ctx: &Ctx) -> DomNode {
     let me = load(bind!(ctx, async move {
         ctx.client.get::<MeResponse>("/api/auth/me").await
     }));
     let show_form = Value::new(false);
-    let soulseek_section = soulseek::section(ctx, me.clone());
-    let identification_section = identification_section(ctx, me.clone());
     let podcasts_section = podcasts_section(ctx, me.clone());
     let signed_in = resource_view(
         &ctx.prefs,
@@ -128,26 +216,12 @@ pub fn render(ctx: &Ctx) -> DomNode {
     let profile_section = profiles::render(ctx);
     let apps_section = apps::render(ctx);
     let appearance_section = appearance::render(ctx);
+    let playback_section = playback::render(ctx);
     let t = |m: crate::i18n::Msg| ctx.prefs.text(m);
     dom! {
-        <div class="min-h-screen bg-[var(--bg-primary)]">
-            <header class="page-shell pt-8 pb-6">
-                {eyebrow_text(t(Msg::SettingsEyebrow))}
-                <div class="flex flex-wrap items-end justify-between gap-4">
-                    <div class="min-w-0">
-                        <h1 class="text-4xl md:text-5xl font-bold tracking-tight text-white leading-none">{t(Msg::SettingsTitle)}</h1>
-                    </div>
-                </div>
-            </header>
-            <div class="page-shell pb-8 flex gap-12">
-                <nav class="w-48 shrink-0 sticky top-8 self-start hidden md:block" aria-label={t(Msg::SettingsSections)}>
-                    <div class="space-y-0.5">
-                        <div aria-current="true" class="w-full min-h-[44px] flex items-center text-left px-3 py-2 rounded-lg text-sm tabular-nums transition-all text-brand bg-brand/10 border border-brand/20">{t(Msg::SectionAccount)}</div>
-                    </div>
-                </nav>
-                <div class="flex-1 min-w-0">
-                    <div class="section-stack">
-                        {appearance_section}
+        <div class="section-stack">
+            {appearance_section}
+            {playback_section}
                         <section id="account" class="scroll-mt-24 animate-rise">
                             <div class="mb-4">
                                 <div class="flex items-center gap-3 mb-1">
@@ -163,14 +237,9 @@ pub fn render(ctx: &Ctx) -> DomNode {
                             </div>
                             <div class="border-t border-white/5 mt-8 mb-8"></div>
                         </section>
-                        {profile_section}
-                        {apps_section}
-                        {podcasts_section}
-                        {soulseek_section}
-                        {identification_section}
-                    </div>
-                </div>
-            </div>
+            {profile_section}
+            {apps_section}
+            {podcasts_section}
         </div>
     }
 }
