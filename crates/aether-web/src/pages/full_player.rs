@@ -29,6 +29,12 @@ fn script(code: &str) {
     }
 }
 
+fn stop_lyric_animation() {
+    script(
+        "(()=>{const p=document.querySelector('[data-testid=lyrics-panel]');if(p)p.scrollTo({top:p.scrollTop,behavior:'instant'});})()",
+    );
+}
+
 pub fn entry(ctx: &Ctx, open: Value<bool>) -> DomNode {
     let shown = ctx.player.current().map(|item| item.is_some());
     let ctx = ctx.clone();
@@ -172,8 +178,8 @@ fn lyrics_panel(ctx: &Ctx) -> DomNode {
                 DetailState::Ready(reply) => lyrics_text(&ctx, &reply, follow.clone()),
             }
         }));
-        let wheel = { let follow = follow.clone(); move |_: vertigo::WheelEvent| follow.borrow_mut().manual(get_driver().utc_now()) };
-        let down = { let follow = follow.clone(); move |e: vertigo::PointerEvent| follow.borrow_mut().hold(e.pointer_id, get_driver().utc_now()) };
+        let wheel = { let follow = follow.clone(); move |_: vertigo::WheelEvent| { stop_lyric_animation(); follow.borrow_mut().manual(get_driver().utc_now()); } };
+        let down = { let follow = follow.clone(); move |e: vertigo::PointerEvent| { stop_lyric_animation(); follow.borrow_mut().hold(e.pointer_id, get_driver().utc_now()); } };
         let release = { let follow = follow.clone(); move |e: vertigo::PointerEvent| follow.borrow_mut().release(e.pointer_id, get_driver().utc_now()) };
         let scroll = { let follow = follow.clone(); move |_: vertigo::ScrollEvent| follow.borrow_mut().scrolled(get_driver().utc_now()) };
         let key = { let follow = follow.clone(); move |e: vertigo::KeyDownEvent| {
@@ -186,6 +192,7 @@ fn lyrics_panel(ctx: &Ctx) -> DomNode {
                 "End" => "p.scrollTo(0,p.scrollHeight)",
                 _ => return false,
             };
+            stop_lyric_animation();
             follow.borrow_mut().manual(get_driver().utc_now());
             script(&format!("(()=>{{const p=document.querySelector('[data-testid=lyrics-panel]');if(p){{{action};}}}})()"));
             true
@@ -226,7 +233,7 @@ fn lyrics_text(ctx: &Ctx, reply: &LyricsReply, follow: Rc<RefCell<lyrics::Follow
     let rows: Vec<DomNode> = lines.iter().enumerate().map(|(i, line)| {
         let class = active.map(move |at| if at == Some(i) { "block w-full text-left py-3 text-xl font-semibold text-brand" } else { "block w-full text-left py-3 text-lg text-[var(--text-secondary)]" }.to_owned());
         let is_current = active.map(move |at| if at == Some(i) { Some("true".to_owned()) } else { None });
-        let manual_focus = { let follow = follow.clone(); move || follow.borrow_mut().manual(get_driver().utc_now()) };
+        let manual_focus = { let follow = follow.clone(); move || { stop_lyric_animation(); follow.borrow_mut().manual(get_driver().utc_now()); } };
         let seek = { let player = ctx.player.clone(); let at = line.at; move |_| player.seek(at as f64 / 1000.0) };
         dom! { <button type="button" data-testid="lyrics-line" aria-current={is_current} class={class} on_focus={manual_focus} on_click={seek}>{line.text.clone()}</button> }
     }).collect();
@@ -245,7 +252,7 @@ fn lyrics_text(ctx: &Ctx, reply: &LyricsReply, follow: Rc<RefCell<lyrics::Follow
                     get_driver().next_paint().await;
                     if alive.get() {
                         // Scroll only the lyrics pane, never the page or keyboard focus.
-                        script("(()=>{const p=document.querySelector('[data-testid=lyrics-panel]');const l=p?.querySelector('[data-testid=lyrics-line][aria-current=true]');if(!p||!l)return;const a=p.getBoundingClientRect(),b=l.getBoundingClientRect();p.scrollTo({top:p.scrollTop+b.top-a.top-(p.clientHeight-b.height)/2,behavior:'instant'});})()");
+                        script("(()=>{const p=document.querySelector('[data-testid=lyrics-panel]');const l=p?.querySelector('[data-testid=lyrics-line][aria-current=true]');if(!p||!l)return;const a=p.getBoundingClientRect(),b=l.getBoundingClientRect();p.scrollTo({top:p.scrollTop+b.top-a.top-(p.clientHeight-b.height)/2,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});})()");
                     }
                 });
             }
