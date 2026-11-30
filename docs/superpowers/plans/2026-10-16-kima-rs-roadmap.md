@@ -14,6 +14,8 @@ This decision supersedes older scheduling/dependency-order notes in the historic
 
 ## M10 current functional slice
 
+Current S8b checkpoint (D-364): Users tab lists/creates accounts with explicit role and deletes other accounts after exact-name confirmation. Actual account creation/login/deletion, permission gates and persistence verified, browser28 plus playback/nav regression24, settings13/SSR12. S8 remains partial only for outstanding Server/full Library content and final layout; existing-role editing lacks a backend route and is explicitly not claimed.
+
 Current S8a checkpoint (D-363): existing settings grouped into You/Library/Sources with guarded hash navigation; per-profile playback-quality preference saves without restarting current audio. Settings12/SSR12/browser24 verified. S8 is partial: users management and full Server/Library panels remain; no empty placeholder pages added.
 
 Latest bounded acceptance: playlist hide/restore and up/down ordering (D-362) complete, including reversed order, profile isolation, sidebar/picker filtering and read-only public controls. Browser29/29, native playlist2/2 and rows6/6, required SSR12/12. This closes S7 buttons, not M10 as a whole; drag is optional and share links remain M8. Next functional slice: Settings shell/playback/users (S8), with earlier radio handoff and search combined-result/visual gaps still explicit.
