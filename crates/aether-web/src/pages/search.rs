@@ -4,7 +4,89 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use aether_api_types::search::SearchResponse;
+use aether_api_types::library::{Album, Artist, Track};
+use aether_api_types::podcasts::EpisodeHit;
+use serde::Deserialize;
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PodcastHit {
+    id: String,
+    title: String,
+    author: Option<String>,
+    image_url: Option<String>,
+}
+
+/// The existing endpoint also searches followed podcasts and their episodes.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct SearchResponse {
+    artists: Vec<Artist>,
+    albums: Vec<Album>,
+    tracks: Vec<Track>,
+    podcasts: Vec<PodcastHit>,
+    episodes: Vec<EpisodeHit>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    All,
+    Artists,
+    Albums,
+    Tracks,
+    Podcasts,
+    Episodes,
+}
+
+impl Group {
+    const ALL: [Self; 6] = [
+        Self::All,
+        Self::Artists,
+        Self::Albums,
+        Self::Tracks,
+        Self::Podcasts,
+        Self::Episodes,
+    ];
+    fn count(self, found: &SearchResponse) -> usize {
+        match self {
+            Self::All => {
+                found.artists.len()
+                    + found.albums.len()
+                    + found.tracks.len()
+                    + found.podcasts.len()
+                    + found.episodes.len()
+            }
+            Self::Artists => found.artists.len(),
+            Self::Albums => found.albums.len(),
+            Self::Tracks => found.tracks.len(),
+            Self::Podcasts => found.podcasts.len(),
+            Self::Episodes => found.episodes.len(),
+        }
+    }
+    fn shows(self, group: Self) -> bool {
+        self == Self::All || self == group
+    }
+    fn id(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Artists => "artists",
+            Self::Albums => "albums",
+            Self::Tracks => "tracks",
+            Self::Podcasts => "podcasts",
+            Self::Episodes => "episodes",
+        }
+    }
+    fn label(self) -> Msg {
+        match self {
+            Self::All => Msg::SearchAll,
+            Self::Artists => Msg::TabArtists,
+            Self::Albums => Msg::TabAlbums,
+            Self::Tracks => Msg::TabTracks,
+            Self::Podcasts => Msg::SectionPodcasts,
+            Self::Episodes => Msg::PodcastSearchEpisodes,
+        }
+    }
+}
+
 use vertigo::{Computed, DomNode, Value, bind, dom, get_driver};
 
 use crate::api::client::load;
@@ -39,6 +121,7 @@ pub fn encode_query(q: &str) -> String {
 }
 
 pub fn render(ctx: &Ctx) -> DomNode {
+    let selected = Value::new(Group::All);
     // The query the results are for: the top bar's text, once typing paused.
     let settled = Value::new(vertigo::transaction(|c| ctx.query.get(c)));
     let generation = Rc::new(Cell::new(0_u32));
@@ -57,33 +140,43 @@ pub fn render(ctx: &Ctx) -> DomNode {
                 dom! { <span /> }
             }));
 
-    let body = settled.to_computed().render_value(bind!(ctx, |q: String| {
-        let Some(q) = normalize(&q) else {
-            return page(
-                ctx.prefs.text(Msg::NavSearch),
-                empty_state(
-                    "search",
-                    ctx.prefs.text(Msg::TypeToSearch),
-                    ctx.prefs.text(Msg::TypeToSearchHelp),
+    let body = settled
+        .to_computed()
+        .render_value(bind!(ctx, selected, |q: String| {
+            let Some(q) = normalize(&q) else {
+                return page(
+                    ctx.prefs.text(Msg::NavSearch),
+                    empty_state(
+                        "search",
+                        ctx.prefs.text(Msg::TypeToSearch),
+                        ctx.prefs.text(Msg::TypeToSearchHelp),
+                    ),
+                );
+            };
+            // The query is the user's own text: shown as typed, never translated.
+            let heading = fixed_text(q.clone());
+            let resource = load(bind!(ctx, async move {
+                ctx.client
+                    .get::<SearchResponse>(&format!(
+                        "/api/search?q={}&limit={LIMIT}",
+                        encode_query(&q)
+                    ))
+                    .await
+            }));
+            page(
+                heading,
+                resource_view(
+                    &ctx.prefs,
+                    resource,
+                    bind!(ctx, selected, |found: Rc<SearchResponse>| {
+                        let bar = filters(&ctx, &found, selected.clone());
+                        let content = selected
+                            .render_value(bind!(ctx, found, |group| groups(&ctx, &found, group)));
+                        dom! { <div>{bar}{content}</div> }
+                    }),
                 ),
-            );
-        };
-        // The query is the user's own text: shown as typed, never translated.
-        let heading = fixed_text(q.clone());
-        let resource = load(bind!(ctx, async move {
-            ctx.client
-                .get::<SearchResponse>(&format!("/api/search?q={}&limit={LIMIT}", encode_query(&q)))
-                .await
+            )
         }));
-        page(
-            heading,
-            resource_view(
-                &ctx.prefs,
-                resource,
-                bind!(ctx, |found: Rc<SearchResponse>| groups(&ctx, &found)),
-            ),
-        )
-    }));
 
     // The administrator can carry the same text over to a Soulseek search (the page reads the box).
     let soulseek = crate::shell::admin_session(ctx).render_value(bind!(ctx, |admin: bool| {
@@ -104,7 +197,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
 
 fn page(heading: Computed<String>, content: DomNode) -> DomNode {
     dom! {
-        <div class="min-h-screen relative overflow-hidden">
+        <div data-testid="search-page" class="min-h-screen relative overflow-hidden">
             <div class="relative z-(--z-raised) page-shell py-8">
                 <div class="mb-8">
                     <div class="flex items-center justify-between mb-6">
@@ -119,9 +212,39 @@ fn page(heading: Computed<String>, content: DomNode) -> DomNode {
     }
 }
 
-fn section(bar: &'static str, title: Computed<String>, body: DomNode) -> DomNode {
+fn filters(ctx: &Ctx, found: &SearchResponse, selected: Value<Group>) -> DomNode {
+    let buttons: Vec<DomNode> = Group::ALL.into_iter().map(|group| {
+        let count = group.count(found).to_string();
+        let pressed = selected.map(move |value| (value == group).to_string());
+        let pick = bind!(selected, |_| selected.set(group));
+        let id = format!("search-filter-{}", group.id());
+        dom! {
+            <button type="button" data-testid={id} data-result-count={count.clone()} aria-pressed={pressed} on_click={pick}
+                class="shrink-0 rounded-full border border-white/10 px-4 py-2 text-sm hover:bg-white/10 aria-pressed:bg-brand/20 aria-pressed:text-brand focus-visible:ring-2 focus-visible:ring-brand/60">
+                {ctx.prefs.text(group.label())}<span class="ml-2 text-xs tabular-nums">{count}</span>
+            </button>
+        }
+    }).collect();
+    let limit = ctx
+        .prefs
+        .format(|locale| format!("{}: {LIMIT}", Msg::SearchGroupLimit.text(locale)));
     dom! {
-        <section>
+        <div class="mb-6 space-y-2 min-w-0">
+            <div role="group" aria-label={ctx.prefs.text(Msg::SearchFilters)} class="flex gap-2 overflow-x-auto pb-2">{..buttons}</div>
+            <p class="text-xs text-[var(--text-muted)]">{limit}</p>
+            <p class="text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::SearchFollowedHint)}</p>
+        </div>
+    }
+}
+
+fn section(
+    testid: &'static str,
+    bar: &'static str,
+    title: Computed<String>,
+    body: DomNode,
+) -> DomNode {
+    dom! {
+        <section data-testid={testid}>
             <div class="flex items-center gap-3 mb-6">
                 <span class={bar}></span>
                 <h2 class="font-bold tracking-tight text-white text-2xl">{title}</h2>
@@ -132,8 +255,8 @@ fn section(bar: &'static str, title: Computed<String>, body: DomNode) -> DomNode
     }
 }
 
-fn groups(ctx: &Ctx, found: &SearchResponse) -> DomNode {
-    if found.artists.is_empty() && found.albums.is_empty() && found.tracks.is_empty() {
+fn groups(ctx: &Ctx, found: &SearchResponse, selected: Group) -> DomNode {
+    if selected.count(found) == 0 {
         return empty_state(
             "search",
             ctx.prefs.text(Msg::NoMatches),
@@ -142,7 +265,7 @@ fn groups(ctx: &Ctx, found: &SearchResponse) -> DomNode {
     }
     let token = ctx.session.current_token();
     let locale = ctx.prefs.locale.to_computed();
-    let artists = if found.artists.is_empty() {
+    let artists = if !selected.shows(Group::Artists) || found.artists.is_empty() {
         dom! { <span /> }
     } else {
         let cards: Vec<DomNode> = found
@@ -171,21 +294,23 @@ fn groups(ctx: &Ctx, found: &SearchResponse) -> DomNode {
             })
             .collect();
         section(
+            "search-section-artists",
             "w-1 rounded-full shrink-0 h-8 bg-type-artist",
             ctx.prefs.text(Msg::TabArtists),
             media_grid(cards),
         )
     };
-    let tracks = if found.tracks.is_empty() {
+    let tracks = if !selected.shows(Group::Tracks) || found.tracks.is_empty() {
         dom! { <span /> }
     } else {
         section(
+            "search-section-tracks",
             "w-1 rounded-full shrink-0 h-8 bg-type-track",
             ctx.prefs.text(Msg::TabTracks),
             compact_rows(ctx, found.tracks.clone()),
         )
     };
-    let albums = if found.albums.is_empty() {
+    let albums = if !selected.shows(Group::Albums) || found.albums.is_empty() {
         dom! { <span /> }
     } else {
         let cards: Vec<DomNode> = found
@@ -213,9 +338,66 @@ fn groups(ctx: &Ctx, found: &SearchResponse) -> DomNode {
             })
             .collect();
         section(
+            "search-section-albums",
             "w-1 rounded-full shrink-0 h-8 bg-type-album",
             ctx.prefs.text(Msg::TabAlbums),
             media_grid(cards),
+        )
+    };
+    let podcasts = if !selected.shows(Group::Podcasts) || found.podcasts.is_empty() {
+        dom! { <span /> }
+    } else {
+        let cards: Vec<_> = found
+            .podcasts
+            .iter()
+            .enumerate()
+            .map(|(i, hit)| {
+                media_card(
+                    locale.clone(),
+                    Card {
+                        href: Route::PodcastShow { id: hit.id.clone() }.to_string(),
+                        covers: crate::pages::podcasts::image_url(
+                            hit.image_url.as_deref(),
+                            300,
+                            token.as_deref(),
+                        )
+                        .into_iter()
+                        .collect(),
+                        title: hit.title.clone(),
+                        subtitle: fixed_text(hit.author.clone().unwrap_or_default()),
+                        kind: Kind::Podcast,
+                        on_play: None,
+                        index: i,
+                    },
+                )
+            })
+            .collect();
+        section(
+            "search-section-podcasts",
+            "w-1 rounded-full shrink-0 h-8 bg-type-podcast",
+            ctx.prefs.text(Msg::SectionPodcasts),
+            media_grid(cards),
+        )
+    };
+    let episodes = if !selected.shows(Group::Episodes) || found.episodes.is_empty() {
+        dom! { <span /> }
+    } else {
+        let rows: Vec<_> = found.episodes.iter().map(|hit| {
+            let href = Route::PodcastShow { id: hit.podcast_id.to_string() }.to_string();
+            let date = hit.published_at.as_deref().and_then(|date| date.get(..10)).unwrap_or_default();
+            let meta = if date.is_empty() { hit.podcast_title.clone() } else { format!("{} · {date}", hit.podcast_title) };
+            dom! {
+                <a data-testid="search-episode" href={href} class="block rounded-lg border border-white/10 px-4 py-3 hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-brand/60">
+                    <p class="text-sm font-medium text-[var(--text-primary)] break-words">{hit.title.clone()}</p>
+                    <p class="text-xs text-[var(--text-muted)] mt-1">{meta}</p>
+                </a>
+            }
+        }).collect();
+        section(
+            "search-section-episodes",
+            "w-1 rounded-full shrink-0 h-8 bg-type-podcast",
+            ctx.prefs.text(Msg::PodcastSearchEpisodes),
+            dom! { <div class="space-y-2">{..rows}</div> },
         )
     };
     dom! {
@@ -223,6 +405,8 @@ fn groups(ctx: &Ctx, found: &SearchResponse) -> DomNode {
             {artists}
             {tracks}
             {albums}
+            {podcasts}
+            {episodes}
         </div>
     }
 }
@@ -230,6 +414,27 @@ fn groups(ctx: &Ctx, found: &SearchResponse) -> DomNode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn podcast_only_results_are_not_empty_and_counts_respect_the_selected_group() {
+        let found: SearchResponse = serde_json::from_value(serde_json::json!({
+            "artists": [], "albums": [], "tracks": [], "audiobooks": [],
+            "podcasts": [{"id":"01a2167e-a56d-759c-a175-99a2ba5e608a", "title":"Original CASE", "author":null, "imageUrl":null, "description":null, "episodeCount":3}],
+            "episodes": [{"id":"01a2167e-a56e-70e8-8a4e-e1d781e52884", "podcastId":"01a2167e-a56d-759c-a175-99a2ba5e608a", "podcastTitle":"Original CASE", "title":"Episode", "publishedAt":null}]
+        })).unwrap();
+        assert_eq!(Group::All.count(&found), 2);
+        assert_eq!(Group::Podcasts.count(&found), 1);
+        assert_eq!(Group::Episodes.count(&found), 1);
+        assert_eq!(Group::Tracks.count(&found), 0);
+        assert_eq!(Group::Artists.count(&found), 0);
+        assert_eq!(Group::Albums.count(&found), 0);
+        assert_eq!(found.podcasts[0].title, "Original CASE");
+        assert_eq!(
+            Group::ALL.len(),
+            6,
+            "no audiobook/integration filter in this release"
+        );
+    }
 
     #[test]
     fn empty_or_blank_query_sends_no_request() {

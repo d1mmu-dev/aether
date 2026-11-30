@@ -742,6 +742,10 @@ catalogue! {
     // collection: tabs, refine panel, toolbar
     TabArtists => ("Artists", "Artyści"),
     TabAlbums => ("Albums", "Albumy"),
+    SearchAll => ("All", "Wszystko"),
+    SearchFilters => ("Filter search results", "Filtruj wyniki wyszukiwania"),
+    SearchGroupLimit => ("Maximum results per group", "Maksymalna liczba wyników w grupie"),
+    SearchFollowedHint => ("Podcast results come from shows followed by this profile.", "Wyniki podcastów pochodzą z audycji obserwowanych przez ten profil."),
     TabTracks => ("Tracks", "Utwory"),
     Refine => ("Refine", "Dostosuj"),
     RefineButton => ("Refine: sort and per-page options", "Dostosuj: sortowanie i liczba na stronie"),
