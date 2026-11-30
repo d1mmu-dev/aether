@@ -1,8 +1,8 @@
 //! `/playlists/<id>`: hero (mosaic cover, name, counts), play / shuffle / visibility / delete, the track table.
 //!
 //! Every change is followed by a refetch (not an optimistic edit): the page then always shows what the
-//! backend has, including its error when a call is refused. Not in the UI: share links, hiding, and reordering
-//! (up / down / drag), see the README.
+//! backend has, including its error when a call is refused. Hide/restore is per profile; adjacent moves
+//! use item ids and stored-order anchors. Share links and drag reordering remain outside this slice.
 
 use std::rc::Rc;
 
@@ -237,7 +237,7 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
                 let disabled = busy.map({ let edge = body.is_none(); move |b| b || edge });
                 let label = ctx.prefs.text(if up { Msg::PlaylistMoveUp } else { Msg::PlaylistMoveDown });
                 let action = if up { "move-up" } else { "move-down" };
-                let glyph = if up { "arrow-up" } else { "arrow-down" };
+                let glyph = if up { "chevron-up" } else { "chevron-down" };
                 let move_click = bind!(ctx, id, item_id, body, busy, message, reload, |_| {
                     let Some(body) = body.clone() else { return; };
                     if vertigo::transaction(|c| busy.get(c)) { return; }
