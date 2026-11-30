@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Odkrywanie podcastów w wyszukiwarce (D-360):** tryby „Twoja biblioteka” i „Znajdź podcasty”. Katalog Apple zwraca do 8 audycji; karty prowadzą do podglądu, bez automatycznego obserwowania. Filtr AI respektuje ustawienie profilu i nie ponawia zapytania. Przeglądarka 17/17, regresja biblioteki 26/26, SSR 12/12; rzeczywisty katalog zwrócił 8 wyników. S5 nadal częściowe: wyróżniony najlepszy wynik i pełne ujednolicenie wyszukiwania Soulseek pozostają otwarte.
+
 **Wyszukiwanie — filtry i podcasty (D-359):** filtry Wszystko/Artyści/Albumy/Utwory/Podcasty/Odcinki z licznikami; zmiana filtra nie powtarza zapytania. Wyniki uwzględniają audycje obserwowane przez profil i ich odcinki; odcinek prowadzi do audycji. Na telefonie pasek filtrów przewijany poziomo. Przeglądarka 26/26, SSR 12/12. S5 nadal częściowe: odkrywanie podcastów i pełne zakładki wyszukiwania pozostają otwarte.
 
 **Przerwy instrumentalne w tekście (D-358):** puste znaczniki LRC kończą podświetlenie poprzedniego wersu zamiast być ignorowane. Znaczniki źródłowe nadal decydują o synchronizacji; aplikacja nie wykrywa obecności wokalu. Test przeglądarkowy 13/13.
