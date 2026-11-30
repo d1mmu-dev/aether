@@ -14,6 +14,8 @@ This decision supersedes older scheduling/dependency-order notes in the historic
 
 ## M10 current functional slice
 
+Current S9a checkpoint (D-365): Library status/progress/failures and bounded operator controls implemented. Logic2/SSR12/browser31 plus settings regression24; real progress reads and browser-intercepted commands verified without changing the live queue. Destructive maintenance/performance controls and Server settings remain open; next prioritize Server settings over further optional polish.
+
 Current S8b checkpoint (D-364): Users tab lists/creates accounts with explicit role and deletes other accounts after exact-name confirmation. Actual account creation/login/deletion, permission gates and persistence verified, browser28 plus playback/nav regression24, settings13/SSR12. S8 remains partial only for outstanding Server/full Library content and final layout; existing-role editing lacks a backend route and is explicitly not claimed.
 
 Current S8a checkpoint (D-363): existing settings grouped into You/Library/Sources with guarded hash navigation; per-profile playback-quality preference saves without restarting current audio. Settings12/SSR12/browser24 verified. S8 is partial: users management and full Server/Library panels remain; no empty placeholder pages added.
