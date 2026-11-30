@@ -158,7 +158,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
                 {eyebrow_text(ctx.prefs.text(Msg::SettingsEyebrow))}
                 <h1 class="text-4xl md:text-5xl font-bold tracking-tight">{ctx.prefs.text(Msg::SettingsTitle)}</h1>
             </header>
-            <div class="page-shell pb-8 flex flex-col md:flex-row gap-8">
+            <div class="page-shell pb-32 flex flex-col md:flex-row gap-8">
                 <div class="md:w-48 shrink-0 md:sticky md:top-8 self-start">{navigation}</div>
                 <div class="flex-1 min-w-0">{body}</div>
             </div>
