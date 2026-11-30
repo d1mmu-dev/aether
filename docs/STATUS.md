@@ -1,6 +1,8 @@
 # Aether — stan prac
 
-**Bieżący utwór w kolejce (D-354):** aktualnie odtwarzany utwór pozostaje także na swoim miejscu w liście, podświetlony i opisany jako „Teraz odtwarzane”. Dotyczy wszystkich widoków kolejki. Przeglądarka 38/38.
+**Dodatkowe kontrolki odtwarzacza (D-355):** losowanie, trzy tryby powtarzania i wyłącznik czasowy dostępne także w rozwiniętym widoku, ze wspólnym stanem zwykłego odtwarzacza. Test przeglądarkowy 37/37. Bieżący utwór w kolejce pozostaje podświetlony bez dodatkowego podpisu.
+
+**Bieżący utwór w kolejce (D-354):** aktualnie odtwarzany utwór pozostaje także na swoim miejscu w liście, podświetlony; dodatkowy napis usunięty na prośbę właściciela. Dotyczy wszystkich widoków kolejki. Przeglądarka 38/38.
 
 **Rozwinięty odtwarzacz i teksty (D-353):** widok z dużą okładką, sterowaniem, pozycją, głośnością, jakością, kolejką i tekstem utworu. LRC podświetla aktywny wers; kliknięcie wersu przewija audio. Otwarcie/zamknięcie nie przerywa muzyki. Pierwszy fragment S4; dodatkowe kontrolki i dopracowanie pozostają otwarte. Przeglądarka 28/28 (audio rzeczywiste, teksty testowe podstawione), regresje kolejki 36/36 i źródła 35/35.
 
