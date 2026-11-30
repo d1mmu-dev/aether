@@ -4,9 +4,13 @@
 **Divergence log:** `docs/DIVERGENCES.md` (every difference from upstream goes here, in the same commit)
 **Upstream pin:** kima-hub @ `c7527577d925b20f5adf410c7fd4e0c8ac250f69` (v1.12.3). Moved from v1.11.0 (old pin) by M-SYNC (owner, 2026-11-05); D-148 "stay on the old pin" is void. Until M-SYNC-C lands, `frontend/` is a v1.11.0 reference (fork commit `93dee5f`). [Superseded 2026-11-18 (owner): the bundled `frontend/` is removed; the reference UI is the latest upstream in an external checkout, pulled before each comparison with its SHA recorded; this pin stays for ported code, model hashes and fixtures (D-180).] M4's ported ML code (`kima-ml`) still cites the old pin as provenance of the algorithm it ports; its rebuild on v1.12.3 is M4 follow-up work, not M-SYNC. kima-web's visual target is the v1.12.3 UI.
 
-## Current execution order (owner decision, 2026-11-24)
+## Current execution order and 1.0 scope (owner decision)
 
-Finish the working M7 flow (search → download → library), without making native Soulseek/Lidarr completion a prerequisite for visual work, then **M10 visual layer and remaining screens → M12 remote ML → M8 security hardening → M11 Chromecast/AirPlay → M6b audiobooks last**. This supersedes older scheduling/dependency-order notes in the historical table below; milestone identifiers and unfinished acceptance gates remain unchanged. Screens for capabilities not yet implemented receive their actual functionality with that later milestone, not fake working controls. Essential security prerequisites (including short-lived casting/remote-ML stream tokens) and fixes for discovered vulnerabilities stay with the feature that needs them; deferring the dedicated hardening milestone does not waive those protections.
+**Version 1.0: finish M10 → M12 → M8, in exactly that order**, then complete release acceptance (functional/visual checks, installation/upgrade, documentation, CI and owner-authorized merge). M12 remote audio analysis is optional: the built-in local ML path remains the default so the application works standalone.
+
+**A later version: M6b audiobooks (still optional) → remaining M11 casting and M7 integrations.** The owner placed audiobooks before those two deferred milestones; their relative order is not yet specified. Remaining M7 includes parked Spotify playlist import, Lidarr/Last.fm-dependent screens and native Soulseek. Existing working slskd functionality remains available; deferral does not remove shipped functionality. None of these three milestones, or UI requiring their unimplemented backends, blocks version 1.0 or M10 completion.
+
+This decision supersedes older scheduling/dependency-order notes in the historical table below. Milestone identifiers and unfinished acceptance gates remain unchanged; deferred work is not marked done. Screens for deferred capabilities receive functionality with their milestone, not fake working controls. Essential security prerequisites for remote ML and fixes for discovered vulnerabilities stay with the feature that needs them; deferring the dedicated hardening milestone does not waive those protections.
 
 ## M10 current functional slice
 

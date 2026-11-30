@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Zakres 1.0 — decyzja właściciela:** kończymy **M10 → M12 → M8**, dokładnie w tej kolejności, a potem odbiór wydania. Audiobooki (opcjonalne), casting M11 i reszta integracji M7 są na kolejną wersję; audiobooki przed pozostałymi dwoma etapami. Istniejący Soulseek/slskd zostaje. Brakujące ekrany zależne od odłożonych integracji nie blokują M10 ani 1.0.
+
 **Pauza i wznowienie kolekcji (D-352):** główne przyciski albumu, artysty, miksu i playlisty pauzują/wznawiają własną aktywną kolejkę bez restartowania utworu. Zachowane poprawki kolejki, indeks i pozycja. Test rzeczywistej przeglądarki 35/35; kolejka 36/36.
 
 **Dwuklik i podwójne dotknięcie (D-351):** wiersze utworów uruchamiają odtwarzanie po dwukliku/podwójnym dotknięciu; pojedynczy klik nie odtwarza. Kontrolki i linki pozostają niezależne. Przeglądarka: 10/10, regresja kolejki: 36/36.
