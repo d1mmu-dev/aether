@@ -13,6 +13,7 @@ mod icons;
 mod icons_data;
 #[cfg(test)]
 mod original_case;
+mod lyrics;
 mod media_session;
 mod pages;
 mod player;

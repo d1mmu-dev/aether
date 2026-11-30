@@ -170,13 +170,17 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
     let panel_open = Value::new(false);
     // The phone / tablet queue sheet, and the clear-queue dialog both queue views open.
     let sheet_open = Value::new(false);
+    let full_open = Value::new(false);
     let clearing = Value::new(false);
     // What's new is read once per signed-in frame; the page behind its window is inert while it shows.
     let wn = WhatsNew::default();
     wn.start(ctx);
     let actions = wn.actions(ctx);
     let open_whats_new: Rc<dyn Fn()> = Rc::new(bind!(ctx, wn, || wn.chip_click(&ctx)));
-    let inert = flag(wn.is_shown());
+    let inert = {
+        let (news, full) = (wn.is_shown(), full_open.clone());
+        flag(Computed::from(move |c| news.get(c) || full.get(c)))
+    };
     let toast = ctx.toast.to_computed().render_value(|t| match t {
         Some((_, message)) => dom! {
             <div role="status" class="fixed top-20 right-4 z-(--z-dropdown) max-w-sm rounded-lg border border-white/10 bg-[var(--bg-hover)] px-4 py-3 text-sm text-white shadow-lg">
@@ -207,11 +211,12 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
                 </main>
                 {side_panel(ctx, panel_open, clearing.clone())}
             </div>
-            {ctx.player.desktop_bar(vibe_button(ctx), ctx.prefs.locale.to_computed())}
-            {ctx.player.mobile_mini(ctx.prefs.locale.to_computed(), queue_button(ctx, sheet_open.clone()))}
+            {ctx.player.desktop_bar(vibe_button(ctx), crate::pages::full_player::entry(ctx, full_open.clone()), ctx.prefs.locale.to_computed())}
+            {ctx.player.mobile_mini(ctx.prefs.locale.to_computed(), queue_button(ctx, sheet_open.clone()), { let (ctx, full_open) = (ctx.clone(), full_open.clone()); Rc::new(move || crate::pages::full_player::entry(&ctx, full_open.clone())) })}
             {bottom_nav(&ctx.prefs, route)}
             {queue_sheet(ctx, sheet_open, clearing.clone())}
             </div>
+            {crate::pages::full_player::overlay(ctx, full_open, clearing.clone())}
             {crate::queue_panel::clear_dialog(ctx, clearing)}
             {whats_new::gate(&ctx.prefs, &wn, &actions)}
             {toast}

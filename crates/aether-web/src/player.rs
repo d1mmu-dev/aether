@@ -1133,6 +1133,15 @@ impl Player {
         Computed::from(move |ctx| (queue.get(ctx), index.get(ctx)))
     }
 
+    pub fn progress(&self) -> Computed<(f64, f64)> {
+        let (position, duration) = (self.0.position.clone(), self.0.duration.clone());
+        Computed::from(move |c| (position.get(c), duration.get(c)))
+    }
+
+    pub fn volume(&self) -> Computed<f64> {
+        self.0.volume.to_computed()
+    }
+
     /// Whether playback runs (reactive).
     pub fn playing(&self) -> Computed<bool> {
         self.0.playing.to_computed()
@@ -1274,7 +1283,7 @@ impl Player {
     }
 
     /// `0..=100`.
-    fn set_volume(&self, percent: f64) {
+    pub(crate) fn set_volume(&self, percent: f64) {
         let percent = percent.clamp(0.0, 100.0);
         self.0.volume.set(percent);
         if let Some(audio) = self.0.audio.borrow().clone() {
@@ -1509,7 +1518,7 @@ impl Player {
 
     /// The current stream's format and bit rate (D316) for a bar; `testid` names the bar. Nothing
     /// while the lookup runs or for an episode; "unknown" when the lookup failed.
-    fn quality_view(&self, locale: Computed<Locale>, testid: &'static str) -> DomNode {
+    pub(crate) fn quality_view(&self, locale: Computed<Locale>, testid: &'static str) -> DomNode {
         let (now, current) = (self.0.quality.clone(), self.current());
         let state = Computed::from(move |ctx| {
             let id = current.get(ctx).map(|i| i.id);
@@ -1621,7 +1630,7 @@ impl Player {
     /// The desktop player bar (`UniversalPlayer` at its widest: cover + title, transport, seek, volume).
     /// The desktop player bar. `vibe` is the "match this vibe" control the shell builds (it needs the
     /// router and the server's features); it sits after repeat, as upstream's `VibeToggleButton`.
-    pub fn desktop_bar(&self, vibe: DomNode, locale: Computed<Locale>) -> DomNode {
+    pub fn desktop_bar(&self, vibe: DomNode, expand: DomNode, locale: Computed<Locale>) -> DomNode {
         let me = self.clone();
         let t = |m: Msg| locale.map(move |l| m.text(l).to_owned());
         let current = self.current();
@@ -1847,6 +1856,7 @@ impl Player {
                                     {repeat_icon}
                                 </button>
                                 {vibe}
+                                {expand}
                             </div>
                             <div class="w-full flex items-center gap-3">
                                 <span class={times_class}>{position_text}</span>
@@ -1891,7 +1901,12 @@ impl Player {
 
     /// The phone / tablet mini player: floats above the bottom navigation, only while a track is loaded.
     /// `queue` draws the button that opens the queue sheet (the shell owns the sheet).
-    pub fn mobile_mini(&self, locale: Computed<Locale>, queue: Rc<dyn Fn() -> DomNode>) -> DomNode {
+    pub fn mobile_mini(
+        &self,
+        locale: Computed<Locale>,
+        queue: Rc<dyn Fn() -> DomNode>,
+        expand: Rc<dyn Fn() -> DomNode>,
+    ) -> DomNode {
         let controls_label = locale.map(|l| Msg::PlaybackControls.text(l).to_owned());
         let me = self.clone();
         let progress = {
@@ -1907,7 +1922,7 @@ impl Player {
             })
         };
         let play_label = play_label(&self.0.playing, &locale);
-        self.current().render_value(bind!(me, progress, play_label, controls_label, locale, queue, |item: Option<QueueItem>| {
+        self.current().render_value(bind!(me, progress, play_label, controls_label, locale, queue, expand, |item: Option<QueueItem>| {
             let play_icon = me.0.playing.render_value(|playing| {
                 if playing {
                     icon("pause", "w-5 h-5")
@@ -1945,6 +1960,7 @@ impl Player {
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-1.5 flex-shrink-0" role="group" aria-label={controls_label.clone()}>
+                                        {expand()}
                                         {queue()}
                                         <button class="w-10 h-10 rounded-full flex items-center justify-center transition bg-brand text-black hover:scale-105"
                                             aria-label={play_label.clone()} title={play_label.clone()} on_click={bind!(me, |_| me.toggle())}>
