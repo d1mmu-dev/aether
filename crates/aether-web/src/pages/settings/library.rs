@@ -161,17 +161,23 @@ impl Page {
         let offset = vertigo::transaction(|c| self.offset.get(c));
         let page = self.clone();
         get_driver().spawn(async move {
-            let result: Result<Snapshot, ApiError> = async {
+            let result: Result<Option<Snapshot>, ApiError> = async {
                 let state = page
                     .ctx
                     .client
                     .get::<Pipeline>("/api/enrichment/status")
                     .await?;
+                if !page.alive.get() {
+                    return Ok(None);
+                }
                 let progress = page
                     .ctx
                     .client
                     .get::<Progress>("/api/enrichment/progress")
                     .await?;
+                if !page.alive.get() {
+                    return Ok(None);
+                }
                 let failures = page
                     .ctx
                     .client
@@ -179,11 +185,11 @@ impl Page {
                         "/api/enrichment/failures?limit={LIMIT}&offset={offset}"
                     ))
                     .await?;
-                Ok(Snapshot {
+                Ok(Some(Snapshot {
                     state,
                     progress,
                     failures,
-                })
+                }))
             }
             .await;
             if !page.alive.get() {
@@ -191,10 +197,11 @@ impl Page {
             }
             page.reading.set(false);
             match result {
-                Ok(data) => {
+                Ok(Some(data)) => {
                     page.error.set(None);
                     page.data.set(Some(Rc::new(data)));
                 }
+                Ok(None) => {}
                 Err(e) => page.error.set(Some(UiError::Server(e.message))),
             }
         });
@@ -299,7 +306,7 @@ pub fn render(ctx: &Ctx, me: Computed<Resource<Rc<MeResponse>>>) -> DomNode {
             let Some(action)=action else{return dom!{<span/>};};
             let cancel=bind!(page,|_|page.confirmed.set(None));
             let send=bind!(page,|_|page.command(action));
-            let disabled=Computed::from(bind!(page,|c| {page.reading.get(c)||page.busy.get(c)||page.error.get(c).is_some()}));
+            let disabled=Computed::from(bind!(page,|c| {page.reading.get(c)||page.busy.get(c)||page.error.get(c).is_some()||!page.data.get(c).is_some_and(|s|action.allowed(s.state.status))}));
             dom!{
                 <div class="rounded-lg border border-white/20 p-4 space-y-3" data-testid="library-confirmation">
                     <p>{page.ctx.prefs.text(Msg::LibraryConfirmHint)}</p><p class="font-semibold">{page.ctx.prefs.text(action.label())}</p>
