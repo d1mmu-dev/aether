@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use aether_api_types::mixes::{Mix, MixDetail, MixTrack};
-use vertigo::{Computed, DomNode, Reactive, Value, bind, dom, get_driver};
+use vertigo::{Computed, DomNode, Value, bind, dom, get_driver};
 
 use crate::api::client::ApiError;
 use crate::api::mixes::{self, MixSaved, mix_item};
@@ -208,7 +208,8 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
                 return;
             }
             saving.set(true);
-            get_driver().spawn(bind!(ctx, saving, mix_id, async move {
+            let session_token = ctx.session.current_token();
+            get_driver().spawn(bind!(ctx, saving, mix_id, session_token, async move {
                 let answer = mixes::save(&ctx.client, &mix_id, &browser_time_zone()).await;
                 let open = match answer {
                     Ok(MixSaved::Created { id, .. }) => {
@@ -224,16 +225,16 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
                         None
                     }
                 };
-                saving.set(false);
                 if let Some(playlist) = open {
                     get_driver().sleep(OPEN_PLAYLIST_AFTER_MS).await;
-                    // Only while the listener is still on this mix.
-                    let here = vertigo::transaction(|c| ctx.router.get(c))
-                        == Route::Mix { id: mix_id.clone() };
-                    if here {
+                    // The save belongs to the session, not to the mounted mix page.
+                    // Keep the button locked through the handoff; leaving the mix must
+                    // not cancel it, but signing out or changing profile must.
+                    if session_token.is_some() && ctx.session.current_token() == session_token {
                         ctx.router.set(Route::Playlist { id: playlist });
                     }
                 }
+                saving.set(false);
             }));
         })
     };
