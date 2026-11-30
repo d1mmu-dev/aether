@@ -14,6 +14,8 @@ This decision supersedes older scheduling/dependency-order notes in the historic
 
 ## M10 current functional slice
 
+Current S9b checkpoint (D-366): all five Settings navigation groups exist with supported content. Server adds update checks and Fanart credential/probe flow; address and stored root explicitly read-only (effective MUSIC_PATH unavailable from API). Browser28/payload1/SSR12 verified. S8 core navigation/playback/users complete; full original settings parity is not claimed. Remaining S9 maintenance/performance and other M10 functional/visual gates stay open.
+
 Current S9a checkpoint (D-365): Library status/progress/failures and bounded operator controls implemented. Logic2/SSR12/browser31 plus settings regression24; real progress reads and browser-intercepted commands verified without changing the live queue. Destructive maintenance/performance controls and Server settings remain open; next prioritize Server settings over further optional polish.
 
 Current S8b checkpoint (D-364): Users tab lists/creates accounts with explicit role and deletes other accounts after exact-name confirmation. Actual account creation/login/deletion, permission gates and persistence verified, browser28 plus playback/nav regression24, settings13/SSR12. S8 remains partial only for outstanding Server/full Library content and final layout; existing-role editing lacks a backend route and is explicitly not claimed.
