@@ -1,4 +1,5 @@
 //! Existing enrichment progress and reversible operator controls.
+mod maintenance;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -317,11 +318,13 @@ pub fn render(ctx: &Ctx, me: Computed<Resource<Rc<MeResponse>>>) -> DomNode {
                 </div>
             }
         }));
+            let maintenance = maintenance::render(&page);
             root.child(header)
                 .child(error)
                 .child(notice)
                 .child(confirm)
                 .child(content)
+                .child(maintenance)
                 .into()
         }),
     )
