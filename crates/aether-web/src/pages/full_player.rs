@@ -212,7 +212,7 @@ fn lyrics_text(ctx: &Ctx, reply: &LyricsReply, follow: Rc<RefCell<lyrics::Follow
     let lines = Rc::new(lyrics::parse(
         reply.synced_lyrics.as_deref().unwrap_or_default(),
     ));
-    if lines.is_empty() {
+    if !lines.iter().any(|line| !line.text.is_empty()) {
         return match reply
             .plain_lyrics
             .as_deref()
@@ -230,7 +230,7 @@ fn lyrics_text(ctx: &Ctx, reply: &LyricsReply, follow: Rc<RefCell<lyrics::Follow
         let lines = lines.clone();
         move |(at, _)| lyrics::active(&lines, at)
     });
-    let rows: Vec<DomNode> = lines.iter().enumerate().map(|(i, line)| {
+    let rows: Vec<DomNode> = lines.iter().enumerate().filter(|(_, line)| !line.text.is_empty()).map(|(i, line)| {
         let class = active.map(move |at| if at == Some(i) { "block w-full text-left py-3 text-xl font-semibold text-brand" } else { "block w-full text-left py-3 text-lg text-[var(--text-secondary)]" }.to_owned());
         let is_current = active.map(move |at| if at == Some(i) { Some("true".to_owned()) } else { None });
         let manual_focus = { let follow = follow.clone(); move || { stop_lyric_animation(); follow.borrow_mut().manual(get_driver().utc_now()); } };

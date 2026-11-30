@@ -35,9 +35,6 @@ pub fn parse(text: &str) -> Vec<Line> {
             _ => continue,
         };
         let text = text.trim_start();
-        if text.is_empty() {
-            continue;
-        }
         let minutes: u64 = minutes.parse().unwrap_or(0);
         let seconds: u64 = seconds.parse().unwrap_or(0);
         lines.push(Line {
@@ -57,6 +54,7 @@ pub fn active(lines: &[Line], seconds: f64) -> Option<usize> {
     lines
         .partition_point(|line| line.at as f64 <= at)
         .checked_sub(1)
+        .filter(|&i| !lines[i].text.is_empty())
 }
 
 /// Manual navigation suspends automatic centering for three seconds after the last interaction.
@@ -101,6 +99,18 @@ impl Follow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timestamped_empty_lines_end_the_previous_vocal_phrase() {
+        let lines = parse(
+            "[00:47.97]I could magically heal you\n[00:51.17] \n[01:04.48]You are far beyond\n[01:10.31]Next verse\n[01:14.00] ",
+        );
+        assert_eq!(active(&lines, 50.0), Some(0));
+        assert_eq!(active(&lines, 51.17), None);
+        assert_eq!(active(&lines, 60.0), None);
+        assert_eq!(active(&lines, 68.0), Some(2));
+        assert_eq!(active(&lines, 75.0), None);
+    }
 
     #[test]
     fn follow_centers_the_current_verse_on_open_and_when_it_changes() {
@@ -168,6 +178,10 @@ mod tests {
                 Line {
                     at: 1200,
                     text: "First".into()
+                },
+                Line {
+                    at: 2000,
+                    text: String::new()
                 },
                 Line {
                     at: 3450,
