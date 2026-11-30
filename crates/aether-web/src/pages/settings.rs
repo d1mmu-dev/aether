@@ -3,6 +3,7 @@
 
 mod appearance;
 mod apps;
+mod library;
 mod playback;
 mod profiles;
 mod soulseek;
@@ -141,7 +142,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
     // Mount only the selected panel, so hidden sources cannot keep polling in the background.
     let body = effective.render_value(bind!(ctx, me, |tab| match tab {
         Tab::You => personal(&ctx),
-        Tab::Library => identification_section(&ctx, me.clone()),
+        Tab::Library => dom! { <div class="section-stack">{library::render(&ctx, me.clone())}{identification_section(&ctx, me.clone())}</div> },
         Tab::Sources => soulseek::section(&ctx, me.clone()),
         Tab::People => users::render(&ctx, me.clone()),
     }));
