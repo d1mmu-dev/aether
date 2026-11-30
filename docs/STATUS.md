@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Płynne śledzenie tekstu (D-357):** automatyczne przewijanie jest animowane, ale ręczna interakcja natychmiast je przerywa i zachowuje 3-sekundową pauzę. Respektuje ograniczenie animacji systemu. Przeglądarka 31/31.
+
 **Podążanie za tekstem (D-356):** zsynchronizowany tekst otwiera się przy aktualnym wersie i automatycznie za nim przewija. Ręczne przewijanie/fokus zatrzymuje śledzenie; wraca po 3 sekundach bez kolejnej interakcji. Bez przenoszenia fokusu klawiatury. Desktop i telefon: 22/22, regresja odtwarzacza 37/37.
 
 **Dodatkowe kontrolki odtwarzacza (D-355):** losowanie, trzy tryby powtarzania i wyłącznik czasowy dostępne także w rozwiniętym widoku, ze wspólnym stanem zwykłego odtwarzacza. Test przeglądarkowy 37/37. Bieżący utwór w kolejce pozostaje podświetlony bez dodatkowego podpisu.
