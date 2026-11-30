@@ -20,7 +20,7 @@ use crate::icons::icon;
 use crate::player::queue_item;
 use crate::route::Route;
 use crate::tracklist::{RowExtra, playlist_rows};
-use crate::ui::{Ctx, cover_url, resource_view};
+use crate::ui::{Ctx, cover_url, flag, resource_view};
 
 pub fn render(ctx: &Ctx, id: String) -> DomNode {
     let reload = Value::new(0_u32);
@@ -49,6 +49,47 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
     let tracks: Vec<Track> = detail.items.iter().map(|i| i.track.clone()).collect();
     let playlist_name = detail.summary.playlist.name.clone();
     let is_public = detail.summary.playlist.is_public;
+    let is_owner = detail.summary.is_owner;
+    let is_hidden = detail.summary.is_hidden;
+    let busy = Value::new(false);
+    let reversed = detail.summary.playlist.reverse_order;
+    let item_ids = Rc::new(
+        detail
+            .items
+            .iter()
+            .map(|i| i.id.to_string())
+            .collect::<Vec<_>>(),
+    );
+    let toggle_hidden = bind!(ctx, id, message, reload, busy, |_| {
+        if vertigo::transaction(|c| busy.get(c)) {
+            return;
+        }
+        busy.set(true);
+        message.set(None);
+        get_driver().spawn(bind!(ctx, id, message, reload, busy, async move {
+            let path = format!("/api/playlists/{id}/hide");
+            let result = if is_hidden {
+                ctx.client.delete::<MessageResponse>(&path).await
+            } else {
+                ctx.client
+                    .post::<_, MessageResponse>(&path, &serde_json::json!({}))
+                    .await
+            };
+            busy.set(false);
+            match result {
+                Ok(_) => {
+                    ctx.playlists_rev.change(|n| *n += 1);
+                    reload.change(|n| *n += 1);
+                }
+                Err(e) => message.set(Some(UiError::Server(e.message))),
+            }
+        }));
+    });
+    let hidden_label = prefs.text(if is_hidden {
+        Msg::UnhidePlaylist
+    } else {
+        Msg::HidePlaylist
+    });
     let name = Value::new(playlist_name.clone());
     let editing = Value::new(false);
     let confirming = Value::new(false);
@@ -180,35 +221,84 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
     }));
 
     let remove: RowExtra = {
+        let busy = busy.clone();
         let (ctx, id, message, reload) = (ctx.clone(), id.clone(), message.clone(), reload.clone());
         let (label, hint) = (
             ctx.prefs.text(Msg::RemoveFromPlaylist),
             ctx.prefs.text(Msg::RemoveFromPlaylist),
         );
-        Rc::new(move |track: &Track| {
-            let track_id = track.id.to_string();
-            let click = bind!(ctx, id, message, reload, |_| {
-                get_driver().spawn(bind!(ctx, id, message, reload, track_id, async move {
-                    match ctx
-                        .client
-                        .delete::<RemoveItemResponse>(&format!(
-                            "/api/playlists/{id}/items/{track_id}"
-                        ))
-                        .await
-                    {
-                        Ok(_) => {
-                            ctx.playlists_rev.change(|n| *n += 1);
-                            reload.change(|n| *n += 1);
+        Rc::new(move |index: usize, track: &Track| {
+            if !is_owner {
+                return dom! { <span class="hidden" /> };
+            }
+            let item_id = item_ids[index].clone();
+            let moves: Vec<DomNode> = [true, false].into_iter().map(|up| {
+                let body = super::move_anchor(&item_ids, index, up, reversed);
+                let disabled = busy.map({ let edge = body.is_none(); move |b| b || edge });
+                let label = ctx.prefs.text(if up { Msg::PlaylistMoveUp } else { Msg::PlaylistMoveDown });
+                let action = if up { "move-up" } else { "move-down" };
+                let glyph = if up { "arrow-up" } else { "arrow-down" };
+                let move_click = bind!(ctx, id, item_id, body, busy, message, reload, |_| {
+                    let Some(body) = body.clone() else { return; };
+                    if vertigo::transaction(|c| busy.get(c)) { return; }
+                    busy.set(true);
+                    message.set(None);
+                    get_driver().spawn(bind!(ctx, id, item_id, body, busy, message, reload, async move {
+                        let result = ctx.client.post::<_, aether_api_types::playlists::MoveItemResponse>(
+                            &format!("/api/playlists/{id}/items/{item_id}/move"), &body).await;
+                        busy.set(false);
+                        match result {
+                            Ok(_) => { ctx.playlists_rev.change(|n| *n += 1); reload.change(|n| *n += 1); }
+                            Err(e) => message.set(Some(UiError::Server(e.message))),
                         }
-                        Err(err) => message.set(Some(UiError::Server(err.message))),
+                    }));
+                });
+                dom! {
+                    <button type="button" name={action} title={label.clone()} aria-label={label} disabled={flag(disabled)} on_click={move_click}
+                        class="w-11 h-11 md:w-9 md:h-9 flex items-center justify-center rounded-lg hover:bg-white/10 text-[var(--text-muted)] disabled:opacity-30 disabled:cursor-not-allowed">
+                        {icon(glyph, "w-4 h-4")}
+                    </button>
+                }
+            }).collect();
+            let track_id = track.id.to_string();
+            let click = bind!(ctx, id, message, reload, busy, |_| {
+                if vertigo::transaction(|c| busy.get(c)) {
+                    return;
+                }
+                busy.set(true);
+                get_driver().spawn(bind!(
+                    ctx,
+                    id,
+                    message,
+                    reload,
+                    track_id,
+                    busy,
+                    async move {
+                        match ctx
+                            .client
+                            .delete::<RemoveItemResponse>(&format!(
+                                "/api/playlists/{id}/items/{track_id}"
+                            ))
+                            .await
+                        {
+                            Ok(_) => {
+                                ctx.playlists_rev.change(|n| *n += 1);
+                                reload.change(|n| *n += 1);
+                            }
+                            Err(err) => message.set(Some(UiError::Server(err.message))),
+                        }
+                        busy.set(false);
                     }
-                }));
+                ));
             });
             dom! {
-                <button name="remove-track" aria-label={label.clone()} title={hint.clone()} on_click={click}
+                <span data-playlist-item={item_id} class="contents">
+                {..moves}
+                <button disabled={flag(busy.to_computed())} name="remove-track" aria-label={label.clone()} title={hint.clone()} on_click={click}
                     class="w-11 h-11 md:w-9 md:h-9 flex items-center justify-center rounded-lg hover:bg-white/10 text-[var(--text-muted)] hover:text-danger-light transition-all">
                     {icon("x", "w-4 h-4")}
                 </button>
+                </span>
             }
         })
     };
@@ -284,7 +374,11 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
         }
     };
 
-    let title_view = editing.render_value(bind!(name, save_name, editing, playlist_name, prefs, |is_editing: bool| {
+    let title_view = if !is_owner {
+        let title = playlist_name.clone();
+        dom! { <h1 class="text-2xl md:text-4xl font-bold break-words mb-2">{title}</h1> }
+    } else {
+        editing.render_value(bind!(name, save_name, editing, playlist_name, prefs, |is_editing: bool| {
         if is_editing {
             let on_key = bind!(save_name, editing, |event: vertigo::KeyDownEvent| {
                 match event.code.as_str() {
@@ -315,7 +409,8 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
                     on_click={start}>{title}</h1>
             }
         }
-    }));
+    }))
+    };
 
     let play_button = if tracks.is_empty() {
         dom! { <span class="hidden" /> }
@@ -410,13 +505,19 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
                     {play_button}
                     {shuffle_button}
                     <div class="flex-1"></div>
-                    <button name="toggle-public" class={visibility_class} title={visibility_title.clone()} aria-label={visibility_title} on_click={toggle_public}>
+                    <button type="button" name="toggle-hidden" aria-pressed={is_hidden.to_string()} title={hidden_label.clone()} aria-label={hidden_label} on_click={toggle_hidden} disabled={flag(busy.to_computed())}
+                        class="h-11 w-11 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:bg-white/10">
+                        {icon(if is_hidden { "eye" } else { "eye-off" }, "w-5 h-5")}
+                    </button>
+                    {if is_owner { dom! { <div class="flex gap-4">
+                    <button disabled={flag(busy.to_computed())} name="toggle-public" class={visibility_class} title={visibility_title.clone()} aria-label={visibility_title} on_click={toggle_public}>
                         {visibility_icon}
                     </button>
-                    <button name="delete-playlist" title={prefs.text(Msg::DeletePlaylist)} aria-label={prefs.text(Msg::DeletePlaylist)} on_click={ask}
+                    <button disabled={flag(busy.to_computed())} name="delete-playlist" title={prefs.text(Msg::DeletePlaylist)} aria-label={prefs.text(Msg::DeletePlaylist)} on_click={ask}
                         class="h-8 w-8 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:text-danger-light transition-all">
                         {icon("trash-2", "w-5 h-5")}
                     </button>
+                    </div> } } else { dom! { <span class="hidden" /> } }}
                 </div>
             </div>
             <div class="relative page-shell pb-32">{list}</div>

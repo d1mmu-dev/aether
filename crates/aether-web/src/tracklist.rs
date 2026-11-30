@@ -18,7 +18,7 @@ use crate::route::Route;
 use crate::ui::{Ctx, cover_url, format_time, resource_view, rows_box};
 
 /// Extra per-row controls (the playlist page adds "Remove").
-pub type RowExtra = Rc<dyn Fn(&Track) -> DomNode>;
+pub type RowExtra = Rc<dyn Fn(usize, &Track) -> DomNode>;
 
 fn token(ctx: &Ctx) -> Option<String> {
     ctx.session.current_token()
@@ -157,13 +157,14 @@ pub fn playlist_picker(ctx: &Ctx, button: PickerButton, on_pick: OnPick) -> DomN
             &ctx.prefs,
             resource,
             bind!(ctx, open, on_pick, |lists: Rc<Vec<PlaylistListEntry>>| {
-                if lists.is_empty() {
+                if !lists.iter().any(|p| p.summary.is_owner && !p.summary.is_hidden) {
                     return dom! {
                         <span class="block px-3 py-2 text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::NoPlaylistsPicker)}</span>
                     };
                 }
                 let buttons: Vec<DomNode> = lists
                     .iter()
+                    .filter(|p| p.summary.is_owner && !p.summary.is_hidden)
                     .map(|p| {
                         let name = p.summary.playlist.name.clone();
                         let id = p.summary.playlist.id.to_string();
@@ -493,7 +494,7 @@ pub fn playlist_rows(
             let n = (i + 1).to_string();
             let cover = cover_box(ctx, t, 80, "relative w-10 h-10 bg-[var(--bg-primary)] rounded-lg shrink-0 overflow-hidden border border-white/10");
             let queue = queue_button(ctx, t, "w-11 h-11 md:w-9 md:h-9 flex items-center justify-center rounded-lg hover:bg-white/10 text-[var(--text-muted)] hover:text-white transition-all");
-            let more = extra(t);
+            let more = extra(i, t);
             let badge = quality_badge(ctx, t);
             dom! {
                 <div data-track-row="true" on_click={row_tap} class="grid grid-cols-[40px_minmax(0,1fr)_96px] md:grid-cols-[64px_minmax(0,2fr)_minmax(0,1fr)_56px_160px] gap-2 md:gap-4 px-4 py-2 rounded-lg hover:bg-white/[0.03] transition-all group cursor-pointer border border-transparent hover:border-white/5 touch-manipulation">
@@ -515,7 +516,7 @@ pub fn playlist_rows(
                     </div>
                     <p class="hidden md:block self-center text-xs tabular-nums text-[var(--text-muted)] truncate">{album_title}</p>
                     <span class="hidden md:block self-center text-xs tabular-nums text-[var(--text-muted)] text-right">{len}</span>
-                    <div class="flex items-center justify-end gap-1" on_click={stop_row_tap}>
+                    <div class="flex flex-wrap items-center justify-end gap-1" on_click={stop_row_tap}>
                         {queue}
                         {more}
                     </div>

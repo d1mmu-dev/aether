@@ -742,6 +742,11 @@ catalogue! {
     // collection: tabs, refine panel, toolbar
     TabArtists => ("Artists", "Artyści"),
     TabAlbums => ("Albums", "Albumy"),
+    HidePlaylist => ("Hide playlist for this profile", "Ukryj playlistę dla tego profilu"),
+    UnhidePlaylist => ("Restore playlist for this profile", "Przywróć playlistę dla tego profilu"),
+    ShowHiddenPlaylists => ("Show hidden playlists", "Pokaż ukryte playlisty"),
+    PlaylistMoveUp => ("Move track up", "Przenieś utwór wyżej"),
+    PlaylistMoveDown => ("Move track down", "Przenieś utwór niżej"),
     SearchTopArtist => ("Top artist · Your library", "Wyróżniony artysta · Twoja biblioteka"),
     SearchOpenArtist => ("View artist", "Otwórz wykonawcę"),
     SearchLibraryMode => ("Your library", "Twoja biblioteka"),

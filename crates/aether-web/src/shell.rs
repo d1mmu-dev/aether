@@ -630,6 +630,7 @@ fn playlist_stack(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                 };
                 let items: Vec<DomNode> = lists
                     .iter()
+                    .filter(|p| !p.summary.is_hidden)
                     .enumerate()
                     .map(|(i, p)| playlist_link(&route, &locale, i, p))
                     .collect();

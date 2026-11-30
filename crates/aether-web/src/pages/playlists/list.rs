@@ -56,6 +56,9 @@ fn play_playlist(ctx: &Ctx, id: String) {
 }
 
 pub fn render(ctx: &Ctx) -> DomNode {
+    let show_hidden = Value::new(false);
+    let hidden_pressed = show_hidden.map(|show| show.to_string());
+    let toggle_hidden = bind!(show_hidden, |_| show_hidden.change(|show| *show = !*show));
     let name = Value::new(String::new());
     let error: Value<Option<UiError>> = Value::new(None);
     let busy = Value::new(false);
@@ -144,16 +147,28 @@ pub fn render(ctx: &Ctx) -> DomNode {
             .await
     }));
     let description = {
-        let (resource, locale) = (resource.clone(), ctx.prefs.locale.clone());
+        let (resource, locale, show_hidden) = (
+            resource.clone(),
+            ctx.prefs.locale.clone(),
+            show_hidden.clone(),
+        );
         vertigo::Computed::from(move |c| match resource.get(c) {
-            vertigo::Resource::Ready(lists) => playlist_count(locale.get(c), lists.len() as i64),
+            vertigo::Resource::Ready(lists) => playlist_count(
+                locale.get(c),
+                lists
+                    .iter()
+                    .filter(|p| show_hidden.get(c) || !p.summary.is_hidden)
+                    .count() as i64,
+            ),
             _ => "\u{a0}".to_owned(),
         })
     };
     let lists = resource_view(
         &ctx.prefs,
         resource,
-        bind!(ctx, |lists: Rc<Vec<PlaylistListEntry>>| {
+        bind!(ctx, show_hidden, |lists: Rc<Vec<PlaylistListEntry>>| {
+            show_hidden.render_value(bind!(ctx, lists, |show: bool| {
+            let lists: Vec<_> = lists.iter().filter(|p| show || !p.summary.is_hidden).collect();
             if lists.is_empty() {
                 return empty_state(
                     "list-music",
@@ -195,6 +210,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
                     {media_grid(cards)}
                 </div>
             }
+            }))
         }),
     );
 
@@ -208,7 +224,11 @@ pub fn render(ctx: &Ctx) -> DomNode {
                         <p class="mt-3 text-sm text-[var(--text-muted)]">{description}</p>
                     </div>
                 </div>
-                <div class="flex flex-wrap items-center gap-2 mt-5">{create_button}</div>
+                <div class="flex flex-wrap items-center gap-2 mt-5">
+                    {create_button}
+                    <button type="button" name="show-hidden" aria-pressed={hidden_pressed} on_click={toggle_hidden}
+                        class="px-3 py-2 rounded-lg text-sm border border-white/10 aria-pressed:text-brand hover:bg-white/5">{prefs.text(Msg::ShowHiddenPlaylists)}</button>
+                </div>
                 {panel}
             </header>
             <div class="relative page-shell pb-24 animate-rise">{lists}</div>
