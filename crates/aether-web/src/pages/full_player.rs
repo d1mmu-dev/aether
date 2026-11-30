@@ -7,8 +7,9 @@ use crate::pages::library_detail::DetailState;
 use crate::player::episode_ids;
 use crate::ui::{Ctx, format_time};
 use serde::Deserialize;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use vertigo::{Computed, DomNode, JsJson, Value, bind, dom, get_driver};
+use vertigo::{Computed, DomElement, DomNode, DropResource, JsJson, Value, bind, dom, get_driver};
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -152,6 +153,7 @@ fn lyrics_panel(ctx: &Ctx) -> DomNode {
             return dom! { <p class="p-6 text-[var(--text-muted)]">{ctx.prefs.text(Msg::NoLyrics)}</p> };
         };
         let loader = Loader::<LyricsReply>::new();
+        let follow = Rc::new(RefCell::new(lyrics::Follow::default()));
         let start = {
             let (ctx, loader, id) = (ctx.clone(), loader.clone(), id.clone());
             move || { let (client, id) = (ctx.client.clone(), id.clone()); loader.start(async move { client.get(&format!("/api/library/tracks/{id}/lyrics")).await }); }
@@ -159,7 +161,7 @@ fn lyrics_panel(ctx: &Ctx) -> DomNode {
         start();
         let retry = move |_| start();
         let retry = Rc::new(retry);
-        let body = loader.state.render_value(bind!(ctx, retry, |state: DetailState<LyricsReply>| {
+        let body = loader.state.render_value(bind!(ctx, retry, follow, |state: DetailState<LyricsReply>| {
             match state {
                 DetailState::Loading => dom! { <p role="status" class="p-6">{ctx.prefs.text(Msg::Loading)}</p> },
                 DetailState::Missing => dom! { <p class="p-6">{ctx.prefs.text(Msg::NoLyrics)}</p> },
@@ -167,14 +169,39 @@ fn lyrics_panel(ctx: &Ctx) -> DomNode {
                     let retry = retry.clone();
                     dom! { <div class="p-6 space-y-3"><p title={message}>{ctx.prefs.text(Msg::LyricsFailed)}</p><button type="button" data-testid="lyrics-retry" class="px-4 py-2 rounded-lg bg-white/10" on_click={move |e| retry(e)}>{ctx.prefs.text(Msg::TryAgain)}</button></div> }
                 }
-                DetailState::Ready(reply) => lyrics_text(&ctx, &reply),
+                DetailState::Ready(reply) => lyrics_text(&ctx, &reply, follow.clone()),
             }
         }));
-        loader.root("lyrics-panel").attr_static("class", "flex-1 overflow-y-auto p-4").child(body).into()
+        let wheel = { let follow = follow.clone(); move |_: vertigo::WheelEvent| follow.borrow_mut().manual(get_driver().utc_now()) };
+        let down = { let follow = follow.clone(); move |e: vertigo::PointerEvent| follow.borrow_mut().hold(e.pointer_id, get_driver().utc_now()) };
+        let release = { let follow = follow.clone(); move |e: vertigo::PointerEvent| follow.borrow_mut().release(e.pointer_id, get_driver().utc_now()) };
+        let scroll = { let follow = follow.clone(); move |_: vertigo::ScrollEvent| follow.borrow_mut().scrolled(get_driver().utc_now()) };
+        let key = { let follow = follow.clone(); move |e: vertigo::KeyDownEvent| {
+            let action = match e.key.as_str() {
+                "ArrowDown" => "p.scrollBy(0,40)",
+                "ArrowUp" => "p.scrollBy(0,-40)",
+                "PageDown" => "p.scrollBy(0,p.clientHeight*0.8)",
+                "PageUp" => "p.scrollBy(0,-p.clientHeight*0.8)",
+                "Home" => "p.scrollTo(0,0)",
+                "End" => "p.scrollTo(0,p.scrollHeight)",
+                _ => return false,
+            };
+            follow.borrow_mut().manual(get_driver().utc_now());
+            script(&format!("(()=>{{const p=document.querySelector('[data-testid=lyrics-panel]');if(p){{{action};}}}})()"));
+            true
+        }};
+        loader.root("lyrics-panel")
+            .attr_static("class", "flex-1 overflow-y-auto p-4")
+            .attr_static("style", "scroll-behavior: auto;")
+            .attr_static("tabindex", "0")
+            .attr("aria-label", ctx.prefs.text(Msg::Lyrics))
+            .on_wheel(wheel).on_scroll(scroll).on_pointer_down(down)
+            .hook_pointer_up(release.clone()).hook_pointer_cancel(release)
+            .on_key_down(key).child(body).into()
     }))
 }
 
-fn lyrics_text(ctx: &Ctx, reply: &LyricsReply) -> DomNode {
+fn lyrics_text(ctx: &Ctx, reply: &LyricsReply, follow: Rc<RefCell<lyrics::Follow>>) -> DomNode {
     let lines = Rc::new(lyrics::parse(
         reply.synced_lyrics.as_deref().unwrap_or_default(),
     ));
@@ -199,8 +226,30 @@ fn lyrics_text(ctx: &Ctx, reply: &LyricsReply) -> DomNode {
     let rows: Vec<DomNode> = lines.iter().enumerate().map(|(i, line)| {
         let class = active.map(move |at| if at == Some(i) { "block w-full text-left py-3 text-xl font-semibold text-brand" } else { "block w-full text-left py-3 text-lg text-[var(--text-secondary)]" }.to_owned());
         let is_current = active.map(move |at| if at == Some(i) { Some("true".to_owned()) } else { None });
+        let manual_focus = { let follow = follow.clone(); move || follow.borrow_mut().manual(get_driver().utc_now()) };
         let seek = { let player = ctx.player.clone(); let at = line.at; move |_| player.seek(at as f64 / 1000.0) };
-        dom! { <button type="button" data-testid="lyrics-line" aria-current={is_current} class={class} on_click={seek}>{line.text.clone()}</button> }
+        dom! { <button type="button" data-testid="lyrics-line" aria-current={is_current} class={class} on_focus={manual_focus} on_click={seek}>{line.text.clone()}</button> }
     }).collect();
-    dom! { <div data-testid="lyrics-synced">{..rows}</div> }
+    let root = DomElement::new("div")
+        .attr_static("data-testid", "lyrics-synced")
+        .child(dom! { <div>{..rows}</div> });
+    if get_driver().is_browser() {
+        let alive = Rc::new(Cell::new(true));
+        let retired = alive.clone();
+        root.append_drop_resource(DropResource::new(move || retired.set(false)));
+        root.append_drop_resource(get_driver().set_interval(100, move || {
+            let line = vertigo::transaction(|c| active.get(c));
+            if follow.borrow_mut().target(get_driver().utc_now(), line).is_some() {
+                let alive = alive.clone();
+                get_driver().spawn(async move {
+                    get_driver().next_paint().await;
+                    if alive.get() {
+                        // Scroll only the lyrics pane, never the page or keyboard focus.
+                        script("(()=>{const p=document.querySelector('[data-testid=lyrics-panel]');const l=p?.querySelector('[data-testid=lyrics-line][aria-current=true]');if(!p||!l)return;const a=p.getBoundingClientRect(),b=l.getBoundingClientRect();p.scrollTo({top:p.scrollTop+b.top-a.top-(p.clientHeight-b.height)/2,behavior:'instant'});})()");
+                    }
+                });
+            }
+        }));
+    }
+    root.into()
 }
