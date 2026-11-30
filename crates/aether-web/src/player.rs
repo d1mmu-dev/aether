@@ -1552,6 +1552,60 @@ impl Player {
         cover_url(&art, size, token.as_deref())
     }
 
+    /// Extra transport controls share the bar's state and guards, including station shuffle policy.
+    pub(crate) fn expanded_controls(&self, locale: Computed<Locale>) -> DomNode {
+        const BUTTON: &str = "w-11 h-11 flex items-center justify-center rounded-lg hover:bg-white/10 aria-pressed:text-brand disabled:opacity-30";
+        let shuffle_pressed = self.0.shuffle.map(|v| v.to_string());
+        let shuffle_disabled = flag(self.0.station_live.to_computed());
+        let shuffle_label = {
+            let station = self.0.station_live.clone();
+            let locale = locale.clone();
+            Computed::from(move |c| {
+                (if station.get(c) {
+                    Msg::ShuffleOffForStation
+                } else {
+                    Msg::Shuffle
+                })
+                .text(locale.get(c))
+                .to_owned()
+            })
+        };
+        let repeat_label = {
+            let repeat = self.0.repeat.clone();
+            let locale = locale.clone();
+            Computed::from(move |c| {
+                (match repeat.get(c) {
+                    Repeat::Off => Msg::RepeatOffHint,
+                    Repeat::All => Msg::RepeatAllHint,
+                    Repeat::One => Msg::RepeatOneHint,
+                })
+                .text(locale.get(c))
+                .to_owned()
+            })
+        };
+        let repeat_pressed = self.0.repeat.map(|r| (r != Repeat::Off).to_string());
+        let repeat_icon = self.0.repeat.render_value(|r| {
+            icon(
+                if r == Repeat::One {
+                    "repeat-1"
+                } else {
+                    "repeat"
+                },
+                "w-5 h-5",
+            )
+        });
+        let me = self.clone();
+        let shuffle = bind!(me, |_| me.toggle_shuffle());
+        let repeat = bind!(me, |_| me.cycle_repeat());
+        dom! {
+            <div class="flex items-center justify-center gap-6">
+                <button type="button" data-testid="expanded-shuffle" class={BUTTON} disabled={shuffle_disabled} aria-pressed={shuffle_pressed} aria-label={shuffle_label.clone()} title={shuffle_label} on_click={shuffle}>{icon("shuffle", "w-5 h-5")}</button>
+                <button type="button" data-testid="expanded-repeat" class={BUTTON} aria-pressed={repeat_pressed} aria-label={repeat_label.clone()} title={repeat_label} on_click={repeat}>{repeat_icon}</button>
+                <div data-testid="expanded-sleep" class="relative flex items-center justify-center w-11 h-11">{self.sleep_timer(locale)}</div>
+            </div>
+        }
+    }
+
     /// The sleep-timer button with its preset popover (legacy `SleepTimer`).
     fn sleep_timer(&self, locale: Computed<Locale>) -> DomNode {
         let me = self.clone();
@@ -2041,6 +2095,42 @@ mod tests {
         p.play_source(source, vec![plain_item("a")]);
         p.apply_saved_state(vec![plain_item("b")], 0, false, None);
         assert_eq!(Player::read(&p.0.source), None);
+    }
+
+    #[test]
+    fn expanded_controls_show_shuffle_repeat_and_sleep_and_follow_the_shared_state() {
+        use vertigo::dev::inspect::{DomDebugFragment, log_start};
+        let p = player();
+        p.0.shuffle.set(true);
+        p.0.repeat.set(Repeat::One);
+        log_start();
+        let view: DomNode = DomElement::new("div")
+            .child(p.expanded_controls(Value::new(Locale::En).to_computed()))
+            .into();
+        let f = DomDebugFragment::from_log();
+        for id in ["expanded-shuffle", "expanded-repeat", "expanded-sleep"] {
+            assert!(
+                f.map
+                    .values()
+                    .any(|n| n.attrs.get(&"data-testid".into()).is_some_and(|v| v == id)),
+                "missing {id}"
+            );
+        }
+        for id in ["expanded-shuffle", "expanded-repeat"] {
+            let control = f
+                .map
+                .values()
+                .find(|n| n.attrs.get(&"data-testid".into()).is_some_and(|v| v == id))
+                .unwrap();
+            assert_eq!(
+                control
+                    .attrs
+                    .get(&"aria-pressed".into())
+                    .map(String::as_str),
+                Some("true")
+            );
+        }
+        drop(view);
     }
 
     fn plain_item(id: &str) -> QueueItem {

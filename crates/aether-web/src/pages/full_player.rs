@@ -129,6 +129,7 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
                             <button type="button" data-testid="full-player-play" class="w-16 h-16 rounded-full bg-brand text-[var(--color-on-brand)] flex items-center justify-center" aria-label={play_label} on_click={play}>{glyph}</button>
                             <button type="button" class="w-12 h-12 flex items-center justify-center" aria-label={ctx.prefs.text(Msg::NextTrack)} on_click={next}>{icon("skip-forward", "w-6 h-6")}</button>
                         </div>
+                        {ctx.player.expanded_controls(ctx.prefs.locale.to_computed())}
                         <label class="flex items-center gap-3 text-sm">{ctx.prefs.text(Msg::Volume)}<input type="range" class="flex-1" min="0" max="100" value={ctx.player.volume().map(|v| v.to_string())} aria-label={ctx.prefs.text(Msg::Volume)} on_input={volume}/></label>
                     </section>
                     <section class="min-w-0 flex flex-col rounded-xl border border-white/10 overflow-hidden" style="min-height: 24rem; max-height: 75vh;">

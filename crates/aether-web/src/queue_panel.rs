@@ -207,11 +207,6 @@ fn row(
     } else {
         "text-sm text-[var(--text-primary)] truncate"
     };
-    let marker = if is_current {
-        dom! { <span data-testid="queue-current-indicator" class="text-micro text-brand">{Msg::FullPlayer.text(locale)}</span> }
-    } else {
-        dom! { <span /> }
-    };
     let play_id = format!("{scope}-play-{index}");
     dom! {
         <div role="listitem" data-queue-row="" data-testid="queue-item" data-queue-index={index.to_string()} aria-current={current_attr} class={row_class}>
@@ -221,7 +216,6 @@ fn row(
                 <div class="flex-1 min-w-0">
                     <p class={title_class}>{title}</p>
                     <p class="text-xs text-[var(--text-muted)] truncate">{artist}</p>
-                    {marker}
                 </div>
                 <span class={duration_class}>{format_time(item.duration)}</span>
             </button>
@@ -437,6 +431,13 @@ mod tests {
                 .get(&"data-queue-index".into())
                 .map(String::as_str),
             Some("1")
+        );
+        assert!(
+            !f.map.values().any(|n| n
+                .attrs
+                .get(&"data-testid".into())
+                .is_some_and(|v| v == "queue-current-indicator")),
+            "highlight and aria-current are enough; no extra now-playing caption"
         );
         drop(node);
     }
