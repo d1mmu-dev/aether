@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Przerwy instrumentalne w tekście (D-358):** puste znaczniki LRC kończą podświetlenie poprzedniego wersu zamiast być ignorowane. Znaczniki źródłowe nadal decydują o synchronizacji; aplikacja nie wykrywa obecności wokalu. Test przeglądarkowy 13/13.
+
 **Płynne śledzenie tekstu (D-357):** automatyczne przewijanie jest animowane, ale ręczna interakcja natychmiast je przerywa i zachowuje 3-sekundową pauzę. Respektuje ograniczenie animacji systemu. Przeglądarka 31/31.
 
 **Podążanie za tekstem (D-356):** zsynchronizowany tekst otwiera się przy aktualnym wersie i automatycznie za nim przewija. Ręczne przewijanie/fokus zatrzymuje śledzenie; wraca po 3 sekundach bez kolejnej interakcji. Bez przenoszenia fokusu klawiatury. Desktop i telefon: 22/22, regresja odtwarzacza 37/37.
