@@ -189,8 +189,11 @@ token: `localStorage` record `aether-web.session` (the legacy Next.js app uses `
 - **Playlists** (`pages/playlists/`): list with a create form (creating opens the new playlist), detail with
   play all, rename, two-step delete and per-track remove. Every change refetches the playlist (no optimistic
   edits). Every track list (tracks, search, playlist) has a "＋ Playlist" picker (`tracklist.rs`); adding a
-  track that is already there answers 200 with `duplicated`, shown as "Already in <name>". Reordering and
-  hidden playlists are not in the UI (the detail page can toggle public/private).
+  track that is already there answers 200 with `duplicated`, shown as "Already in <name>". Owners reorder
+  tracks with up/down buttons (also in reversed display order); every move is persisted and refetched.
+  Hide/restore is per profile, with a "Show hidden playlists" list toggle. Hidden playlists are omitted
+  from the sidebar and add picker; the picker offers only writable playlists. Public playlists of other
+  profiles remain playable/readable but have no edit controls. Share links (M8) and drag reordering are not provided.
 - **Settings** (`pages/settings.rs`, `pages/settings/{profiles,apps,soulseek}.rs`): username and role from
   `GET /auth/me`, main-only password/profile management, the per-profile podcast AI preference and
   current-profile app tokens (M-PROF, described above). Password changes revoke old tokens and return
