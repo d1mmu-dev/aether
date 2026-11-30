@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Wyróżniony artysta i tryb Soulseek (D-361):** pierwszy artysta z odpowiedzi biblioteki jest wyróżniony z wejściem do profilu. Soulseek działa jako tryb w tym samym ekranie, wyłącznie dla administratora na głównym profilu i przy aktywnej funkcji serwera. Zapytanie przechodzi do formularza; wyszukiwanie i pobieranie nadal wymagają osobnej akcji. Zmiana tekstu w górnym pasku nie resetuje tego formularza. Przeglądarka 21/21, regresja odkrywania podcastów 17/17, SSR 12/12. Pełna zgodność S5 pozostaje otwarta: wspólna lista wyników lokalnych i zdalnych oraz docelowy układ.
+
 **Odkrywanie podcastów w wyszukiwarce (D-360):** tryby „Twoja biblioteka” i „Znajdź podcasty”. Katalog Apple zwraca do 8 audycji; karty prowadzą do podglądu, bez automatycznego obserwowania. Filtr AI respektuje ustawienie profilu i nie ponawia zapytania. Przeglądarka 17/17, regresja biblioteki 26/26, SSR 12/12; rzeczywisty katalog zwrócił 8 wyników. S5 nadal częściowe: wyróżniony najlepszy wynik i pełne ujednolicenie wyszukiwania Soulseek pozostają otwarte.
 
 **Wyszukiwanie — filtry i podcasty (D-359):** filtry Wszystko/Artyści/Albumy/Utwory/Podcasty/Odcinki z licznikami; zmiana filtra nie powtarza zapytania. Wyniki uwzględniają audycje obserwowane przez profil i ich odcinki; odcinek prowadzi do audycji. Na telefonie pasek filtrów przewijany poziomo. Przeglądarka 26/26, SSR 12/12. S5 nadal częściowe: odkrywanie podcastów i pełne zakładki wyszukiwania pozostają otwarte.
