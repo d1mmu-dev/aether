@@ -742,6 +742,8 @@ catalogue! {
     // collection: tabs, refine panel, toolbar
     TabArtists => ("Artists", "Artyści"),
     TabAlbums => ("Albums", "Albumy"),
+    SearchTopArtist => ("Top artist · Your library", "Wyróżniony artysta · Twoja biblioteka"),
+    SearchOpenArtist => ("View artist", "Otwórz wykonawcę"),
     SearchLibraryMode => ("Your library", "Twoja biblioteka"),
     SearchDiscoverMode => ("Find podcasts", "Znajdź podcasty"),
     SearchModes => ("Search source", "Źródło wyszukiwania"),

@@ -124,6 +124,7 @@ pub fn encode_query(q: &str) -> String {
 enum Mode {
     Library,
     Discover,
+    Soulseek,
 }
 
 fn mode_bar(ctx: &Ctx, mode: &Value<Mode>) -> DomNode {
@@ -141,7 +142,26 @@ fn mode_bar(ctx: &Ctx, mode: &Value<Mode>) -> DomNode {
             </button>
         }
     }).collect();
-    dom! { <div role="group" aria-label={ctx.prefs.text(Msg::SearchModes)} class="page-shell flex flex-wrap gap-2 pt-6">{..buttons}</div> }
+    let peer = crate::shell::admin_session(ctx).render_value(bind!(ctx, mode, |admin| {
+        if !admin { return dom! { <span class="hidden" /> }; }
+        let capability = load(bind!(ctx, async move {
+            ctx.client.get::<crate::api::soulseek::Capability>(crate::api::soulseek::PUBLIC_CONFIG_PATH).await
+        }));
+        capability.render_value(bind!(ctx, mode, |state| {
+            if !matches!(state, vertigo::Resource::Ready(ref cap) if cap.soulseek) {
+                return dom! { <span class="hidden" /> };
+            }
+            let pressed = mode.map(|current| (current == Mode::Soulseek).to_string());
+            let pick = bind!(mode, |_| mode.set(Mode::Soulseek));
+            dom! {
+                <button type="button" data-testid="search-mode-soulseek" aria-pressed={pressed} on_click={pick}
+                    class="rounded-full border border-white/10 px-4 py-2 text-sm aria-pressed:bg-brand/20 aria-pressed:text-brand focus-visible:ring-2 focus-visible:ring-brand/60">
+                    {ctx.prefs.text(Msg::SoulseekTitle)}
+                </button>
+            }
+        }))
+    }));
+    dom! { <div role="group" aria-label={ctx.prefs.text(Msg::SearchModes)} class="page-shell flex flex-wrap gap-2 pt-6">{..buttons}{peer}</div> }
 }
 
 fn discovery_results(
@@ -223,6 +243,9 @@ pub fn render(ctx: &Ctx) -> DomNode {
         String,
         Mode
     )| {
+        if mode == Mode::Soulseek {
+            return dom! { <span class="hidden" /> };
+        }
         let Some(q) = normalize(&q) else {
             return page(
                 ctx.prefs.text(Msg::NavSearch),
@@ -282,17 +305,13 @@ pub fn render(ctx: &Ctx) -> DomNode {
         )
     }));
 
-    // The administrator can carry the same text over to a Soulseek search (the page reads the box).
-    let soulseek = crate::shell::admin_session(ctx).render_value(bind!(ctx, |admin: bool| {
-        if !admin {
-            return dom! { <span class="hidden" /> };
-        }
-        dom! {
-            <div class="page-shell pt-6">
-                <a class="text-sm text-brand hover:underline" href={Route::Soulseek.to_string()} data-testid="search-soulseek-link">
-                    {ctx.prefs.text(Msg::SoulseekQueryLabel)}
-                </a>
-            </div>
+    // Keep peer searches mounted across global-query changes. Only an explicit mode switch
+    // retires the existing page and its bounded polling/search cleanup.
+    let soulseek = mode.render_value(bind!(ctx, |mode| {
+        if mode == Mode::Soulseek {
+            crate::pages::soulseek::render(&ctx)
+        } else {
+            dom! { <span class="hidden" /> }
         }
     }));
 
@@ -359,6 +378,31 @@ fn section(
     }
 }
 
+fn top_result(ctx: &Ctx, artist: &Artist) -> DomNode {
+    let href = Route::Artist {
+        id: artist.id.to_string(),
+    }
+    .to_string();
+    let art = cover_url(
+        artist.cover_art.as_deref().unwrap_or_default(),
+        300,
+        ctx.session.current_token().as_deref(),
+    )
+    .map(|src| dom! { <img src={src} alt="" class="w-20 h-20 rounded-xl object-cover shrink-0" /> })
+    .unwrap_or_else(|| crate::icons::icon("music", "w-20 h-20 text-[var(--text-muted)] shrink-0"));
+    let name = artist.name.clone();
+    dom! {
+        <a data-testid="search-top-result" href={href} class="flex items-center gap-4 rounded-2xl border border-white/10 bg-white/5 p-5 hover:bg-brand/10 focus-visible:ring-2 focus-visible:ring-brand/60 min-w-0">
+            {art}
+            <div class="min-w-0">
+                <p class="text-xs text-brand mb-2">{ctx.prefs.text(Msg::SearchTopArtist)}</p>
+                <h2 class="text-2xl font-bold break-words">{name}</h2>
+                <p class="t-meta mt-2">{ctx.prefs.text(Msg::SearchOpenArtist)}</p>
+            </div>
+        </a>
+    }
+}
+
 fn groups(ctx: &Ctx, found: &SearchResponse, selected: Group) -> DomNode {
     if selected.count(found) == 0 {
         return empty_state(
@@ -367,6 +411,16 @@ fn groups(ctx: &Ctx, found: &SearchResponse, selected: Group) -> DomNode {
             ctx.prefs.text(Msg::NoMatchesHelp),
         );
     }
+    // Match the reference: feature the server's first library artist, not an invented ranking.
+    let top = if selected.shows(Group::Artists) {
+        found
+            .artists
+            .first()
+            .map(|artist| top_result(ctx, artist))
+            .unwrap_or_else(|| dom! { <span class="hidden" /> })
+    } else {
+        dom! { <span class="hidden" /> }
+    };
     let token = ctx.session.current_token();
     let locale = ctx.prefs.locale.to_computed();
     let artists = if !selected.shows(Group::Artists) || found.artists.is_empty() {
@@ -506,6 +560,7 @@ fn groups(ctx: &Ctx, found: &SearchResponse, selected: Group) -> DomNode {
     };
     dom! {
         <div class="section-stack">
+            {top}
             {artists}
             {tracks}
             {albums}
