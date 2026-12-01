@@ -14,6 +14,8 @@ This decision supersedes older scheduling/dependency-order notes in the historic
 
 ## M10 current functional slice
 
+S6b: station shuffle materializes each batch in playback order. Enabling shuffle during playback leaves past/current entries alone. Disabling it keeps the visible queue and leaves new batches in server order. Ordinary queue shuffle unchanged. Server-ordered stations may cycle after exhausting their catalogue.
+
 Current S6a checkpoint (D-368): successful/409 mix saves open the resulting playlist after leaving the mix, including late responses, while sign-out retires the handoff and Save stays locked through the delay. Home Refresh POST→GET already implemented and verified. Browser17 (intercepted writes), native mix4/API4/refresh1, requiredSSR12; no real playlist created. Next S6: no-repeat shuffled stations and remaining radio cache/notes/presentation. S6 is not closed.
 
 Current S9c checkpoint (D-367): metadata-request concurrency save/readback and six scoped rebuild controls delivered, requiring exact typed confirmation and shared mutation serialization. Browser28/library5/SSR12 plus operator regression31; resets were intercepted, not run against the live library. Refile, missing cache/job maintenance APIs and CPU/CLAP worker routes remain explicit gaps. Next functional priority: remaining radio/mix handoff (S6), retaining those settings/backend gaps for later M10 closure.

@@ -388,6 +388,8 @@ library (stations, refill at the queue end, shuffle rule, profile switch; privat
 
 ## Made for you and mix pages (M5b Phase F Task 23, D-283)
 
+S6b: station shuffle materializes each batch in playback order. Enabling shuffle during playback leaves past/current entries alone. Disabling it keeps the visible queue and leaves new batches in server order. Ordinary queue shuffle unchanged. Server-ordered stations may cycle after exhausting their catalogue.
+
 **Current M10 update (D-368):** the historical baseline below is superseded by the Home/Mood Mixer/cache/source-playback slices and the save handoff. Save200/409 opens the resulting `/playlists/<id>` even after leaving the mix (including a late response), remains locked through its one-second delay, and refuses the handoff after sign-out/session-token change. Failed writes never redirect or automatically retry. Home Refresh already uses POST then GET; the POST reply is not the displayed list. Browser17/17 used intercepted writes (no real playlist created), with native mix4/API4/refresh1 and requiredSSR12. Remaining radio/no-repeat-shuffle and other S6 gaps stay open.
 
 **Historical baseline (2026-11-22/23):**
