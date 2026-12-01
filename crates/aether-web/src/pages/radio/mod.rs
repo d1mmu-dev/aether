@@ -56,7 +56,7 @@ pub fn description(locale: Locale, row: Option<&RadioRow>) -> String {
     }
 }
 
-/// Why a station did not start, as the toast says it (upstream `notify.error` title and message in one line).
+/// Why a station did not start, as the toast says it (upstream `notify.error` title followed by station details).
 pub fn start_problem(locale: Locale, station: &RadioStation, found: usize) -> Option<String> {
     let name = station.name.text(locale);
     if found == 0 {
@@ -688,15 +688,15 @@ mod tests {
         let en = Locale::En;
         assert_eq!(
             start_problem(en, &station, 0).as_deref(),
-            Some("No tracks for this radio station: Discovery")
+            Some("No tracks for this radio station\nDiscovery")
         );
         assert_eq!(
             start_problem(en, &station, 5).as_deref(),
-            Some("Not enough tracks for this radio station: Discovery: found 5, needs 20")
+            Some("Not enough tracks for this radio station\nDiscovery: found 5, needs 20")
         );
         assert_eq!(
             start_problem(Locale::Pl, &station, 5).as_deref(),
-            Some("Za mało utworów dla tej stacji radiowej: Odkrycia: znaleziono 5, potrzeba 20")
+            Some("Za mało utworów dla tej stacji radiowej\nOdkrycia: znaleziono 5, potrzeba 20")
         );
         assert_eq!(start_problem(en, &station, 20), None);
         station.min_tracks = 1;

@@ -183,7 +183,7 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
     };
     let toast = ctx.toast.to_computed().render_value(|t| match t {
         Some((_, message)) => dom! {
-            <div role="status" class="fixed top-20 right-4 z-(--z-dropdown) max-w-sm rounded-lg border border-white/10 bg-[var(--bg-hover)] px-4 py-3 text-sm text-white shadow-lg">
+            <div role="status" class="whitespace-pre-line fixed top-20 right-4 z-(--z-dropdown) max-w-sm rounded-lg border border-white/10 bg-[var(--bg-hover)] px-4 py-3 text-sm text-white shadow-lg">
                 {message}
             </div>
         },

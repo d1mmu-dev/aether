@@ -2092,8 +2092,8 @@ pub fn decade_name(locale: Locale, decade: i32) -> String {
 /// A station that found no songs; `station` is its (possibly server-given) name.
 pub fn station_no_tracks(locale: Locale, station: &str) -> String {
     match locale {
-        Locale::En => format!("No tracks for this radio station: {station}"),
-        Locale::Pl => format!("Brak utworów dla tej stacji radiowej: {station}"),
+        Locale::En => format!("No tracks for this radio station\n{station}"),
+        Locale::Pl => format!("Brak utworów dla tej stacji radiowej\n{station}"),
     }
 }
 
@@ -2101,10 +2101,10 @@ pub fn station_no_tracks(locale: Locale, station: &str) -> String {
 pub fn station_too_few(locale: Locale, station: &str, found: usize, needs: usize) -> String {
     match locale {
         Locale::En => format!(
-            "Not enough tracks for this radio station: {station}: found {found}, needs {needs}"
+            "Not enough tracks for this radio station\n{station}: found {found}, needs {needs}"
         ),
         Locale::Pl => format!(
-            "Za mało utworów dla tej stacji radiowej: {station}: znaleziono {found}, potrzeba {needs}"
+            "Za mało utworów dla tej stacji radiowej\n{station}: znaleziono {found}, potrzeba {needs}"
         ),
     }
 }
@@ -2867,7 +2867,7 @@ mod tests {
         assert_eq!(decade_name(Locale::Pl, 1850), "lata 1850.");
         assert_eq!(
             station_too_few(Locale::Pl, "Rock", 5, 15),
-            "Za mało utworów dla tej stacji radiowej: Rock: znaleziono 5, potrzeba 15"
+            "Za mało utworów dla tej stacji radiowej\nRock: znaleziono 5, potrzeba 15"
         );
         assert_eq!(
             sound_rebuild_line(Locale::En, RebuildStep::Vectors, 1234, 5000),
