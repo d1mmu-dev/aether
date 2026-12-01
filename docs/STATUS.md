@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Radio: komunikat odróżnia pustą stację od zbyt krótkiej listy; nazwa i liczby są w drugim wierszu.
+
 Radio „Według nastroju”: po przerwie między etapami widok nadal sprawdza postęp; po zakończeniu analizy przestaje pytać. Sprawdzono na kontrolowanych odpowiedziach bez uruchamiania przebudowy biblioteki.
 
 Radio na telefonie i tablecie: przyciski pod listą stacji przełączają strony; przewijanie aktualizuje bieżący wskaźnik. Na komputerze nadal działają strzałki.
