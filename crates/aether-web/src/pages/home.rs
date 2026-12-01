@@ -529,13 +529,35 @@ fn load_radio(ctx: &Ctx, fence: &Fence, state: &Value<RadioState>, covers: &Valu
     });
 }
 
+/// Keep a single set of station controls across breakpoints. Page wrappers become
+/// display:contents on desktop so the existing carousel keeps its card geometry.
+fn station_pages(ctx: &Ctx, cells: Vec<DomNode>) -> DomNode {
+    let mut cells = cells.into_iter();
+    let mut pages = Vec::new();
+    while cells.len() > 0 {
+        let group: Vec<_> = cells
+            .by_ref()
+            .take(6)
+            .map(|cell| {
+                dom! {
+                    <div class="min-w-0 lg:flex-shrink-0 lg:snap-start lg:w-(--card-w)">{cell}</div>
+                }
+            })
+            .collect();
+        pages.push(dom! {
+            <div class="grid w-full shrink-0 snap-start grid-cols-2 grid-rows-3 sm:grid-cols-3 sm:grid-rows-2 gap-(--card-gap) lg:contents">{..group}</div>
+        });
+    }
+    carousel(&ctx.prefs, pages)
+}
+
 fn station_blanks(ctx: &Ctx) -> DomNode {
     let cells = (0..6)
         .map(|_| {
-            carousel_item(dom! { <div class="h-30 rounded-lg bg-[var(--bg-primary)] border border-white/10 animate-pulse"></div> })
+            dom! { <div class="h-30 rounded-lg bg-[var(--bg-primary)] border border-white/10 animate-pulse"></div> }
         })
         .collect();
-    carousel(&ctx.prefs, cells)
+    station_pages(ctx, cells)
 }
 
 /// Upstream `LibraryRadioStations` on Home: every station of the home row in one carousel; a failed row is one
@@ -564,15 +586,15 @@ fn library_radio(ctx: &Ctx, alive: &Rc<Cell<bool>>) -> DomNode {
                         </div>
                     </button>
                 };
-                carousel(&ctx.prefs, vec![carousel_item(tile)])
+                station_pages(&ctx, vec![tile])
             }
             RadioState::Ready(row) => {
                 let cards = row
                     .stations()
                     .enumerate()
-                    .map(|(i, station)| carousel_item(station_card(&ctx, station, &covers, i, &loading)))
+                    .map(|(i, station)| station_card(&ctx, station, &covers, i, &loading))
                     .collect();
-                carousel(&ctx.prefs, cards)
+                station_pages(&ctx, cards)
             }
         }
     }));
