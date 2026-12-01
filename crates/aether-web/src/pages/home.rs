@@ -565,7 +565,7 @@ fn station_pages(ctx: &Ctx, cells: Vec<DomNode>) -> DomNode {
             <div class="grid w-full shrink-0 snap-start grid-cols-2 grid-rows-3 sm:grid-cols-3 sm:grid-rows-2 gap-(--card-gap) lg:contents">{..group}</div>
         });
     }
-    carousel(&ctx.prefs, pages)
+    crate::carousel::paged_carousel(&ctx.prefs, pages)
 }
 
 fn station_blanks(ctx: &Ctx) -> DomNode {

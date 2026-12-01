@@ -48,6 +48,20 @@ pub fn carousel(prefs: &Prefs, items: Vec<DomNode>) -> DomNode {
     carousel_with(prefs, Value::new(Edges::default()), items)
 }
 
+/// Mobile pages are full width; desktop retains the ordinary card arrows.
+pub fn paged_carousel(prefs: &Prefs, items: Vec<DomNode>) -> DomNode {
+    let pages = items.len();
+    row(prefs, Value::new(Edges::default()), items, pages)
+}
+
+fn extent(track: &vertigo::DomElementRef) -> Option<f64> {
+    let number = |name| match track.dom_access().get(name).fetch() {
+        JsJson::Number(JsJsonNumber(n)) => Some(n),
+        _ => None,
+    };
+    Some(number("scrollWidth")? - number("clientWidth")?)
+}
+
 fn read_edges(scroller: &vertigo::DomElementRef) -> Option<Edges> {
     let number = |name: &str| match scroller.dom_access().get(name).fetch() {
         JsJson::Number(JsJsonNumber(n)) => Some(n),
@@ -62,18 +76,42 @@ fn read_edges(scroller: &vertigo::DomElementRef) -> Option<Edges> {
 
 /// [`carousel`] over a given edge state, so the arrows and fades can be checked without a browser.
 fn carousel_with(prefs: &Prefs, edges: Value<Edges>, items: Vec<DomNode>) -> DomNode {
+    row(prefs, edges, items, 0)
+}
+
+fn row(prefs: &Prefs, edges: Value<Edges>, items: Vec<DomNode>, pages: usize) -> DomNode {
+    let current = Value::new(0usize);
+    let update = bind!(current, |left: f64, range: f64| {
+        if pages > 1 && range > 0.0 {
+            current.set(
+                (left / range * (pages - 1) as f64)
+                    .round()
+                    .clamp(0.0, (pages - 1) as f64) as usize,
+            );
+        }
+    });
     let scroller = DomElement::new("div")
         .attr("class", "flex overflow-x-auto scrollbar-hide scroll-smooth snap-x snap-mandatory gap-(--card-gap) px-1 -mx-1 scroll-px-1")
         .attr("data-carousel-track", "true");
     let track = scroller.get_ref();
     let scroller = scroller
-        .on_scroll(bind!(edges, |e: ScrollEvent| {
+        .on_scroll(bind!(edges, update, |e: ScrollEvent| {
+            update(e.scroll_left, e.scroll_width - e.client_width);
             let next = Edges::of(e.scroll_left, e.scroll_width, e.client_width);
             if vertigo::transaction(|c| edges.get(c)) != next {
                 edges.set(next);
             }
         }))
-        .on_resize(bind!(edges, track, |_| measure(&track, &edges)))
+        .on_resize(bind!(edges, track, update, |_| {
+            measure(&track, &edges);
+            if pages > 1
+                && let Some(range) = extent(&track)
+                && let JsJson::Number(JsJsonNumber(x)) =
+                    track.dom_access().get("scrollLeft").fetch()
+            {
+                update(x, range);
+            }
+        }))
         .children(items);
 
     let by = |sign: f64| {
@@ -129,12 +167,30 @@ fn carousel_with(prefs: &Prefs, edges: Value<Edges>, items: Vec<DomNode>) -> Dom
             </span>
         }
     });
+    let dots = if pages > 1 {
+        let buttons = (0..pages).map(|i| {
+            let go = bind!(track, |_| {
+                if let Some(range) = extent(&track) {
+                    track.dom_access().call("scrollTo",vec![(range * i as f64 / (pages-1) as f64).into(),0.into()]).exec();
+                }
+            });
+            let label = prefs.text(Msg::GoToPage).map(move |prefix| format!("{prefix} {}",i+1));
+            let active = current.map(move |n| (if n == i { "page" } else { "false" }).to_owned());
+            dom! { <button type="button" class="group flex h-8 w-8 items-center justify-center" data-radio-dot={(i+1).to_string()} aria-label={label} aria-current={active} on_click={go}>
+                <span class="h-2 w-2 rounded-full bg-[var(--text-muted)] group-aria-[current=page]:bg-brand"></span>
+            </button> }
+        }).collect::<Vec<_>>();
+        Some(dom! { <div class="flex justify-center lg:hidden">{..buttons}</div> })
+    } else {
+        None
+    };
     let enter = bind!(edges, track, || measure(&track, &edges));
     dom! {
         <div class="relative group/carousel" on_mouse_enter={enter}>
             {scroller}
             {left}
             {right}
+            {..dots.into_iter().collect::<Vec<_>>()}
         </div>
     }
 }

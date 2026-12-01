@@ -104,6 +104,7 @@ catalogue! {
     NavVibe => ("Vibe", "Klimat"),
     // carousel
     ScrollLeft => ("Scroll left", "Przewiń w lewo"),
+    GoToPage => ("Go to page", "Przejdź do strony"),
     ScrollRight => ("Scroll right", "Przewiń w prawo"),
     // home
     GoodMorning => ("Good morning", "Dzień dobry"),
