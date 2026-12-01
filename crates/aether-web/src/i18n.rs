@@ -201,10 +201,7 @@ catalogue! {
     Play => ("Play", "Odtwórz"),
     Pause => ("Pause", "Wstrzymaj"),
     Shuffle => ("Shuffle", "Odtwarzanie losowe"),
-    ShuffleOffForStation => (
-        "Shuffle is off while a radio station plays",
-        "Odtwarzanie losowe jest wyłączone, gdy gra stacja radiowa",
-    ),
+
     Rewind30 => ("Rewind 30 seconds", "Cofnij o 30 sekund"),
     Forward30 => ("Forward 30 seconds", "Przewiń o 30 sekund do przodu"),
     PreviousTrack => ("Previous track", "Poprzedni utwór"),

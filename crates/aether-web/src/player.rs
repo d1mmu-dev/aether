@@ -299,8 +299,6 @@ struct Inner {
     sleep_open: Value<bool>,
     /// The station the queue came from, while it may still refill (upstream `stationRef`).
     station: RefCell<Option<Rc<Station>>>,
-    /// Whether a station runs, for the bar (the shuffle button is disabled meanwhile).
-    station_live: Value<bool>,
     /// The last queued track ended and playback stopped by itself (cleared when the playing entry changes).
     queue_ended: Cell<bool>,
     /// The quality of the current `<audio>` generation, for the bars (D316).
@@ -387,7 +385,6 @@ impl Player {
             sleep_left: Value::new(None),
             sleep_open: Value::new(false),
             station: RefCell::new(None),
-            station_live: Value::new(false),
             queue_ended: Cell::new(false),
             quality: Value::new(NowQuality::default()),
             stream_info: RefCell::new(stream_info),
@@ -514,31 +511,32 @@ impl Player {
     /// Plays a station: when its last track starts, `fetch` is asked for more and the new tracks are appended
     /// (upstream `playStation`). `server_ordered`: the batches come in the server's order (they carry `next`).
     ///
-    /// Shuffle goes off and stays off while the station runs (owner 2026-11-22, D-282): aether-web's shuffle picks a
-    /// random next with replacement and keeps no shuffled order, so it would repeat songs and rarely reach the
-    /// queue's end, where the refill happens. A no-repeat shuffled station is M10.
+    /// Materialize station shuffle in queue order: transport visits every slot before refill.
     pub fn play_station(&self, tracks: Vec<QueueItem>, fetch: StationFetch, server_ordered: bool) {
         if tracks.is_empty() {
             return;
         }
         let session = StationSession::start(tracks.iter().map(|t| t.id.as_str()), server_ordered);
-        // Before `play_queue`, so its save already carries shuffle off.
-        self.0.shuffle.set(false);
+        let tracks = self.station_batch(tracks);
         self.play_queue(tracks, 0);
         *self.0.station.borrow_mut() = Some(Rc::new(Station {
             session: RefCell::new(session),
             fetch,
         }));
-        self.0.station_live.set(true);
         self.refill_station();
+    }
+
+    fn station_batch(&self, tracks: Vec<QueueItem>) -> Vec<QueueItem> {
+        if Self::read(&self.0.shuffle) {
+            crate::pages::mixes::shuffled(tracks)
+        } else {
+            tracks
+        }
     }
 
     /// Drops the station: the queue was replaced, cleared or left library tracks.
     fn end_station(&self) {
         *self.0.station.borrow_mut() = None;
-        if Self::read(&self.0.station_live) {
-            self.0.station_live.set(false);
-        }
     }
 
     /// Tries a refill in the background (upstream's effect on every player change). Only in the browser: native
@@ -608,7 +606,7 @@ impl Player {
         if fresh.is_empty() || !still_current {
             return false;
         }
-        let first_new = self.append_to_queue(fresh);
+        let first_new = self.append_to_queue(self.station_batch(fresh));
         if !self.0.queue_ended.get() {
             return false;
         }
@@ -691,8 +689,8 @@ impl Player {
         let target = next_target(
             len,
             Self::read(&self.0.index),
-            Self::read(&self.0.shuffle),
-            Self::read(&self.0.repeat) == Repeat::All,
+            Self::read(&self.0.shuffle) && self.0.station.borrow().is_none(),
+            Self::read(&self.0.repeat) == Repeat::All && self.0.station.borrow().is_none(),
             |max| get_driver().get_random(0, max),
         );
         match target {
@@ -704,12 +702,16 @@ impl Player {
         }
     }
 
-    /// Flips shuffle; a no-op while a station runs (its button is disabled then, D-282).
+    /// Shuffle only the upcoming station tracks, never the playing or past entries.
     pub fn toggle_shuffle(&self) {
-        if self.0.station.borrow().is_some() {
-            return;
-        }
         let on = !Self::read(&self.0.shuffle);
+        if on && self.0.station.borrow().is_some() {
+            let mut queue = Self::read(&self.0.queue);
+            let at = (Self::read(&self.0.index) + 1).min(queue.len());
+            let upcoming = queue.split_off(at);
+            queue.extend(crate::pages::mixes::shuffled(upcoming));
+            self.0.queue.set(queue);
+        }
         self.0.shuffle.set(on);
         self.persist();
     }
@@ -946,7 +948,6 @@ impl Player {
         }
         self.0.intent.set(AudioIntent::default());
         self.0.pending_seek.set(None);
-        // Not `end_station`: this runs from a render callback, so the bar's flag is reset in the deferred part.
         *self.0.station.borrow_mut() = None;
         self.0.queue_ended.set(false);
         self.0.episode_marks.borrow_mut().clear();
@@ -957,7 +958,6 @@ impl Player {
         let me = self.clone();
         get_driver().spawn(async move {
             vertigo::transaction(|_| {
-                me.0.station_live.set(false);
                 me.0.quality.set(NowQuality::default());
                 me.0.queue.set(Vec::new());
                 me.0.source.set(None);
@@ -1556,20 +1556,7 @@ impl Player {
     pub(crate) fn expanded_controls(&self, locale: Computed<Locale>) -> DomNode {
         const BUTTON: &str = "w-11 h-11 flex items-center justify-center rounded-lg hover:bg-white/10 aria-pressed:text-brand disabled:opacity-30";
         let shuffle_pressed = self.0.shuffle.map(|v| v.to_string());
-        let shuffle_disabled = flag(self.0.station_live.to_computed());
-        let shuffle_label = {
-            let station = self.0.station_live.clone();
-            let locale = locale.clone();
-            Computed::from(move |c| {
-                (if station.get(c) {
-                    Msg::ShuffleOffForStation
-                } else {
-                    Msg::Shuffle
-                })
-                .text(locale.get(c))
-                .to_owned()
-            })
-        };
+        let shuffle_label = locale.map(|locale| Msg::Shuffle.text(locale).to_owned());
         let repeat_label = {
             let repeat = self.0.repeat.clone();
             let locale = locale.clone();
@@ -1599,7 +1586,7 @@ impl Player {
         let repeat = bind!(me, |_| me.cycle_repeat());
         dom! {
             <div class="flex items-center justify-center gap-6">
-                <button type="button" data-testid="expanded-shuffle" class={BUTTON} disabled={shuffle_disabled} aria-pressed={shuffle_pressed} aria-label={shuffle_label.clone()} title={shuffle_label} on_click={shuffle}>{icon("shuffle", "w-5 h-5")}</button>
+                <button type="button" data-testid="expanded-shuffle" class={BUTTON} aria-pressed={shuffle_pressed} aria-label={shuffle_label.clone()} title={shuffle_label} on_click={shuffle}>{icon("shuffle", "w-5 h-5")}</button>
                 <button type="button" data-testid="expanded-repeat" class={BUTTON} aria-pressed={repeat_pressed} aria-label={repeat_label.clone()} title={repeat_label} on_click={repeat}>{repeat_icon}</button>
                 <div data-testid="expanded-sleep" class="relative flex items-center justify-center w-11 h-11">{self.sleep_timer(locale)}</div>
             </div>
@@ -1798,23 +1785,8 @@ impl Player {
             .to_owned()
         });
         let shuffle_pressed = shuffle_on.map(|on| on.to_string());
-        // Shuffle is off while a radio station plays (D-282): the button says so and stays disabled.
-        let station_live = self.0.station_live.clone();
-        let shuffle_title = {
-            let (station_live, locale) = (station_live.clone(), locale.clone());
-            Computed::from(move |ctx| {
-                let msg = if station_live.get(ctx) {
-                    Msg::ShuffleOffForStation
-                } else {
-                    Msg::Shuffle
-                };
-                msg.text(locale.get(ctx)).to_owned()
-            })
-        };
-        let shuffle_disabled = flag({
-            let has_track = has_track.clone();
-            Computed::from(move |ctx| !has_track.get(ctx) || station_live.get(ctx))
-        });
+        let shuffle_title = t(Msg::Shuffle);
+        let shuffle_disabled = flag(has_track.map(|has| !has));
         let repeat_value = self.0.repeat.clone();
         let repeat_class = repeat_value.map(|r| {
             if r != Repeat::Off {
@@ -2462,7 +2434,7 @@ mod tests {
     }
 
     #[test]
-    fn a_station_turns_restored_shuffle_off_and_plays_its_batches_in_order() {
+    fn a_station_keeps_shuffle_and_visits_each_batch_once() {
         let p = player();
         // A reload restored a shuffled queue.
         p.apply_saved_state(vec![plain_item("r1"), plain_item("r2")], 0, true, None);
@@ -2473,8 +2445,7 @@ mod tests {
             fetch_from(vec![vec!["c", "d"], vec!["e"]], calls.clone()),
             false,
         );
-        // Owner 2026-11-22: a station plays in order, so it neither repeats nor skips its refill point.
-        assert!(!Player::read(&p.0.shuffle));
+        assert!(Player::read(&p.0.shuffle));
         let mut played = vec![Player::read(&p.0.index)];
         for _ in 0..4 {
             p.next();
@@ -2482,7 +2453,9 @@ mod tests {
             played.push(Player::read(&p.0.index));
         }
         assert_eq!(played, [0, 1, 2, 3, 4]);
-        assert_eq!(ids(&p), ["a", "b", "c", "d", "e"]);
+        let mut all = ids(&p);
+        all.sort();
+        assert_eq!(all, ["a", "b", "c", "d", "e"]);
         // Starting "e" asked once more; the empty answer ended the station.
         assert_eq!(calls.get(), 3);
         assert!(
@@ -2497,7 +2470,7 @@ mod tests {
     }
 
     #[test]
-    fn shuffle_stays_off_while_a_station_plays() {
+    fn station_shuffle_toggle_keeps_current_track() {
         let p = player();
         p.play_station(
             vec![plain_item("a"), plain_item("b")],
@@ -2505,14 +2478,13 @@ mod tests {
             false,
         );
         p.toggle_shuffle();
-        assert!(
-            !Player::read(&p.0.shuffle),
-            "the toggle is off while a station runs"
-        );
-        assert!(Player::read(&p.0.station_live));
+        assert!(Player::read(&p.0.shuffle));
+        assert_eq!(p.current_item().unwrap().id, "a");
+        p.toggle_shuffle();
+        assert!(!Player::read(&p.0.shuffle));
+        assert!(p.0.station.borrow().is_some());
         // Another queue ends the station: shuffle works again.
         p.play_queue(vec![plain_item("x"), plain_item("y")], 0);
-        assert!(!Player::read(&p.0.station_live));
         p.toggle_shuffle();
         assert!(Player::read(&p.0.shuffle));
     }
@@ -2896,7 +2868,6 @@ mod tests {
         p.clear_queue();
         assert!(ids(&p).is_empty());
         assert!(p.current_item().is_none());
-        assert!(!Player::read(&p.0.station_live));
         assert!(p.0.station.borrow().is_none());
         assert!(!Player::read(&p.0.playing));
         assert!(!p.0.intent.get().wants_play);
