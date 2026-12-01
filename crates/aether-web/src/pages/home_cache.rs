@@ -97,9 +97,32 @@ impl<T> Slot<T> {
     }
 }
 
+/// The Home radio (not the full Radio page). Keep only the last complete row.
+#[derive(Clone)]
+pub struct RadioSnapshot {
+    pub row: Rc<super::radio::data::RadioRow>,
+    pub covers: super::radio::Covers,
+    pub day: i64,
+    pub zone: String,
+    pub fetched: u64,
+}
+
+impl RadioSnapshot {
+    pub fn fresh(&self, now: u64, offset: i32, zone: &str) -> bool {
+        self.zone == zone
+            && self.day == local_day(now, offset)
+            && now.checked_sub(self.fetched).is_some_and(|age| age < GC_MS)
+    }
+}
+
+pub fn local_day(now: u64, offset: i32) -> i64 {
+    ((now / 1000) as i64 + i64::from(offset)).div_euclid(86400)
+}
+
 /// Every cached Home section, kept in the app context across visits.
 #[derive(Clone, Default)]
 pub struct Shared {
+    pub radio: Rc<RefCell<Option<RadioSnapshot>>>,
     pub listened: Slot<ListenedItem>,
     pub added: Slot<Artist>,
     pub mixes: Slot<Mix>,
@@ -122,6 +145,28 @@ mod tests {
     use super::*;
 
     const MIN: u64 = 60 * 1000;
+
+    #[test]
+    fn radio_refreshes_at_local_midnight_zone_change_or_ten_minutes() {
+        let now = 23 * 3600 * 1000 - 1;
+        let snapshot = RadioSnapshot {
+            row: Rc::default(),
+            covers: Rc::default(),
+            zone: "Europe/Warsaw".into(),
+            fetched: now,
+            day: local_day(now, 3600),
+        };
+        assert!(snapshot.fresh(now, 3600, "Europe/Warsaw"));
+        assert!(!snapshot.fresh(now + 1, 3600, "Europe/Warsaw"));
+        assert!(!snapshot.fresh(now, 3600, "Europe/Paris"));
+        let snapshot = RadioSnapshot {
+            fetched: 0,
+            day: 0,
+            ..snapshot
+        };
+        assert!(snapshot.fresh(GC_MS - 1, 3600, "Europe/Warsaw"));
+        assert!(!snapshot.fresh(GC_MS, 3600, "Europe/Warsaw"));
+    }
 
     fn shown(plan: Plan<u8>) -> (&'static str, Vec<u8>) {
         match plan {

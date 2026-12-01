@@ -498,6 +498,16 @@ fn load_radio(ctx: &Ctx, fence: &Fence, state: &Value<RadioState>, covers: &Valu
     get_driver().spawn(async move {
         loop {
             let tz = browser_time_zone();
+            let now = now_ms();
+            let offset = get_driver().timezone_offset();
+            let previous = ctx.home.radio.borrow().clone();
+            if let Some(snapshot) = &previous {
+                covers.set(snapshot.covers.clone());
+                state.set(RadioState::Ready(snapshot.row.clone()));
+                if snapshot.fresh(now, offset, &tz) {
+                    return;
+                }
+            }
             let answer = home::home_radio_stations(&ctx.client, &tz).await;
             if !fence.current(ticket) {
                 return;
@@ -512,14 +522,21 @@ fn load_radio(ctx: &Ctx, fence: &Fence, state: &Value<RadioState>, covers: &Valu
                         && let Ok(full) = full
                     {
                         let shown = vertigo::transaction(|c| covers.get(c));
-                        covers.set(Rc::new(merge_covers(
-                            &shown,
-                            covers_from(&row, &full.stations),
-                        )));
+                        let merged =
+                            Rc::new(merge_covers(&shown, covers_from(&row, &full.stations)));
+                        covers.set(merged.clone());
+                        *ctx.home.radio.borrow_mut() = Some(super::home_cache::RadioSnapshot {
+                            row,
+                            covers: merged,
+                            day: super::home_cache::local_day(now, offset),
+                            zone: tz,
+                            fetched: now,
+                        });
                     }
                     return;
                 }
-                Err(_) => state.set(RadioState::Failed),
+                Err(_) if previous.is_none() => state.set(RadioState::Failed),
+                Err(_) => {}
             }
             get_driver().sleep(RADIO_RETRY_MS).await;
             if !fence.current(ticket) {
