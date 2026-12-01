@@ -1,6 +1,6 @@
 # Aether — stan prac
 
-Radio na stronie głównej: telefon pokazuje dwie kolumny po trzy stacje, tablet trzy kolumny po dwie. Na komputerze pozostaje jeden rząd. Test przeglądarkowy 9/9; sprawdzono również ostatnią niepełną stronę. Dzienna pamięć podręczna pozostaje otwarta.
+Radio na stronie głównej: telefon pokazuje dwie kolumny po trzy stacje, tablet trzy kolumny po dwie. Na komputerze pozostaje jeden rząd. Test przeglądarkowy 9/9; sprawdzono również ostatnią niepełną stronę. Powrót na stronę główną w ciągu 10 minut nie ponawia zapytań o stacje i okładki, o ile nie zmienił się lokalny dzień ani strefa czasowa. Osobna strona Radia nadal pobiera dane.
 
 **Radio (S6b):** losowanie nie przerywa utworu. Odtwarzacz przechodzi kolejno przez przetasowaną partię i pobiera następną na ostatnim utworze. Przeglądarka 10/10, 20 rzeczywistych strumieni w dwóch kontrolowanych partiach. Pozostałe prace S6: pamięć podręczna stacji i widok telefonu.
 
