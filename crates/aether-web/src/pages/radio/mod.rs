@@ -97,10 +97,6 @@ fn on_radio(ctx: &Ctx) -> bool {
     vertigo::transaction(|c| ctx.router.get(c)) == Route::Radio
 }
 
-fn is_ready(state: &Value<Resource<Rc<RadioRow>>>) -> bool {
-    matches!(vertigo::transaction(|c| state.get(c)), Resource::Ready(_))
-}
-
 /// Loads the row's stations into `state` (`covers=none`); while that keeps failing and the page is open, asks again
 /// every 30 s. Once the tiles are shown, asks the full row once for their covers. Starts a new loop generation, so a
 /// Retry or a new visit retires the older loop and its covers request.
@@ -118,8 +114,21 @@ fn load_row(
     get_driver().spawn(async move {
         loop {
             let tz = browser_time_zone();
+            let now = get_driver().utc_now();
+            let offset = get_driver().timezone_offset();
+            let previous = ctx.home.full_radio.borrow().clone();
+            if let Some(snapshot) = &previous {
+                covers.set(snapshot.covers.clone());
+                state.set(Resource::Ready(snapshot.row.clone()));
+                if snapshot.fresh(now, offset, &tz) {
+                    if !snapshot.row.moods.is_empty() {
+                        watch_rebuild(&ctx, &note, generation).await;
+                    }
+                    return;
+                }
+            }
             let answer = radio_row_stations(&ctx.client, &tz).await;
-            if !loop_is_current(generation) {
+            if !loop_is_current(generation) || !on_radio(&ctx) {
                 return;
             }
             match answer {
@@ -128,20 +137,34 @@ fn load_row(
                     let has_moods = !row.moods.is_empty();
                     covers.set(Rc::new(row.covers.clone()));
                     state.set(Resource::Ready(row.clone()));
-                    let client = ctx.client.clone();
+                    let page = ctx.clone();
                     let covers = covers.clone();
                     get_driver().spawn(async move {
-                        fill_covers(radio_row(&client, &tz), &row, &covers, generation).await;
+                        if let Some(merged) =
+                            fill_covers(radio_row(&page.client, &tz), &row, &covers, generation)
+                                .await
+                            && on_radio(&page)
+                        {
+                            *page.home.full_radio.borrow_mut() =
+                                Some(super::home_cache::RadioSnapshot {
+                                    row,
+                                    covers: merged,
+                                    fetched: now,
+                                    day: super::home_cache::local_day(now, offset),
+                                    zone: tz,
+                                });
+                        }
                     });
                     if has_moods {
                         watch_rebuild(&ctx, &note, generation).await;
                     }
                     return;
                 }
-                Err(err) => state.set(Resource::Error(err.message)),
+                Err(err) if previous.is_none() => state.set(Resource::Error(err.message)),
+                Err(_) => {}
             }
             get_driver().sleep(RETRY_MS).await;
-            if !loop_is_current(generation) || !on_radio(&ctx) || is_ready(&state) {
+            if !loop_is_current(generation) || !on_radio(&ctx) {
                 return;
             }
         }
@@ -156,18 +179,15 @@ async fn fill_covers(
     row: &RadioRow,
     covers: &Value<Covers>,
     generation: u32,
-) {
-    let answer = full.await;
+) -> Option<Covers> {
+    let full = full.await.ok()?;
     if !loop_is_current(generation) {
-        return;
+        return None;
     }
-    if let Ok(full) = answer {
-        let shown = vertigo::transaction(|c| covers.get(c));
-        covers.set(Rc::new(merge_covers(
-            &shown,
-            covers_from(row, &full.stations),
-        )));
-    }
+    let shown = vertigo::transaction(|c| covers.get(c));
+    let merged = Rc::new(merge_covers(&shown, covers_from(row, &full.stations)));
+    covers.set(merged.clone());
+    Some(merged)
 }
 
 /// Upstream `useSoundRebuild` for the "By Mood" note: read while the page is open and the features are built. A

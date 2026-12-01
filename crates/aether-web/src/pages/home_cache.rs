@@ -97,7 +97,7 @@ impl<T> Slot<T> {
     }
 }
 
-/// The Home radio (not the full Radio page). Keep only the last complete row.
+/// Last complete station row and covers for one page scope.
 #[derive(Clone)]
 pub struct RadioSnapshot {
     pub row: Rc<super::radio::data::RadioRow>,
@@ -123,6 +123,7 @@ pub fn local_day(now: u64, offset: i32) -> i64 {
 #[derive(Clone, Default)]
 pub struct Shared {
     pub radio: Rc<RefCell<Option<RadioSnapshot>>>,
+    pub full_radio: Rc<RefCell<Option<RadioSnapshot>>>,
     pub listened: Slot<ListenedItem>,
     pub added: Slot<Artist>,
     pub mixes: Slot<Mix>,
