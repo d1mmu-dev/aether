@@ -195,14 +195,15 @@ async fn fill_covers(
 async fn watch_rebuild(ctx: &Ctx, note: &Value<Option<SoundRebuild>>, generation: u32) {
     loop {
         let answer = enrichment_progress(&ctx.client).await;
-        if !loop_is_current(generation) {
+        if !loop_is_current(generation) || !on_radio(ctx) {
             return;
         }
         if let Ok(progress) = answer {
             // The step is kept, not its text: the note is written when shown, so it follows the language.
             let rebuild = sound_rebuild(&progress);
             note.set(rebuild);
-            if rebuild.is_none() {
+            // A quiet interval between stages is not completion.
+            if progress.is_fully_complete {
                 return;
             }
         }
