@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Radio „Według nastroju”: po przerwie między etapami widok nadal sprawdza postęp; po zakończeniu analizy przestaje pytać. Sprawdzono na kontrolowanych odpowiedziach bez uruchamiania przebudowy biblioteki.
+
 Radio na telefonie i tablecie: przyciski pod listą stacji przełączają strony; przewijanie aktualizuje bieżący wskaźnik. Na komputerze nadal działają strzałki.
 
 Radio na stronie głównej: telefon pokazuje dwie kolumny po trzy stacje, tablet trzy kolumny po dwie. Na komputerze pozostaje jeden rząd. Test przeglądarkowy 9/9; sprawdzono również ostatnią niepełną stronę. Powrót na stronę główną w ciągu 10 minut nie ponawia zapytań o stacje i okładki, o ile nie zmienił się lokalny dzień ani strefa czasowa. Strona Radia stosuje tę samą regułę, ale przechowuje pełną listę niezależnie od strony głównej. Sprawdzono przejścia między stronami z różnymi listami stacji.
