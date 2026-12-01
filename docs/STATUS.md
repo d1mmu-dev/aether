@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Radio na stronie głównej: telefon pokazuje dwie kolumny po trzy stacje, tablet trzy kolumny po dwie. Na komputerze pozostaje jeden rząd. Test przeglądarkowy 9/9; sprawdzono również ostatnią niepełną stronę. Dzienna pamięć podręczna pozostaje otwarta.
+
 **Radio (S6b):** losowanie nie przerywa utworu. Odtwarzacz przechodzi kolejno przez przetasowaną partię i pobiera następną na ostatnim utworze. Przeglądarka 10/10, 20 rzeczywistych strumieni w dwóch kontrolowanych partiach. Pozostałe prace S6: pamięć podręczna stacji i widok telefonu.
 
 **Miksy — zapis i przejście do playlisty (D-368, S6a):** udany zapis lub odpowiedź „już zapisany” otwiera właściwą playlistę także po opuszczeniu miksu, również gdy sama odpowiedź przyjdzie później. Przycisk pozostaje zablokowany do przejścia; wylogowanie unieważnia oczekujące przejście. Błąd nie otwiera playlisty ani nie ponawia zapisu. Potwierdzono istniejące odświeżanie Home: POST, następnie GET listy. Przeglądarka 17/17, testy miksów 4/4 i klienta 4/4, odświeżania 1/1, SSR 12/12; Clippy native/WASM bez ostrzeżeń. Zapis i odświeżanie testowane na odpowiedziach przechwyconych w przeglądarce, bez tworzenia playlist. S6 nadal otwarte: losowanie stacji bez powtórek i pozostałe funkcje radia.

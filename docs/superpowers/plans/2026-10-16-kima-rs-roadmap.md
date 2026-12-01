@@ -14,6 +14,8 @@ This decision supersedes older scheduling/dependency-order notes in the historic
 
 ## M10 current functional slice
 
+Home radio pages: six tiles per page, two columns on phones, three on tablets, existing single-row carousel on desktop. One set of station controls. Browser 9/9 with a controlled 14-station row (including final partial page), Home tests 11, SSR 12/12. Daily cache and page indicators remain open.
+
 S6b: station shuffle materializes each batch in playback order. Enabling shuffle during playback leaves past/current entries alone. Disabling it keeps the visible queue and leaves new batches in server order. Ordinary queue shuffle unchanged. Server-ordered stations may cycle after exhausting their catalogue.
 
 Current S6a checkpoint (D-368): successful/409 mix saves open the resulting playlist after leaving the mix, including late responses, while sign-out retires the handoff and Save stays locked through the delay. Home Refresh POST→GET already implemented and verified. Browser17 (intercepted writes), native mix4/API4/refresh1, requiredSSR12; no real playlist created. Next S6: no-repeat shuffled stations and remaining radio cache/notes/presentation. S6 is not closed.
