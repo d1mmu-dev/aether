@@ -127,6 +127,16 @@ enum Mode {
     Soulseek,
 }
 
+impl Mode {
+    /// Which result body owns the debounced top-bar query, independently of the peer form.
+    fn query_body(self) -> Self {
+        match self {
+            Self::Soulseek => Self::Library,
+            other => other,
+        }
+    }
+}
+
 fn mode_bar(ctx: &Ctx, mode: &Value<Mode>) -> DomNode {
     let buttons: Vec<DomNode> = [
         (Mode::Library, "library", Msg::SearchLibraryMode),
@@ -156,7 +166,7 @@ fn mode_bar(ctx: &Ctx, mode: &Value<Mode>) -> DomNode {
             dom! {
                 <button type="button" data-testid="search-mode-soulseek" aria-pressed={pressed} on_click={pick}
                     class="rounded-full border border-white/10 px-4 py-2 text-sm aria-pressed:bg-brand/20 aria-pressed:text-brand focus-visible:ring-2 focus-visible:ring-brand/60">
-                    {ctx.prefs.text(Msg::SoulseekTitle)}
+                    {ctx.prefs.text(Msg::SearchCombinedMode)}
                 </button>
             }
         }))
@@ -238,14 +248,14 @@ pub fn render(ctx: &Ctx) -> DomNode {
                 dom! { <span /> }
             }));
 
-    let query_mode = Computed::from(bind!(settled, mode, |c| (settled.get(c), mode.get(c))));
+    let query_mode = Computed::from(bind!(settled, mode, |c| (
+        settled.get(c),
+        mode.get(c).query_body()
+    )));
     let body = query_mode.render_value(bind!(ctx, selected, show_ai, |(q, mode): (
         String,
         Mode
     )| {
-        if mode == Mode::Soulseek {
-            return dom! { <span class="hidden" /> };
-        }
         let Some(q) = normalize(&q) else {
             return page(
                 ctx.prefs.text(Msg::NavSearch),
@@ -593,6 +603,12 @@ mod tests {
             6,
             "no audiobook/integration filter in this release"
         );
+    }
+
+    #[test]
+    fn opening_peer_search_keeps_the_library_query_body() {
+        assert!(Mode::Soulseek.query_body() == Mode::Library.query_body());
+        assert!(Mode::Discover.query_body() != Mode::Library.query_body());
     }
 
     #[test]

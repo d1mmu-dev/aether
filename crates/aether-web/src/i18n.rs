@@ -819,6 +819,7 @@ catalogue! {
     SearchTopArtist => ("Top artist · Your library", "Wyróżniony artysta · Twoja biblioteka"),
     SearchOpenArtist => ("View artist", "Otwórz wykonawcę"),
     SearchLibraryMode => ("Your library", "Twoja biblioteka"),
+    SearchCombinedMode => ("Library + Soulseek", "Biblioteka + Soulseek"),
     SearchDiscoverMode => ("Find podcasts", "Znajdź podcasty"),
     SearchModes => ("Search source", "Źródło wyszukiwania"),
     SearchDiscoverHint => ("Apple podcast catalogue. Up to 8 shows; open a preview before following. Music discovery is not available here.", "Katalog podcastów Apple. Do 8 audycji; przed obserwowaniem otwórz podgląd. Odkrywanie muzyki nie jest tu dostępne."),
