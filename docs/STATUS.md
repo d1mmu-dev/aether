@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Klimat — scena 3D (S13c): mapa jest teraz trójwymiarowym polem gwiazd w WebGL, jak w oryginale. Obracanie, przesuwanie, przybliżanie (mysz i dotyk), przelot do wybranego utworu, przycisk „Pokaż całą bibliotekę”, podwójne kliknięcie gra utwór, ścieżka połączona linią. Przeglądarka 26/26, wcześniejsze testy klimatu bez regresji. 15 tys. utworów: gotowe w 1,5 s (telefon ok. 4,4 s zamiast 7,5–8,6 s). Bez WebGL strona to mówi. Odłożone: menu pod prawym przyciskiem, linia kolejki, etykiety nastrojów (M12), efekt poświaty.
+
 **Decyzje właściciela 2026-12-02:** scena mapy klimatu będzie 3D w WebGL (jak w oryginale). Nie używamy plików nastrojów z oryginału — własne modele nastrojów trenujemy w M12; do tego czasu nastroje i widoki od nich zależne (podsumowanie, pasek w kolekcji, nastrój utworu) czekają.
 
 Klimat — mieszanka (S13b): przycisk „Mieszanka” na pasku mapy otwiera kolumny „Więcej jak” i „Mniej jak”, uzupełniane wyszukiwarką mapy. Serwer zwraca 30 utworów o połączonym brzmieniu; wynik jest podświetlony na mapie, a „Odtwórz wynik” zastępuje kolejkę. Przeglądarka 22/22 na prawdziwej mapie.
