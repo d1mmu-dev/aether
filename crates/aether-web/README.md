@@ -148,8 +148,8 @@ itself (`http://127.0.0.1:$PORT`), so `/api/...` reaches the real API.
 names. Everything else (`/api`, `/rest`, `/podcasts`, other files of the build directory, non-`GET` methods,
 unknown paths) goes to `aether-server`'s normal routing and 404 and never reaches the SSR server; this is
 tested (`crates/aether-server/tests/web_ssr_embed.rs`). A page task adds its route to the one constant
-`WEB_ROUTES`. When the embedded SSR is on, a aether-web route wins over the legacy export (`AETHER_FRONTEND_DIR`)
-for the same path (`/`, `/setup`, ...); the rest of that export keeps being served.
+`WEB_ROUTES`. There is no legacy static export any more (D-169: removed in M10); an unmatched path is a
+bare 404.
 
 **Liveness: crash and restart.** `aether-server` starts the SSR server first and waits until it accepts
 connections (the first start compiles the wasm: seconds) before it opens its own port; a bad build

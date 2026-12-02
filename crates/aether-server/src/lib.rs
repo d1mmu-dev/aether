@@ -1,4 +1,4 @@
-//! Assembles the API, the static frontend and the cross-cutting HTTP layers.
+//! Assembles the API, the embedded aether-web SSR proxy and the cross-cutting HTTP layers.
 
 use aether_api::AppState;
 use aether_core::config::Config;
@@ -11,7 +11,6 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 use tracing::Span;
 
-pub mod frontend;
 pub mod jobs;
 pub mod web_proxy;
 pub mod web_ssr;
@@ -44,17 +43,13 @@ pub fn app(state: AppState, config: &Config) -> Router {
 
 /// [`app`], with the `aether-web` routes forwarded to the embedded SSR server when `web_proxy` is
 /// given. The proxy sits in front of everything under the app-wide CORS and header layers, so a
-/// page wins over the legacy export's fallback and redirects (`/setup`), while `/api` and `/rest`
-/// are not on its allow-list.
+/// page wins over any redirect route (`/setup`), while `/api` and `/rest` are not on its allow-list.
 pub fn app_with_web(
     state: AppState,
     config: &Config,
     web_proxy: Option<std::sync::Arc<web_proxy::WebProxy>>,
 ) -> Router {
     let mut web = aether_api::router(state.clone());
-    if let Some(dir) = &config.frontend_dir {
-        web = web.merge(frontend::routes(dir));
-    }
     if let Some(proxy) = web_proxy {
         web = web_proxy::layer(web, proxy);
     }

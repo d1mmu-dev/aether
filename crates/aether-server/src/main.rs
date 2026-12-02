@@ -419,7 +419,7 @@ async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind(config.bind_addr)
         .await
         .with_context(|| format!("binding {}", config.bind_addr))?;
-    info!(addr = %config.bind_addr, frontend = ?config.frontend_dir, "aether listening");
+    info!(addr = %config.bind_addr, "aether listening");
     let signalled = shutdown.clone();
     let server = axum::serve(
         listener,

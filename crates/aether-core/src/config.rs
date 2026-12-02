@@ -7,7 +7,6 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub music_path: PathBuf,
     pub bind_addr: SocketAddr,
-    pub frontend_dir: Option<PathBuf>,
     /// `AETHER_WEB_BUILD_DIR`: the `vertigo build` output of `aether-web`. Set means the embedded SSR
     /// server runs and `aether-web`'s routes are proxied to it; unset (the default) means neither.
     pub web_build_dir: Option<PathBuf>,
@@ -213,7 +212,6 @@ impl std::fmt::Debug for Config {
             .field("data_dir", &self.data_dir)
             .field("music_path", &self.music_path)
             .field("bind_addr", &self.bind_addr)
-            .field("frontend_dir", &self.frontend_dir)
             .field("web_build_dir", &self.web_build_dir)
             .field("web_ssr_port", &self.web_ssr_port)
             .field("allowed_origins", &self.allowed_origins)
@@ -624,7 +622,6 @@ impl Config {
                 .unwrap_or_else(|| "/music".into())
                 .into(),
             bind_addr: SocketAddr::new(host, port),
-            frontend_dir: value("AETHER_FRONTEND_DIR").map(PathBuf::from),
             web_build_dir: value("AETHER_WEB_BUILD_DIR").map(PathBuf::from),
             web_ssr_port,
             allowed_origins,
@@ -867,7 +864,6 @@ mod tests {
         assert_eq!(config.data_dir, PathBuf::from("/data"));
         assert_eq!(config.music_path, PathBuf::from("/music"));
         assert_eq!(config.log_level, "info");
-        assert_eq!(config.frontend_dir, None);
         assert!(config.allowed_origins.is_empty());
         assert_eq!(config.session_secret, None);
     }
@@ -1240,13 +1236,11 @@ mod tests {
             ("PORT", "3111"),
             ("AETHER_BIND_HOST", "127.0.0.1"),
             ("AETHER_DATA_DIR", "/srv/aether"),
-            ("AETHER_FRONTEND_DIR", "/srv/web"),
             ("SESSION_SECRET", "s3cret"),
         ]))
         .unwrap();
         assert_eq!(config.bind_addr, "127.0.0.1:3111".parse().unwrap());
         assert_eq!(config.data_dir, PathBuf::from("/srv/aether"));
-        assert_eq!(config.frontend_dir, Some(PathBuf::from("/srv/web")));
         assert_eq!(config.session_secret.as_deref(), Some("s3cret"));
     }
 

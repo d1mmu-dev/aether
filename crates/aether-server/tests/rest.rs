@@ -1,17 +1,14 @@
-use std::path::Path;
-
 use aether_api::AppState;
 use aether_core::config::Config;
 use aether_db::PgPool;
 use axum_test::TestServer;
 
-fn config(frontend: Option<&Path>, origins: &[&str]) -> Config {
+fn config(origins: &[&str]) -> Config {
     Config {
         database_url: "unused".into(),
         data_dir: "/tmp".into(),
         music_path: "/tmp".into(),
         bind_addr: "127.0.0.1:0".parse().unwrap(),
-        frontend_dir: frontend.map(Path::to_path_buf),
         web_build_dir: None,
         web_ssr_port: aether_core::config::DEFAULT_WEB_SSR_PORT,
         allowed_origins: origins.iter().map(|s| s.to_string()).collect(),
@@ -55,7 +52,7 @@ fn server(pool: PgPool, config: &Config) -> TestServer {
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn rest_cors_ignores_allowed_origins(pool: PgPool) {
-    let server = server(pool, &config(None, &["https://a.example"]));
+    let server = server(pool, &config(&["https://a.example"]));
 
     let res = server
         .get("/rest/getOpenSubsonicExtensions.view")
@@ -84,22 +81,15 @@ async fn rest_cors_ignores_allowed_origins(pool: PgPool) {
     assert!(res.maybe_header("access-control-allow-origin").is_none());
 }
 
+/// `/rest` never falls to a page route: the subsonic router answers an unknown `.view` itself
+/// (D-169: there is no legacy static export to fall through to any more).
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
-async fn rest_paths_never_fall_to_spa(pool: PgPool) {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("index.html"), "SPA HOME").unwrap();
-    std::fs::write(dir.path().join("404.html"), "SPA 404").unwrap();
-    let server = server(pool, &config(Some(dir.path()), &[]));
+async fn rest_paths_never_fall_to_a_page_route(pool: PgPool) {
+    let server = server(pool, &config(&[]));
 
     let res = server.get("/rest/nothing.view").await;
     let body = res.text();
-    assert!(
-        !body.contains("SPA"),
-        "fell through to the frontend: {body}"
-    );
     // Auth runs before the not-implemented answer, so an anonymous probe gets 10.
     assert!(body.contains("subsonic-response"), "{body}");
     assert!(body.contains("Required parameter is missing: u"), "{body}");
-    // The SPA still answers elsewhere.
-    assert_eq!(server.get("/").await.text(), "SPA HOME");
 }

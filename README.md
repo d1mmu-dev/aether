@@ -316,7 +316,6 @@ New in aether:
 | `AETHER_DATA_DIR` | `/data` | State directory. Holds `secrets.json` (mode 0600), which stores the generated secrets. |
 | `AETHER_WEB_BUILD_DIR` | unset (set to `/srv/aether/web` in the Docker image) | `vertigo build` output of `aether-web`. Setting it turns on the embedded server-side rendering of the web UI; unset means the server serves the API only. |
 | `AETHER_WEB_SSR_PORT` | `3031` | Loopback port of the embedded SSR server (never exposed). |
-| `AETHER_FRONTEND_DIR` | unset | Directory of a legacy static export (Next.js era). Not set in the image and no longer produced by any build (the bundled Next.js app was removed in 2026-11, D-180); the server option itself is unchanged. |
 | `AETHER_BIND_HOST` | `0.0.0.0` | Address to bind. |
 | `AETHER_WATCH_MODE` | `auto` | Library watching: `auto` (native events, fall back to polling), `poll` or `off`. |
 | `AETHER_WATCH_POLL_SECS` | `60` | Poll interval in seconds (must be > 0) for `poll` mode and the `auto` fallback. |
