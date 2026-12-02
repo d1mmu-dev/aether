@@ -316,16 +316,30 @@ pub fn render(ctx: &Ctx) -> DomNode {
     }));
 
     // Keep peer searches mounted across global-query changes. Only an explicit mode switch
-    // retires the existing page and its bounded polling/search cleanup.
+    // retires the existing page and its bounded polling/search cleanup. On wide screens the
+    // peer panel sits beside the library results (library first); on phones it follows them.
     let soulseek = mode.render_value(bind!(ctx, |mode| {
         if mode == Mode::Soulseek {
-            crate::pages::soulseek::render(&ctx)
+            let panel = crate::pages::soulseek::render(&ctx);
+            dom! {
+                <aside data-testid="search-peer-panel" class="min-w-0 xl:w-[30rem] xl:shrink-0">
+                    {panel}
+                </aside>
+            }
         } else {
             dom! { <span class="hidden" /> }
         }
     }));
 
-    dom! { <div>{watcher}{bar}{soulseek}{body}</div> }
+    dom! {
+        <div>
+            {watcher}{bar}
+            <div class="flex flex-col gap-6 xl:flex-row xl:items-start">
+                <div data-testid="search-library-column" class="min-w-0 flex-1">{body}</div>
+                {soulseek}
+            </div>
+        </div>
+    }
 }
 
 fn page(heading: Computed<String>, content: DomNode) -> DomNode {
