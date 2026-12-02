@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Wyszukiwanie: tryb „Biblioteka + Soulseek” pokazuje wyniki z biblioteki obok formularza Soulseek. Wyszukiwanie w sieci i pobieranie nadal wymagają osobnego kliknięcia.
+
 Ustawienia biblioteki i radio korzystają z tego samego mechanizmu zdarzeń postępu. Administrator widzi nowe liczniki przed kolejnym cyklem odpytywania. Każdy ekran odczytuje własny zestaw danych.
 
 Radio odbiera zdarzenia serwera dla postępu analizy. Po serii powiadomień pobiera aktualne liczniki bez równoległych zapytań. Po opuszczeniu widoku zamyka połączenie.
