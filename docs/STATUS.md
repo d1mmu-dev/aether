@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+API vibe map: odpowiedzi na `GET /api/vibe/map` mają teraz ETag i obsługują warunkowe żądania (D-185). Przeglądarka ponownie odpytująca mapę z identycznym nagłówkiem dostaje puste 304 zamiast pełnej mapy. Dotyczy tylko backendu — strona `/vibe` jeszcze nie wykorzystuje tego mechanizmu po stronie klienta.
+
 Wyszukiwanie: tryb „Biblioteka + Soulseek” pokazuje wyniki z biblioteki obok formularza Soulseek. Wyszukiwanie w sieci i pobieranie nadal wymagają osobnego kliknięcia.
 
 Ustawienia biblioteki i radio korzystają z tego samego mechanizmu zdarzeń postępu. Administrator widzi nowe liczniki przed kolejnym cyklem odpytywania. Każdy ekran odczytuje własny zestaw danych.
