@@ -3,6 +3,9 @@
  * runs at aether-web build time. */
 @import "tailwindcss" source(none);
 @source "../src";
+/* Owner rule: text is shown as authored. Serde attributes and comments name the lower-casing utility; never emit it
+ * (brace expansion keeps the word itself out of this file, see src/original_case.rs). */
+@source not inline("{lower,}case");
 
 /* Phones, and any screen too short for a header row above the content. */
 @custom-variant compact {
