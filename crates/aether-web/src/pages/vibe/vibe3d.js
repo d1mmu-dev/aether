@@ -359,8 +359,8 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
         };
         const starAt = i => [f.pos[i * 3], f.pos[i * 3 + 1], f.pos[i * 3 + 2]];
         // Close up, the music's stars grow faster than distance alone would make them (upstream keeps
-        // world size, which leaves specks too small to aim at): up to 4x at the closest zoom.
-        const zoomBoost = () => clamp(Math.sqrt((s.home ? s.home.distance : s.dist) / s.dist), 1, 4);
+        // world size, which leaves specks too small to aim at): in step with the zoom, up to 6x.
+        const zoomBoost = () => clamp((s.home ? s.home.distance : s.dist) / s.dist, 1, 6);
         // CSS-px radius of star i's crisp disc as drawn now.
         const discPx = i => {
             const v = s.view, at = starAt(i);
