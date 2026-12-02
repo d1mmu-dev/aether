@@ -104,7 +104,7 @@ pub fn render() -> DomNode {
     let bare: Computed<bool> = routes.map(|(_, effective)| {
         matches!(
             effective,
-            Route::Login | Route::Setup | Route::Onboarding | Route::Profiles
+            Route::Login | Route::Setup | Route::Onboarding | Route::Sync | Route::Profiles
         )
     });
 
@@ -123,6 +123,7 @@ pub fn render() -> DomNode {
                 Route::Login => pages::login::render(&ctx),
                 Route::Setup => pages::onboarding::render(&ctx),
                 Route::Onboarding => pages::onboarding::integrations(&ctx),
+                Route::Sync => pages::sync::render(&ctx),
                 Route::Profiles => pages::profiles::render(&ctx),
                 Route::Home => pages::home::render(&ctx),
                 Route::Artists => pages::artists::render(&ctx),

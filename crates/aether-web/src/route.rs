@@ -13,6 +13,8 @@ pub enum Route {
     Setup,
     /// `/onboarding`: the first-run integrations step after the account is made (upstream step 2).
     Onboarding,
+    /// `/sync`: the first library scan after setup (upstream `app/sync`).
+    Sync,
     Profiles,
     /// `/`: the Home page (greeting, Library radio, Continue listening, Recently added, Made for you,
     /// Recommended; upstream `app/page.tsx`).
@@ -131,6 +133,7 @@ impl Route {
             "/login" => Route::Login,
             "/setup" => Route::Setup,
             "/onboarding" => Route::Onboarding,
+            "/sync" => Route::Sync,
             "/profiles" => Route::Profiles,
             "/collection/albums" => {
                 param("artist").map_or(Route::NotFound, |artist| Route::Albums { artist })
@@ -212,6 +215,7 @@ impl fmt::Display for Route {
             Route::Login => f.write_str("/login"),
             Route::Setup => f.write_str("/setup"),
             Route::Onboarding => f.write_str("/onboarding"),
+            Route::Sync => f.write_str("/sync"),
             Route::Profiles => f.write_str("/profiles"),
             Route::Home => f.write_str("/"),
             Route::Artists => f.write_str("/collection"),
@@ -304,6 +308,7 @@ mod tests {
             ("/login", Route::Login),
             ("/setup", Route::Setup),
             ("/onboarding", Route::Onboarding),
+            ("/sync", Route::Sync),
             ("/collection", Route::Artists),
             ("/collection/albums", Route::Albums { artist: None }),
             ("/collection/tracks", Route::Tracks { album: None }),

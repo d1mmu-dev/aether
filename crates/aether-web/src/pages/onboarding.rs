@@ -229,7 +229,8 @@ fn integrations_step(ctx: &Ctx) -> DomNode {
                 .post_empty::<Json>("/api/onboarding/complete")
                 .await
             {
-                Ok(_) => ctx.router.set(Route::Home),
+                // Upstream: the first library scan follows (`/sync`).
+                Ok(_) => ctx.router.set(Route::Sync),
                 Err(err) => error.set(Some(UiError::Server(err.message))),
             }
             busy.set(false);

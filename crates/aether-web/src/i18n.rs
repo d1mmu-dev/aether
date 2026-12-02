@@ -185,6 +185,23 @@ catalogue! {
     ConfirmPassword => ("Confirm Password", "Potwierdź hasło"),
     ConfirmPasswordPlaceholder => ("Confirm your password", "Wpisz hasło ponownie"),
     Continue => ("Continue", "Dalej"),
+    SyncSettingUp => ("Setting things up", "Przygotowywanie"),
+    SyncDidNotFinish => ("Sync didn't finish", "Synchronizacja nie została ukończona"),
+    SyncScanning => ("Scanning your music library…", "Skanowanie biblioteki muzycznej…"),
+    SyncAllSet => ("All set! Opening your library…", "Gotowe! Otwieranie biblioteki…"),
+    SyncStartFailed => (
+        "Failed to start sync. You can skip and start it later from the scan button.",
+        "Nie udało się rozpocząć synchronizacji. Możesz pominąć i uruchomić ją później przyciskiem skanowania.",
+    ),
+    SyncScanFailed => ("Scan failed. You can skip and try again later.", "Skanowanie nie powiodło się. Możesz pominąć i spróbować później."),
+    SyncStepTracks => ("Scanning tracks", "Skanowanie utworów"),
+    SyncStepLibrary => ("Building library", "Budowanie biblioteki"),
+    SyncStepAlbums => ("Organizing albums", "Porządkowanie albumów"),
+    SyncStepIndexes => ("Creating indexes", "Tworzenie indeksów"),
+    SyncBackground => (
+        "Enrichment and sound analysis go on in the background once you're in.",
+        "Wzbogacanie danych i analiza brzmienia będą trwać w tle, gdy już wejdziesz.",
+    ),
     MetaEditArtist => ("Edit artist details", "Edytuj dane wykonawcy"),
     MetaEditAlbum => ("Edit album details", "Edytuj dane albumu"),
     MetaArtistName => ("Artist name", "Nazwa wykonawcy"),
@@ -2348,6 +2365,14 @@ pub fn similar_tracks(locale: Locale, n: usize) -> String {
 }
 
 /// "Match Vibe" replaced the queue: the source plus `n` matches.
+/// "100% complete".
+pub fn percent_complete(locale: Locale, n: u32) -> String {
+    match locale {
+        Locale::En => format!("{n}% complete"),
+        Locale::Pl => format!("Ukończono {n}%"),
+    }
+}
+
 /// The tagged value under an edited box: "Original: …".
 pub fn meta_original(locale: Locale, value: &str) -> String {
     match locale {

@@ -131,6 +131,7 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/login",
         "/setup",
         "/onboarding",
+        "/sync",
         "/collection",
         "/collection/albums?artist=1",
         "/collection/tracks",
