@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Strona wykonawcy (S11c): radio wykonawcy, sortowanie dyskografii (rok / data dodania) i sekcja „Fani słuchają też” z podobnymi wykonawcami.
+
 Pierwsze skanowanie (S11b): po kroku integracji strona `/sync` uruchamia skanowanie biblioteki, pokazuje postęp i otwiera bibliotekę po zakończeniu; „Pomiń na razie” wychodzi od razu, a skanowanie trwa dalej na serwerze.
 
 Edytor danych albumu i wykonawcy (S11a): administrator ma ołówek obok przycisku odtwarzania na stronie albumu i wykonawcy; poprawia tytuł/nazwę, rok, biografię, gatunki, adres obrazu i identyfikator MusicBrainz albo przywraca oryginał. Oryginalne tagi plików zostają nietknięte. Przeglądarka 17/17 + profil członka 3/3.
