@@ -98,6 +98,23 @@ pub fn state_msg(state: &str) -> Option<Msg> {
     })
 }
 
+/// How the passive engine line reads: available (green), not set up yet (neutral: nothing is wrong, the
+/// first-run step and a fresh Settings show it) or a fault (red).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineTone {
+    Available,
+    NotSetUp,
+    Fault,
+}
+
+pub fn engine_state(n: &Network) -> (Msg, EngineTone) {
+    match engine_test_result(n) {
+        Ok(msg) => (msg, EngineTone::Available),
+        Err(Msg::NetworkNotConfigured) => (Msg::NetworkNotConfigured, EngineTone::NotSetUp),
+        Err(msg) => (msg, EngineTone::Fault),
+    }
+}
+
 /// Check the engine independently of its Soulseek account/login state.
 /// No account credentials or network command are required.
 pub fn engine_test_result(n: &Network) -> Result<Msg, Msg> {
@@ -346,5 +363,17 @@ mod tests {
             Command::Disconnect.path(),
             "/api/soulseek/network/disconnect"
         );
+    }
+
+    #[test]
+    fn an_engine_not_set_up_reads_neutral_not_as_a_fault() {
+        let off: Network = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(
+            engine_state(&off),
+            (Msg::NetworkNotConfigured, EngineTone::NotSetUp)
+        );
+        let rejected: Network =
+            serde_json::from_value(json!({"configured": true, "problem": "keyRejected"})).unwrap();
+        assert_eq!(engine_state(&rejected).1, EngineTone::Fault);
     }
 }

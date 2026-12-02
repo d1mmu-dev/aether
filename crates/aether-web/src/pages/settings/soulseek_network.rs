@@ -202,16 +202,13 @@ pub(super) fn card(card: &NetCard) -> DomNode {
     let engine = {
         let (view, locale) = (card.view.clone(), ctx.prefs.locale.clone());
         Computed::from(move |c| {
-            let result = api::engine_test_result(&view.get(c)?);
-            let (msg, available) = match result {
-                Ok(msg) => (msg, true),
-                Err(msg) => (msg, false),
-            };
-            Some((msg.text(locale.get(c)).to_owned(), available))
+            let (msg, tone) = api::engine_state(&view.get(c)?);
+            Some((msg.text(locale.get(c)).to_owned(), tone))
         })
     }.render_value(|state| match state {
-        Some((text, true)) => dom! { <p id="soulseek-engine-state" role="status" class="text-sm text-success">{text}</p> },
-        Some((text, false)) => dom! { <p id="soulseek-engine-state" role="status" class="text-sm text-danger-light">{text}</p> },
+        Some((text, api::EngineTone::Available)) => dom! { <p id="soulseek-engine-state" role="status" class="text-sm text-success">{text}</p> },
+        Some((text, api::EngineTone::NotSetUp)) => dom! { <p id="soulseek-engine-state" role="status" data-tone="neutral" class="text-sm text-[var(--text-secondary)]">{text}</p> },
+        Some((text, api::EngineTone::Fault)) => dom! { <p id="soulseek-engine-state" role="status" class="text-sm text-danger-light">{text}</p> },
         None => dom! { <span class="hidden" /> },
     });
     let ready = card
