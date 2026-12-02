@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Pierwsze uruchomienie — krok 2 (S10): po założeniu konta administratora pojawia się krok „Integracje” z ustawieniami Soulseek (te same co w Ustawieniach) i przyciskami „Pomiń na razie” / „Zakończ konfigurację”. Przeglądarka 13/13 na czystym serwerze. Akcje okna „Co nowego” odłożone (decyzja właściciela 2026-12-02): lista wydań Aether jest pusta, a mieszanki nastrojów czekają na M12.
+
 Klimat — panel na telefonie (S13d): na telefonie i tablecie dolny panel z uchwytem ma trzy położenia (zakładki, połowa, cały ekran), przeciąganie i rzut palcem, akcje wybranego utworu i zakładki Teraz odtwarzane / Następne / Tekst utworu. Przeglądarka 24/24, wcześniejsze testy klimatu bez regresji.
 
 Klimat — scena 3D (S13c): mapa jest teraz trójwymiarowym polem gwiazd w WebGL, jak w oryginale. Obracanie, przesuwanie, przybliżanie (mysz i dotyk), przelot do wybranego utworu, przycisk „Pokaż całą bibliotekę”, podwójne kliknięcie gra utwór, ścieżka połączona linią. Przeglądarka 26/26, wcześniejsze testy klimatu bez regresji. 15 tys. utworów: gotowe w 1,5 s (telefon ok. 4,4 s zamiast 7,5–8,6 s). Bez WebGL strona to mówi. Odłożone: menu pod prawym przyciskiem, linia kolejki, etykiety nastrojów (M12), efekt poświaty.
