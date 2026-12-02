@@ -1039,6 +1039,20 @@ catalogue! {
         "Utwórz kolejkę w klimacie tego utworu",
     ),
     MatchVibe => ("Match Vibe", "Dopasuj klimat"),
+    SongPath => ("Song path", "Ścieżka"),
+    SongPathFromHere => (
+        "Play a song path from this track to another",
+        "Odtwórz ścieżkę od tego utworu do innego",
+    ),
+    SongPathPickEnd => (
+        "Song path: pick the end track on the map or in the search",
+        "Ścieżka: wybierz utwór końcowy na mapie lub w wyszukiwarce",
+    ),
+    FindingPath => ("Finding a path…", "Szukanie ścieżki…"),
+    PathFailed => (
+        "Couldn't find a path between those two tracks",
+        "Nie udało się znaleźć ścieżki między tymi utworami",
+    ),
     FindSimilar => ("Find tracks similar to this one", "Znajdź utwory podobne do tego"),
     Similar => ("Similar", "Podobne"),
     NotOnMapYet => ("Not on the map yet", "Jeszcze nie ma go na mapie"),
@@ -2273,6 +2287,18 @@ pub fn similar_tracks(locale: Locale, n: usize) -> String {
 }
 
 /// "Match Vibe" replaced the queue: the source plus `n` matches.
+/// A song path started: `n` tracks from start to end.
+pub fn song_path_queued(locale: Locale, n: usize) -> String {
+    let n = n as u64;
+    match locale {
+        Locale::En => format!("Song path: {n} tracks queued"),
+        Locale::Pl => format!(
+            "Ścieżka: w kolejce {}",
+            pl_count(n, "utwór", "utwory", "utworów")
+        ),
+    }
+}
+
 pub fn vibe_queued(locale: Locale, n: usize) -> String {
     let n = n as u64;
     match locale {

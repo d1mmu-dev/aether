@@ -5,8 +5,9 @@
 //! box that finds tracks by name on the map and by sound (`POST /vibe/search`), the selected
 //! track's panel (Play, Match Vibe, Similar) and its similar-tracks list with play and queue.
 //! `?track=<id>` opens a track's panel and its matches; the player's "match this vibe" button opens
-//! it for the current track. Upstream's WebGL scene, Song Path and Blend are not ported
-//! (`crates/aether-web/README.md`, D-250).
+//! it for the current track. "Song path" in a panel waits for an end track (a point or a search
+//! pick) and plays upstream's 12-step drift between them. Upstream's WebGL scene and Blend are not
+//! ported (`crates/aether-web/README.md`, D-250).
 
 pub mod logic;
 
@@ -89,6 +90,8 @@ enum Lit {
     Mood(String),
     Search(Rc<Vec<String>>),
     Similar(Rc<Vec<String>>),
+    /// A song path being played, start to end.
+    Path(Rc<Vec<String>>),
 }
 
 /// The similar-tracks request of the open panel.
@@ -352,6 +355,8 @@ struct Scene {
     sound_cache: Rc<RefCell<HashMap<String, Rc<Vec<SearchTrack>>>>>,
     sound_off: Rc<Cell<bool>>,
     hint: Value<bool>,
+    /// The start of a song path waiting for its end track (upstream `driftSourceId`).
+    drift: Value<Option<String>>,
 }
 
 impl Scene {
@@ -362,6 +367,9 @@ impl Scene {
     /// Opens (or closes) a track's panel. Another track drops the previous one's matches, its
     /// highlight and any similar request still on its way.
     fn select(&self, id: Option<String>) {
+        if id.is_none() {
+            self.cancel_drift();
+        }
         let matches = vertigo::transaction(|c| self.matches.get(c));
         if !logic::keeps_matches(matches.of(), id.as_deref()) {
             if matches != Matches::Idle {
@@ -372,6 +380,66 @@ impl Scene {
             }
         }
         self.selected.set(id);
+    }
+
+    /// A point or search result chosen: the end of a waiting song path, else the track's panel
+    /// (upstream `handleTrackClick`). The start itself only cancels the wait.
+    fn choose(&self, id: String) {
+        if let Some(start) = vertigo::transaction(|c| self.drift.get(c)) {
+            self.drift.set(None);
+            if start != id {
+                self.song_path(start, id);
+            }
+            return;
+        }
+        self.select(Some(id));
+    }
+
+    fn cancel_drift(&self) {
+        if vertigo::transaction(|c| self.drift.get(c)).is_some() {
+            self.drift.set(None);
+        }
+    }
+
+    /// "Song path" in a track's panel: the next point or search pick ends the path; pressed again, it stops waiting.
+    fn toggle_drift(&self, id: String) {
+        let waiting = vertigo::transaction(|c| self.drift.get(c));
+        self.drift.set(if waiting.as_deref() == Some(id.as_str()) {
+            None
+        } else {
+            Some(id)
+        });
+    }
+
+    /// The path from `start` to `end` replaces the queue and plays from its start; the path is lit
+    /// on the map (upstream `finishDrift` with `replaceOperation`).
+    fn song_path(&self, start: String, end: String) {
+        let Some(body) = api::path_request(&start, &end) else {
+            return;
+        };
+        self.ctx.notify(self.ctx.prefs.now(Msg::FindingPath));
+        let me = self.clone();
+        get_driver().spawn(async move {
+            let answer = api::path(&me.ctx.client, &body).await;
+            if !is_vibe_page(&me.ctx) {
+                return;
+            }
+            match answer {
+                Ok(found) => {
+                    let queue = api::path_queue(&found);
+                    let ids: Vec<String> = queue.iter().map(|i| i.id.clone()).collect();
+                    let n = queue.len();
+                    me.clear_search();
+                    me.matches.set(Matches::Idle);
+                    me.lit.set(Lit::Path(Rc::new(ids)));
+                    me.ctx.player.play_in_order(queue, 0);
+                    me.ctx
+                        .notify(i18n::song_path_queued(me.ctx.prefs.current(), n));
+                }
+                Err(err) if !err.message.is_empty() => me.ctx.notify(err.message),
+                Err(_) => me.ctx.notify(me.ctx.prefs.now(Msg::PathFailed)),
+            }
+        });
     }
 
     /// "Similar": the track's matches, lit on the map and listed in its panel.
@@ -453,6 +521,7 @@ impl Scene {
 
     fn toggle_mood(&self, mood: String) {
         let current = vertigo::transaction(|c| self.lit.get(c));
+        self.cancel_drift();
         self.clear_search();
         self.select(None);
         self.lit.set(if current == Lit::Mood(mood.clone()) {
@@ -480,13 +549,16 @@ impl Scene {
     /// A search result picked: its panel opens, the list closes.
     fn pick(&self, id: String) {
         self.close_results();
-        self.select(Some(id));
+        self.choose(id);
     }
 
-    /// Escape: closes the result list first, then the panel.
+    /// Escape: closes the result list first, then a waiting song path, then the panel.
     fn on_escape(&self) -> bool {
         if vertigo::transaction(|c| self.results.get(c)).is_some() {
             self.close_results();
+            true
+        } else if vertigo::transaction(|c| self.drift.get(c)).is_some() {
+            self.cancel_drift();
             true
         } else if vertigo::transaction(|c| self.selected.get(c)).is_some() {
             self.select(None);
@@ -614,6 +686,7 @@ fn scene(ctx: &Ctx, map: Rc<MapResponse>) -> DomNode {
         sound_cache: Rc::new(RefCell::new(HashMap::new())),
         sound_off: Rc::new(Cell::new(false)),
         hint: Value::new(true),
+        drift: Value::new(None),
     };
     // `?track=<id>` (the player's "match this vibe", a shared link): that track's panel and matches.
     // The page stays mounted when only the param changes, so this follows it without a reload.
@@ -648,6 +721,7 @@ fn scene(ctx: &Ctx, map: Rc<MapResponse>) -> DomNode {
         .child(toolbar(&s))
         .child(legend(&s))
         .child(hint(&s))
+        .child(drift_note(&s))
         .child(panel(&s))
         .into()
 }
@@ -695,7 +769,7 @@ fn stars(s: &Scene) -> DomNode {
             .attr_static("stroke-width", "8")
             .attr_static("class", "cursor-pointer")
             .attr_static("data-vibe-point", "true")
-            .on_click(bind!(s, |_| s.select(Some(id.clone()))));
+            .on_click(bind!(s, |_| s.choose(id.clone())));
         point.add_child(DomElement::new("svg:title").child_text(label));
         group.add_child(point);
     }
@@ -728,7 +802,7 @@ fn lit_layer(s: &Scene) -> DomNode {
                 .iter()
                 .filter(|t| t.dominant_mood == *mood)
                 .collect(),
-            Lit::Search(ids) | Lit::Similar(ids) => {
+            Lit::Search(ids) | Lit::Similar(ids) | Lit::Path(ids) => {
                 ids.iter().filter_map(|id| s.track(id)).collect()
             }
         };
@@ -974,6 +1048,23 @@ fn hint(s: &Scene) -> DomNode {
     }))
 }
 
+/// While a song path waits for its end: what to do, and a way out.
+fn drift_note(s: &Scene) -> DomNode {
+    s.drift.render_value(bind!(s, |waiting: Option<String>| {
+        if waiting.is_none() {
+            return dom! { <span /> };
+        }
+        let cancel = bind!(s, |_| s.cancel_drift());
+        dom! {
+            <div data-testid="vibe-drift" role="status" class="vibe-glass absolute left-1/2 top-[4.25rem] z-(--z-scene) flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-3 rounded-xl px-3 py-2 text-xs text-[var(--text-primary)] tablet:top-auto tablet:bottom-[var(--mini-clearance)]">
+                {icon("compass", "h-4 w-4 shrink-0 text-brand")}
+                <span>{s.ctx.prefs.text(Msg::SongPathPickEnd)}</span>
+                <button class="shrink-0 rounded-md px-2 py-1 text-white/70 hover:bg-white/10 hover:text-white" on_click={cancel}>{s.ctx.prefs.text(Msg::Cancel)}</button>
+            </div>
+        }
+    }))
+}
+
 // ---- the selected track's panel ---------------------------------------------------------------------------------
 
 const ACTION_PLAIN: &str = "flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 border-white/10 bg-white/[0.06] hover:bg-white/[0.12]";
@@ -988,6 +1079,10 @@ fn panel(s: &Scene) -> DomNode {
         let play = bind!(s, id, |_| s.play_by_id(id.clone(), false));
         let vibe = bind!(s, id, |_| s.match_vibe(id.clone()));
         let similar = bind!(s, id, |_| s.similar(id.clone()));
+        let drift = bind!(s, id, |_| s.toggle_drift(id.clone()));
+        let drifting = s
+            .drift
+            .map(bind!(id, |d| (d.as_deref() == Some(id.as_str())).to_string()));
         let head = panel_head(&s, &id);
         let moods = s
             .track(&id)
@@ -1014,6 +1109,9 @@ fn panel(s: &Scene) -> DomNode {
                     </button>
                     <button aria-label={t(Msg::FindSimilar)} class={ACTION_PLAIN} on_click={similar}>
                         {icon("audio-waveform", "h-3.5 w-3.5")}{t(Msg::Similar)}
+                    </button>
+                    <button aria-label={t(Msg::SongPathFromHere)} aria-pressed={drifting} data-testid="vibe-song-path" class={ACTION_PLAIN} on_click={drift}>
+                        {icon("compass", "h-3.5 w-3.5")}{t(Msg::SongPath)}
                     </button>
                 </div>
                 {list}
