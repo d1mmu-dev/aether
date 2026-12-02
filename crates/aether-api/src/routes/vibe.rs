@@ -184,8 +184,67 @@ async fn pending(state: &AppState) -> sqlx::Result<bool> {
     read::layout_pending(&state.pool, sound_available).await
 }
 
+/// `W/"<len hex>-<sha1>"` for `headers` (the identical static body every call), and `Some` only
+/// when `headers` carries a full `fresh()`-style match (D-185: `If-None-Match`, honouring
+/// `Cache-Control: no-cache` and an always-stale `If-Modified-Since`).
+fn computing_etag_and_match(headers: &HeaderMap) -> (String, bool) {
+    // Fixed content: upstream's weak etag over `{"computing":true}` is constant too.
+    const BYTES: &[u8] = br#"{"computing":true}"#;
+    let etag = crate::vibe_cache::weak_etag(BYTES);
+    let matched = crate::vibe_cache::fresh(
+        if_none_match_header(headers),
+        header_str(headers, header::CACHE_CONTROL),
+        header_str(headers, header::IF_MODIFIED_SINCE),
+        &etag,
+    );
+    (etag, matched)
+}
+
+fn if_none_match_header(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::IF_NONE_MATCH)?.to_str().ok()
+}
+
+fn header_str(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
+    headers.get(name)?.to_str().ok()
+}
+
+fn header_value(value: &str) -> axum::http::HeaderValue {
+    // Only ever built from our own weak-etag format or a fixed literal: always valid ASCII.
+    axum::http::HeaderValue::from_str(value).expect("ASCII header value")
+}
+
+/// 304, no body: the validator the client already had still names this representation.
+fn not_modified(etag: &str) -> Response {
+    let mut response = StatusCode::NOT_MODIFIED.into_response();
+    let out = response.headers_mut();
+    out.insert(header::ETAG, header_value(etag));
+    out.insert(header::VARY, header_value("Accept-Encoding"));
+    response
+}
+
+/// 202 while the first layout is pending, with no `If-None-Match`/`ETag` handling (D-185 gates
+/// only `GET /api/vibe/map`; the mood summary keeps upstream's plain 202 body).
 fn computing() -> Response {
     (StatusCode::ACCEPTED, Json(Computing { computing: true })).into_response()
+}
+
+/// The map's own 202: etagged like the 200 below it (so a held `If-None-Match` from a prior 200
+/// can already short-circuit it), but upstream's `res.json` here carries no `Vary` (no
+/// representation choice on this path).
+fn map_computing(headers: &HeaderMap) -> Response {
+    let (etag, matched) = computing_etag_and_match(headers);
+    if matched {
+        let mut response = StatusCode::NOT_MODIFIED.into_response();
+        response
+            .headers_mut()
+            .insert(header::ETAG, header_value(&etag));
+        return response;
+    }
+    let mut response = (StatusCode::ACCEPTED, Json(Computing { computing: true })).into_response();
+    response
+        .headers_mut()
+        .insert(header::ETAG, header_value(&etag));
+    response
 }
 
 async fn map(
@@ -209,7 +268,7 @@ async fn map(
     };
     let read = available_map(&state).await.map_err(|e| failure(ERROR, e))?;
     if read.rows.is_empty() && pending(&state).await.map_err(|e| failure(ERROR, e))? {
-        return Ok(computing());
+        return Ok(map_computing(&headers));
     }
     let snap = snapshot(&state).await.map_err(|e| failure(ERROR, e))?;
     let mut min = [f64::INFINITY; 3];
@@ -278,15 +337,26 @@ async fn map(
         .await
         .map_err(|e| failure(ERROR, e))?
         .map_err(|e| failure(ERROR, e))?;
-    let body = if accepts_gzip {
-        state
+    let (body, etag) = if accepts_gzip {
+        let gzip = state
             .vibe_map_cache
             .gzip(json)
             .await
-            .map_err(|e| failure(ERROR, e))?
+            .map_err(|e| failure(ERROR, e))?;
+        let etag = crate::vibe_cache::weak_etag(&gzip);
+        (gzip, etag)
     } else {
-        json.into()
+        let etag = crate::vibe_cache::weak_etag(&json);
+        (axum::body::Bytes::from(json), etag)
     };
+    if crate::vibe_cache::fresh(
+        if_none_match_header(&headers),
+        header_str(&headers, header::CACHE_CONTROL),
+        header_str(&headers, header::IF_MODIFIED_SINCE),
+        &etag,
+    ) {
+        return Ok(not_modified(&etag));
+    }
     let mut response = body.into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -298,6 +368,9 @@ async fn map(
         header::VARY,
         "Accept-Encoding".parse().map_err(|e| failure(ERROR, e))?,
     );
+    response
+        .headers_mut()
+        .insert(header::ETAG, header_value(&etag));
     if accepts_gzip {
         response.headers_mut().insert(
             header::CONTENT_ENCODING,
