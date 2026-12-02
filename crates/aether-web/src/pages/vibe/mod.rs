@@ -954,7 +954,7 @@ fn call_scene(method: &str, host: &str, arg: &str) {
             .root("window")
             .get("aetherVibe3d")
             .call(method, vec![host.into(), arg.into()])
-            .exec();
+            .fetch();
     }
 }
 
@@ -1084,7 +1084,7 @@ fn map3d(s: &Scene) -> DomNode {
                     "mount",
                     vec![host_id.as_str().into(), events.into(), data.into()],
                 )
-                .exec();
+                .fetch();
         });
         let host_id = s.host.clone();
         host.append_drop_resource(vertigo::DropResource::new(move || {

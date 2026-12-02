@@ -35,7 +35,7 @@ if (!window.aetherVibe3d) {
 
     // ---- constants (upstream values) ----
     const FIELD_RADIUS = 60;
-    const STAR_SIZE_SCALE = 118, STAR_MIN_PX = 2.2, STAR_MAX_PX = 40, DISC_EDGE = 0.36;
+    const STAR_SIZE_SCALE = 118, STAR_MIN_PX = 2.2, TRACK_MIN_PX = 4.5, STAR_MAX_PX = 40, DISC_EDGE = 0.36;
     const FOV = 40 * Math.PI / 180;
     const HOME_DIRECTION = norm([0, 0.42, 1]);
     const HOME_SHARE = 0.95;
@@ -93,7 +93,7 @@ void main() {
   vPx = gl_PointSize;
 }`;
     const STAR_FRAG = `#version 300 es
-precision mediump float;
+precision highp float;
 uniform float uOpacity;
 in vec3 vColor; in float vTw, vEmph, vShow, vPx;
 out vec4 outColor;
@@ -105,16 +105,18 @@ void main() {
   float edge = 2.0 / vPx;
   float core = 1.0 - smoothstep(${DISC_EDGE} - edge, ${DISC_EDGE} + edge, r);
   // A wider halo than upstream's: it stands in for the bloom pass.
-  float halo = pow(max(0.0, 1.0 - r), 3.0) * 0.32;
+  float halo = pow(max(0.0, 1.0 - r), 2.2) * 0.45;
   float a = min(1.0, core * 0.95 + halo);
-  outColor = vec4(vColor * max(1.0, vEmph), a * uOpacity * clamp(vTw, 0.0, 3.0) * min(1.0, vEmph) * vShow);
+  // three.js writes linear colour out as sRGB; so do we.
+  vec3 c = pow(clamp(vColor * max(1.0, vEmph), 0.0, 1.0), vec3(1.0 / 2.2));
+  outColor = vec4(c, a * uOpacity * clamp(vTw, 0.0, 3.0) * min(1.0, vEmph) * vShow);
 }`;
     // A screen-facing ring around one star, `uRadius` CSS px from its centre.
     const RING_VERT = `#version 300 es
 uniform mat4 uView; uniform mat4 uProj; uniform vec3 uAt; uniform float uSpan;
 void main() { gl_Position = uProj * uView * vec4(uAt, 1.0); gl_PointSize = uSpan; }`;
     const RING_FRAG = `#version 300 es
-precision mediump float;
+precision highp float;
 uniform float uSpan, uRadius, uWidth, uAlpha; uniform vec3 uColor;
 out vec4 outColor;
 void main() {
@@ -127,7 +129,7 @@ void main() {
 uniform mat4 uView; uniform mat4 uProj; in vec3 aPos;
 void main() { gl_Position = uProj * uView * vec4(aPos, 1.0); }`;
     const LINE_FRAG = `#version 300 es
-precision mediump float; uniform vec3 uColor; uniform float uAlpha; out vec4 outColor;
+precision highp float; uniform vec3 uColor; uniform float uAlpha; out vec4 outColor;
 void main() { outColor = vec4(uColor, uAlpha); }`;
 
     function program(gl, vs, fs) {
@@ -380,6 +382,7 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             return [r.left + p[0], r.top + p[1]];
         };
         s.reset = () => fly(s.home.position, s.home.target, 1.2);
+        s.debug = () => ({ target: s.target, dist: s.dist, theta: s.theta, phi: s.phi, flying: !!s.flight, home: s.home });
         s.flyTo = id => {
             const i = f.index.get(id);
             if (i === undefined) return;
@@ -399,13 +402,14 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
                 const panel = document.getElementById('vibe-track-panel');
                 if (i === undefined || !panel) return;
                 const hr = host.getBoundingClientRect(), pr = panel.getBoundingClientRect();
-                // Only a side panel covers the right; a bottom sheet (phones) spans the width.
-                if (pr.width >= hr.width * 0.8 || pr.left - hr.left < hr.width / 2) return;
+                // A side panel covers the right; a bottom sheet (phones) covers the bottom.
+                const bottom = pr.width >= hr.width * 0.8;
+                if (!bottom && pr.left - hr.left < hr.width / 2) return;
                 if (s.flight) { clearTimer = setTimeout(check, 120); return; }
-                const covered = hr.right - pr.left;
+                const free = bottom ? pr.top - hr.top : pr.left - hr.left;
                 matrices();
                 const p = screenOfPoint(starAt(i));
-                if (p && p[0] < s.width - covered - 32) return;
+                if (p && (bottom ? p[1] > 32 && p[1] < free - 32 : p[0] < free - 32)) return;
                 const star = starAt(i);
                 if (!p) {
                     const dir = norm(sub(eye(), s.target));
@@ -413,9 +417,9 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
                     return;
                 }
                 const perPixel = (2 * len(sub(eye(), star)) * Math.tan(FOV / 2)) / s.height;
-                const shiftPx = p[0] - (s.width - covered) / 2;
-                const right = [s.view[0], s.view[4], s.view[8]];
-                const shift = scale(right, shiftPx * perPixel);
+                const shift = bottom
+                    ? scale([s.view[1], s.view[5], s.view[9]], -(p[1] - free / 2) * perPixel)
+                    : scale([s.view[0], s.view[4], s.view[8]], (p[0] - free / 2) * perPixel);
                 fly(add(eye(), shift), add(s.target, shift), 0.7);
             }, DOUBLE_CLICK_MS + 20);
         };
@@ -438,6 +442,7 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
             gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(line), gl.DYNAMIC_DRAW);
             s.focus = next.focusMood >= 0 ? moods[next.focusMood] : null;
+            if (!s.pointers.size) host.style.cursor = next.picking ? 'crosshair' : s.hover ? 'pointer' : 'grab';
             host.dataset.litCount = String(lit.length);
             host.dataset.pathSteps = String(s.lineCount);
             host.dataset.selectedId = next.selected || '';
@@ -509,7 +514,7 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
                 if (s.flight || performance.now() < s.movingUntil) { hoverTimer = setTimeout(settle, 120); return; }
                 hoverTimer = null;
                 s.hover = pick(lastMove[0], lastMove[1]);
-                host.style.cursor = s.hover ? 'pointer' : 'grab';
+                host.style.cursor = s.state.picking ? 'crosshair' : s.hover ? 'pointer' : 'grab';
             }, HOVER_DWELL_MS);
         };
         const onUp = e => {
@@ -572,7 +577,7 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             const v = s.view;
             const depth = Math.max(-(v[2] * at[0] + v[6] * at[1] + v[10] * at[2] + v[14]), 0.001);
             const e = f.emph[i];
-            const ps = clamp((f.size[i] * STAR_SIZE_SCALE * s.ratio * (0.8 + 0.2 * clamp(e, 0, 1)) * Math.max(1, e)) / depth, STAR_MIN_PX, STAR_MAX_PX);
+            const ps = clamp((f.size[i] * STAR_SIZE_SCALE * s.ratio * (0.8 + 0.2 * clamp(e, 0, 1)) * Math.max(1, e)) / depth, TRACK_MIN_PX * s.ratio, STAR_MAX_PX);
             const radius = ((ps / 2) * DISC_EDGE + gap * s.ratio) * swell;
             const span = Math.ceil((radius + width * s.ratio + 2) * 2);
             gl.uniform3fv(ringProg.u.uAt, at);
@@ -659,6 +664,8 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
                 gl.useProgram(stars.p);
             }
             gl.uniform1f(u.uRevealFade, 0.3);
+            // Without upstream's bloom pass the music's stars need a larger floor to read as a cloud.
+            gl.uniform1f(u.uMinPx, TRACK_MIN_PX * s.ratio);
             gl.bindVertexArray(field.vao);
             gl.drawArrays(gl.POINTS, 0, field.count);
 
@@ -717,5 +724,6 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
         },
         // For tests and tools: a track's position on screen (client px), or null when off camera.
         screenOf(hostId, id) { return scenes.get(hostId)?.screenOf(id) ?? null; },
+        debug(hostId) { return scenes.get(hostId)?.debug() ?? null; },
     };
 }
