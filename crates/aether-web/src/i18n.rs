@@ -185,6 +185,23 @@ catalogue! {
     ConfirmPassword => ("Confirm Password", "Potwierdź hasło"),
     ConfirmPasswordPlaceholder => ("Confirm your password", "Wpisz hasło ponownie"),
     Continue => ("Continue", "Dalej"),
+    MetaEditArtist => ("Edit artist details", "Edytuj dane wykonawcy"),
+    MetaEditAlbum => ("Edit album details", "Edytuj dane albumu"),
+    MetaArtistName => ("Artist name", "Nazwa wykonawcy"),
+    MetaAlbumTitle => ("Album title", "Tytuł albumu"),
+    MetaBio => ("Biography", "Biografia"),
+    MetaYear => ("Year", "Rok"),
+    MetaYearInvalid => ("The year must be a number from 1 to 9999", "Rok musi być liczbą od 1 do 9999"),
+    MetaGenresHint => ("Separate genres with commas.", "Gatunki oddziel przecinkami."),
+    MetaImageUrl => ("Image URL", "Adres obrazu"),
+    MetaCoverUrl => ("Cover URL", "Adres okładki"),
+    MetaMbid => ("MusicBrainz ID", "Identyfikator MusicBrainz"),
+    MetaRgMbid => ("MusicBrainz release group ID", "Identyfikator grupy wydań MusicBrainz"),
+    MetaSave => ("Save changes", "Zapisz zmiany"),
+    MetaRestore => ("Restore original", "Przywróć oryginał"),
+    MetaConfirmRestore => ("Confirm: restore original", "Potwierdź przywrócenie oryginału"),
+    MetaSaved => ("Details saved", "Zapisano dane"),
+    MetaRestored => ("Original details restored", "Przywrócono oryginalne dane"),
     StepAccount => ("Account", "Konto"),
     StepIntegrations => ("Integrations", "Integracje"),
     IntegrationsTitle => ("Connect your services", "Podłącz swoje usługi"),
@@ -2331,6 +2348,14 @@ pub fn similar_tracks(locale: Locale, n: usize) -> String {
 }
 
 /// "Match Vibe" replaced the queue: the source plus `n` matches.
+/// The tagged value under an edited box: "Original: …".
+pub fn meta_original(locale: Locale, value: &str) -> String {
+    match locale {
+        Locale::En => format!("Original: {value}"),
+        Locale::Pl => format!("Oryginał: {value}"),
+    }
+}
+
 /// "3 of 12 in queue" (upstream `NowPlayingTab`).
 pub fn queue_place(locale: Locale, n: usize, of: usize) -> String {
     match locale {

@@ -50,12 +50,12 @@ pub fn render(ctx: &Ctx, id: String) -> DomNode {
             });
             page_message(&ctx, "error", Msg::ArtistLoadFailed, Msg::ServerNoAnswer, retry_button(&ctx, message, again))
         }
-        DetailState::Ready(detail) => artist_body(&ctx, &detail),
+        DetailState::Ready(detail) => artist_body(&ctx, &detail, load.clone()),
     }));
     loader.root("artist-page").child(body).into()
 }
 
-fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>) -> DomNode {
+fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> DomNode {
     let token = ctx.session.current_token();
     let name = artist_name(detail).to_owned();
     let image = detail
@@ -143,7 +143,7 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>) -> DomNode {
     dom! {
         <div data-state="ready">
             {hero(art, Msg::ArtistEyebrow, "bg-type-artist", ctx, name.clone(), meta)}
-            <div class="page-shell py-4">{play_buttons(ctx, &name, &queue, "artist-play", crate::player::QueueSource::Artist(detail.artist.id.to_string()))}</div>
+            <div class="page-shell py-4 flex items-center gap-4">{play_buttons(ctx, &name, &queue, "artist-play", crate::player::QueueSource::Artist(detail.artist.id.to_string()))}{artist_editor(ctx, detail, reload)}</div>
             <div class="page-shell page-end space-y-10">
                 {about}
                 <section data-testid="artist-discography">
@@ -153,6 +153,35 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>) -> DomNode {
             </div>
         </div>
     }
+}
+
+/// The administrator's metadata pencil for this artist (upstream `MetadataEditor type="artist"`).
+fn artist_editor(ctx: &Ctx, detail: &ArtistDetail, reload: Rc<dyn Fn()>) -> DomNode {
+    use crate::metadata_editor::{self as editor, Editor, Form};
+    let artist = &detail.artist;
+    let shown_name = detail
+        .display_name
+        .clone()
+        .unwrap_or_else(|| artist.name.clone());
+    crate::metadata_editor::button(
+        ctx,
+        Editor {
+            kind: editor::Kind::Artist,
+            id: artist.id.to_string(),
+            shown: Form {
+                name: shown_name.clone(),
+                bio: detail.bio.clone().unwrap_or_default(),
+                genres: detail.genres.join(", "),
+                mbid: artist.mbid.clone().unwrap_or_default(),
+                ..Form::default()
+            },
+            original_name: (detail.display_name.is_some() && shown_name != artist.name)
+                .then(|| artist.name.clone()),
+            original_year: None,
+            has_overrides: detail.has_user_overrides,
+            saved: reload,
+        },
+    )
 }
 
 /// A section header without a count (upstream `SectionHeader type="artist"`).

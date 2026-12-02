@@ -155,6 +155,42 @@ pub(super) fn play_buttons(
     dom! { <div class="flex items-center gap-4">{play}{shuffle}</div> }
 }
 
+/// The administrator's metadata pencil for this album (upstream `MetadataEditor type="album"`).
+fn album_editor(
+    ctx: &Ctx,
+    album: &aether_api_types::library::Album,
+    reload: Rc<dyn Fn()>,
+) -> DomNode {
+    use crate::metadata_editor::{self as editor, Editor, Form};
+    let shown_name = album
+        .display_title
+        .clone()
+        .unwrap_or_else(|| album.title.clone());
+    let shown_year = album.display_year.or(album.year);
+    crate::metadata_editor::button(
+        ctx,
+        Editor {
+            kind: editor::Kind::Album,
+            id: album.id.to_string(),
+            shown: Form {
+                name: shown_name.clone(),
+                year: shown_year.map(|y| y.to_string()).unwrap_or_default(),
+                genres: album.genres.join(", "),
+                mbid: album.rg_mbid.clone().unwrap_or_default(),
+                ..Form::default()
+            },
+            original_name: (album.display_title.is_some() && shown_name != album.title)
+                .then(|| album.title.clone()),
+            original_year: album
+                .display_year
+                .filter(|y| Some(*y) != album.year)
+                .map(|_| album.year.map(|y| y.to_string()).unwrap_or_default()),
+            has_overrides: album.has_user_overrides,
+            saved: reload,
+        },
+    )
+}
+
 /// The hero both pages share: art, eyebrow, title, a meta line.
 pub(super) fn hero(
     art: DomNode,
@@ -248,7 +284,7 @@ pub fn render(ctx: &Ctx, id: String) -> DomNode {
             });
             page_message(&ctx, "error", Msg::AlbumLoadFailed, Msg::ServerNoAnswer, retry_button(&ctx, message, again))
         }
-        DetailState::Ready(detail) => album_body(&ctx, &detail, &loader.alive),
+        DetailState::Ready(detail) => album_body(&ctx, &detail, &loader.alive, load.clone()),
     }));
     loader.root("album-page").child(body).into()
 }
@@ -300,7 +336,12 @@ fn add_album_button(ctx: &Ctx, tracks: &[Track], alive: &Rc<Cell<bool>>) -> DomN
     playlist_picker(ctx, button, on_pick)
 }
 
-fn album_body(ctx: &Ctx, detail: &Rc<AlbumDetail>, alive: &Rc<Cell<bool>>) -> DomNode {
+fn album_body(
+    ctx: &Ctx,
+    detail: &Rc<AlbumDetail>,
+    alive: &Rc<Cell<bool>>,
+    reload: Rc<dyn Fn()>,
+) -> DomNode {
     let album = &detail.album;
     let token = ctx.session.current_token();
     let title = album_title(album).to_owned();
@@ -379,6 +420,7 @@ fn album_body(ctx: &Ctx, detail: &Rc<AlbumDetail>, alive: &Rc<Cell<bool>>) -> Do
             <div class="page-shell py-4 flex items-center gap-4">
                 {play_buttons(ctx, &title, &detail.tracks, "album-play", crate::player::QueueSource::Album(album.id.to_string()))}
                 {actions}
+                {album_editor(ctx, album, reload)}
             </div>
             <div class="page-shell page-end" data-testid="album-tracks">{list}</div>
         </div>

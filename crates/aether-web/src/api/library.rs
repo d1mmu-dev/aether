@@ -34,6 +34,11 @@ pub struct ArtistDetail {
     /// A MetadataEditor override of the name.
     #[serde(default)]
     pub display_name: Option<String>,
+    /// Shown genres (the person's, else the stored ones).
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub has_user_overrides: bool,
 }
 
 pub fn album_path(id: &str) -> String {
