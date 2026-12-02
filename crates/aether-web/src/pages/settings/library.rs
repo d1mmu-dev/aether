@@ -146,6 +146,7 @@ struct Page {
     ctx: Ctx,
     alive: Rc<Cell<bool>>,
     data: Value<Option<Rc<Snapshot>>>,
+    pending_event: Rc<Cell<bool>>,
     reading: Value<bool>,
     busy: Value<bool>,
     error: Value<Option<UiError>>,
@@ -154,6 +155,13 @@ struct Page {
     offset: Value<u32>,
 }
 impl Page {
+    fn invalidate(&self) {
+        if vertigo::transaction(|c| self.reading.get(c)) {
+            self.pending_event.set(true);
+        } else {
+            self.refresh();
+        }
+    }
     fn refresh(&self) {
         if !self.alive.get() || vertigo::transaction(|c| self.reading.get(c) || self.busy.get(c)) {
             return;
@@ -204,6 +212,9 @@ impl Page {
                 }
                 Ok(None) => {}
                 Err(e) => page.error.set(Some(UiError::Server(e.message))),
+            }
+            if page.pending_event.replace(false) {
+                page.refresh();
             }
         });
     }
@@ -270,6 +281,7 @@ pub fn render(ctx: &Ctx, me: Computed<Resource<Rc<MeResponse>>>) -> DomNode {
                 ctx: ctx.clone(),
                 alive: Rc::new(Cell::new(true)),
                 data: Value::new(None),
+                pending_event: Rc::new(Cell::new(false)),
                 reading: Value::new(false),
                 busy: Value::new(false),
                 error: Value::new(None),
@@ -319,7 +331,12 @@ pub fn render(ctx: &Ctx, me: Computed<Resource<Rc<MeResponse>>>) -> DomNode {
             }
         }));
             let maintenance = maintenance::render(&page);
-            root.child(header)
+            let events = crate::pages::enrichment_events::subscribe(
+                &ctx.client,
+                bind!(page, || page.invalidate()),
+            );
+            root.child(events)
+                .child(header)
                 .child(error)
                 .child(notice)
                 .child(confirm)
