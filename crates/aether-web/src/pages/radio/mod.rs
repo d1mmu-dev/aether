@@ -8,6 +8,7 @@
 //! which refills it as it runs out.
 
 pub mod data;
+mod progress;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -19,9 +20,8 @@ use vertigo::{Computed, DomNode, Reactive, Resource, Value, bind, dom, get_drive
 
 use crate::api::client::{ApiClient, ApiError};
 use crate::api::radio::{
-    BATCH_LIMIT, SoundRebuild, StationBatches, browser_time_zone, enrichment_progress, mood_note,
-    radio_batch, radio_item, radio_row, radio_row_stations, sound_rebuild, station_query,
-    station_seed,
+    BATCH_LIMIT, SoundRebuild, StationBatches, browser_time_zone, mood_note, radio_batch,
+    radio_item, radio_row, radio_row_stations, station_query, station_seed,
 };
 use crate::i18n::{self, Locale, Msg};
 use crate::icons::icon;
@@ -100,17 +100,12 @@ fn on_radio(ctx: &Ctx) -> bool {
 /// Loads the row's stations into `state` (`covers=none`); while that keeps failing and the page is open, asks again
 /// every 30 s. Once the tiles are shown, asks the full row once for their covers. Starts a new loop generation, so a
 /// Retry or a new visit retires the older loop and its covers request.
-fn load_row(
-    ctx: &Ctx,
-    state: &Value<Resource<Rc<RadioRow>>>,
-    covers: &Value<Covers>,
-    note: &Value<Option<SoundRebuild>>,
-) {
+fn load_row(ctx: &Ctx, state: &Value<Resource<Rc<RadioRow>>>, covers: &Value<Covers>) {
     if !get_driver().is_browser() {
         return;
     }
     let generation = new_loop_generation();
-    let (ctx, state, covers, note) = (ctx.clone(), state.clone(), covers.clone(), note.clone());
+    let (ctx, state, covers) = (ctx.clone(), state.clone(), covers.clone());
     get_driver().spawn(async move {
         loop {
             let tz = browser_time_zone();
@@ -121,9 +116,6 @@ fn load_row(
                 covers.set(snapshot.covers.clone());
                 state.set(Resource::Ready(snapshot.row.clone()));
                 if snapshot.fresh(now, offset, &tz) {
-                    if !snapshot.row.moods.is_empty() {
-                        watch_rebuild(&ctx, &note, generation).await;
-                    }
                     return;
                 }
             }
@@ -134,7 +126,6 @@ fn load_row(
             match answer {
                 Ok(reply) => {
                     let row = Rc::new(build_radio_row(&reply.stations));
-                    let has_moods = !row.moods.is_empty();
                     covers.set(Rc::new(row.covers.clone()));
                     state.set(Resource::Ready(row.clone()));
                     let page = ctx.clone();
@@ -155,9 +146,6 @@ fn load_row(
                                 });
                         }
                     });
-                    if has_moods {
-                        watch_rebuild(&ctx, &note, generation).await;
-                    }
                     return;
                 }
                 Err(err) if previous.is_none() => state.set(Resource::Error(err.message)),
@@ -188,30 +176,6 @@ async fn fill_covers(
     let merged = Rc::new(merge_covers(&shown, covers_from(row, &full.stations)));
     covers.set(merged.clone());
     Some(merged)
-}
-
-/// Upstream `useSoundRebuild` for the "By Mood" note: read while the page is open and the features are built. A
-/// failed read keeps the last note and tries again on the next tick (React Query keeps polling too).
-async fn watch_rebuild(ctx: &Ctx, note: &Value<Option<SoundRebuild>>, generation: u32) {
-    loop {
-        let answer = enrichment_progress(&ctx.client).await;
-        if !loop_is_current(generation) || !on_radio(ctx) {
-            return;
-        }
-        if let Ok(progress) = answer {
-            // The step is kept, not its text: the note is written when shown, so it follows the language.
-            let rebuild = sound_rebuild(&progress);
-            note.set(rebuild);
-            // A quiet interval between stages is not completion.
-            if progress.is_fully_complete {
-                return;
-            }
-        }
-        get_driver().sleep(REBUILD_POLL_MS).await;
-        if !loop_is_current(generation) || !on_radio(ctx) {
-            return;
-        }
-    }
 }
 
 /// One batch of a station, moving its cursor on success (upstream `stationBatches`).
@@ -418,13 +382,15 @@ fn station_section(
             let note_view = match &note {
                 Some(note) => {
                     let (note, locale) = (note.clone(), ctx.prefs.locale.clone());
+                    let bridge = progress::bridge(&ctx.client, note.clone());
                     let text = Computed::from(move |c| mood_note(locale.get(c), note.get(c)));
-                    text.render_value(|n| match n {
+                    let line = text.render_value(|n| match n {
                         Some(text) => {
                             dom! { <p class="-mt-1 mb-3 text-xs text-[var(--text-muted)]">{text}</p> }
                         }
                         None => dom! { <span class="hidden" /> },
-                    })
+                    });
+                    dom! { <div>{bridge}{line}</div> }
                 }
                 None => dom! { <span class="hidden" /> },
             };
@@ -445,7 +411,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
     let covers: Value<Covers> = Value::new(Rc::default());
     let loading: Value<Option<String>> = Value::new(None);
     let note: Value<Option<SoundRebuild>> = Value::new(None);
-    load_row(ctx, &state, &covers, &note);
+    load_row(ctx, &state, &covers);
     let tiles = Tiles {
         covers: covers.clone(),
         loading,
@@ -464,12 +430,11 @@ pub fn render(ctx: &Ctx) -> DomNode {
         tiles,
         state,
         covers,
-        note,
         |s: Resource<Rc<RadioRow>>| match s {
             Resource::Error(message) => {
-                let retry = bind!(ctx, state, covers, note, |_| {
+                let retry = bind!(ctx, state, covers, |_| {
                     state.set(Resource::Loading);
-                    load_row(&ctx, &state, &covers, &note);
+                    load_row(&ctx, &state, &covers);
                 });
                 dom! {
                     <div class="flex items-center gap-3 py-4" data-testid="radio-error" title={message}>
