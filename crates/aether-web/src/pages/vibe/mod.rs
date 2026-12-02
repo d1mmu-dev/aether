@@ -43,6 +43,18 @@ const DEBOUNCE_MS: u32 = 250;
 const SOUND_DEBOUNCE_MS: u32 = 350;
 /// Name matches listed under the search box (upstream `searchLibrary` default).
 const NAME_LIMIT: usize = 8;
+/// Set once the map's first-visit hint is dismissed (upstream `kima_vibe_onboarding_seen`), so it
+/// stays dismissed across visits and reloads.
+const HINT_SEEN_KEY: &str = "aether-web.vibe-hint-seen";
+
+fn hint_seen(storage: &dyn crate::auth::Storage) -> bool {
+    storage.get(HINT_SEEN_KEY).as_deref() == Some("true")
+}
+
+fn mark_hint_seen(storage: &dyn crate::auth::Storage) {
+    storage.set(HINT_SEEN_KEY, "true");
+}
+
 /// Lit layers up to this many points get a white outline (see `lit_layer`).
 const OUTLINE_MAX: usize = 1000;
 
@@ -804,7 +816,7 @@ fn scene(ctx: &Ctx, map: Rc<MapResponse>) -> DomNode {
         search_gen: Generation::default(),
         sound_cache: Rc::new(RefCell::new(HashMap::new())),
         sound_off: Rc::new(Cell::new(false)),
-        hint: Value::new(true),
+        hint: Value::new(!hint_seen(&crate::auth::BrowserStorage)),
         drift: Value::new(None),
         blend_open: Value::new(false),
         picks: Value::new(Picks::default()),
@@ -1182,7 +1194,10 @@ fn hint(s: &Scene) -> DomNode {
         if !show {
             return dom! { <span /> };
         }
-        let dismiss = bind!(s, |_| s.hint.set(false));
+        let dismiss = bind!(s, |_| {
+            mark_hint_seen(&crate::auth::BrowserStorage);
+            s.hint.set(false);
+        });
         dom! {
             <div class="absolute bottom-3 right-3 z-(--z-scene) w-[22rem] max-w-sm tablet:hidden">
                 <div class="vibe-glass flex items-start gap-3 rounded-xl px-4 py-3">
@@ -1610,5 +1625,19 @@ fn match_rows(s: &Scene, id: &str, found: &SimilarResponse) -> DomNode {
             </div>
             <div class="space-y-0.5">{..rows}</div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hint_seen, mark_hint_seen};
+    use crate::auth::MemoryStorage;
+
+    #[test]
+    fn the_hint_shows_until_dismissed_and_stays_dismissed() {
+        let storage = MemoryStorage::default();
+        assert!(!hint_seen(&storage));
+        mark_hint_seen(&storage);
+        assert!(hint_seen(&storage));
     }
 }
