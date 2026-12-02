@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+**Decyzje właściciela 2026-12-02:** scena mapy klimatu będzie 3D w WebGL (jak w oryginale). Nie używamy plików nastrojów z oryginału — własne modele nastrojów trenujemy w M12; do tego czasu nastroje i widoki od nich zależne (podsumowanie, pasek w kolekcji, nastrój utworu) czekają.
+
 Klimat — mieszanka (S13b): przycisk „Mieszanka” na pasku mapy otwiera kolumny „Więcej jak” i „Mniej jak”, uzupełniane wyszukiwarką mapy. Serwer zwraca 30 utworów o połączonym brzmieniu; wynik jest podświetlony na mapie, a „Odtwórz wynik” zastępuje kolejkę. Przeglądarka 22/22 na prawdziwej mapie.
 
 Klimat — ścieżka (S13a): w panelu utworu przycisk „Ścieżka” czeka na utwór końcowy (kliknięty na mapie albo wybrany w wyszukiwarce). Serwer wyznacza 12 kroków; start, kroki i koniec zastępują kolejkę i grają od początku, a ścieżka jest podświetlona i połączona linią. Escape lub ponowny wybór startu anuluje. Przeglądarka 19/19 na prawdziwej mapie 906 utworów. Naprawiono też test stylów: wygenerowany CSS nie zawiera już klasy zmieniającej tekst na małe litery.
