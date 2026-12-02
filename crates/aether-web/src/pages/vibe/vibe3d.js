@@ -404,6 +404,12 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             discs.sort((a, b) => a - b);
             return { target: s.target, dist: s.dist, theta: s.theta, phi: s.phi, flying: !!s.flight, home: s.home, discPx: discs[discs.length >> 1] ?? 0 };
         };
+        s.discOf = id => {
+            const i = f.index.get(id);
+            if (i === undefined) return null;
+            matrices();
+            return discPx(i);
+        };
         s.flyTo = id => {
             const i = f.index.get(id);
             if (i === undefined) return;
@@ -744,5 +750,6 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
         // For tests and tools: a track's position on screen (client px), or null when off camera.
         screenOf(hostId, id) { return scenes.get(hostId)?.screenOf(id) ?? null; },
         debug(hostId) { return scenes.get(hostId)?.debug() ?? null; },
+        discOf(hostId, id) { return scenes.get(hostId)?.discOf(id) ?? null; },
     };
 }
