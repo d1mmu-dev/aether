@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Pierwsze skanowanie (S11b): po kroku integracji strona `/sync` uruchamia skanowanie biblioteki, pokazuje postęp i otwiera bibliotekę po zakończeniu; „Pomiń na razie” wychodzi od razu, a skanowanie trwa dalej na serwerze.
+
 Edytor danych albumu i wykonawcy (S11a): administrator ma ołówek obok przycisku odtwarzania na stronie albumu i wykonawcy; poprawia tytuł/nazwę, rok, biografię, gatunki, adres obrazu i identyfikator MusicBrainz albo przywraca oryginał. Oryginalne tagi plików zostają nietknięte. Przeglądarka 17/17 + profil członka 3/3.
 
 Pierwsze uruchomienie — krok 2 (S10): po założeniu konta administratora pojawia się krok „Integracje” z ustawieniami Soulseek (te same co w Ustawieniach) i przyciskami „Pomiń na razie” / „Zakończ konfigurację”. Przeglądarka 13/13 na czystym serwerze. Akcje okna „Co nowego” odłożone (decyzja właściciela 2026-12-02): lista wydań Aether jest pusta, a mieszanki nastrojów czekają na M12.
