@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Edytor danych albumu i wykonawcy (S11a): administrator ma ołówek obok przycisku odtwarzania na stronie albumu i wykonawcy; poprawia tytuł/nazwę, rok, biografię, gatunki, adres obrazu i identyfikator MusicBrainz albo przywraca oryginał. Oryginalne tagi plików zostają nietknięte. Przeglądarka 17/17 + profil członka 3/3.
+
 Pierwsze uruchomienie — krok 2 (S10): po założeniu konta administratora pojawia się krok „Integracje” z ustawieniami Soulseek (te same co w Ustawieniach) i przyciskami „Pomiń na razie” / „Zakończ konfigurację”. Przeglądarka 13/13 na czystym serwerze. Akcje okna „Co nowego” odłożone (decyzja właściciela 2026-12-02): lista wydań Aether jest pusta, a mieszanki nastrojów czekają na M12.
 
 Klimat — panel na telefonie (S13d): na telefonie i tablecie dolny panel z uchwytem ma trzy położenia (zakładki, połowa, cały ekran), przeciąganie i rzut palcem, akcje wybranego utworu i zakładki Teraz odtwarzane / Następne / Tekst utworu. Przeglądarka 24/24, wcześniejsze testy klimatu bez regresji.
