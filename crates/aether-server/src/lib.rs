@@ -49,7 +49,11 @@ pub fn app_with_web(
     config: &Config,
     web_proxy: Option<std::sync::Arc<web_proxy::WebProxy>>,
 ) -> Router {
-    let mut web = aether_api::router(state.clone());
+    // Upstream's `/library` page became `/collection` (Next.js redirect): keep old links working.
+    let mut web = aether_api::router(state.clone()).route(
+        "/library",
+        axum::routing::get(|| async { axum::response::Redirect::permanent("/collection") }),
+    );
     if let Some(proxy) = web_proxy {
         web = web_proxy::layer(web, proxy);
     }

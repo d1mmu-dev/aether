@@ -66,6 +66,13 @@ async fn without_the_embedded_ssr_only_the_api_answers(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn the_old_library_link_redirects_to_the_collection(pool: PgPool) {
+    let res = server(pool, &config(&[])).get("/library").await;
+    res.assert_status(StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(res.header("location"), "/collection");
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn api_still_wins_over_an_unmatched_path(pool: PgPool) {
     let server = server(pool, &config(&[]));
     server.get("/api/health").await.assert_status_ok();
