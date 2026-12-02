@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Ustawienia biblioteki i radio korzystają z tego samego mechanizmu zdarzeń postępu. Administrator widzi nowe liczniki przed kolejnym cyklem odpytywania. Każdy ekran odczytuje własny zestaw danych.
+
 Radio odbiera zdarzenia serwera dla postępu analizy. Po serii powiadomień pobiera aktualne liczniki bez równoległych zapytań. Po opuszczeniu widoku zamyka połączenie.
 
 Radio: komunikat odróżnia pustą stację od zbyt krótkiej listy; nazwa i liczby są w drugim wierszu.
