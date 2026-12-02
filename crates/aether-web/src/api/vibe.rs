@@ -6,7 +6,8 @@
 
 use aether_api_types::playback_state::{QueueAlbum, QueueArtist, QueueItem};
 use aether_api_types::vibe::{
-    Computing, MapResponse, MatchTrack, PathResponse, PathTrack, SearchResponse, SimilarResponse,
+    AlchemyResponse, Computing, MapResponse, MatchTrack, PathResponse, PathTrack, SearchResponse,
+    SimilarResponse,
 };
 use serde::{Deserialize, Serialize};
 
@@ -193,6 +194,29 @@ pub async fn similar(client: &ApiClient, track_id: &str) -> Result<SimilarRespon
 
 pub async fn search(client: &ApiClient, body: &SearchRequest) -> Result<SearchResponse, ApiError> {
     client.post("/api/vibe/search", body).await
+}
+
+/// `POST /vibe/alchemy` body (upstream `getVibeAlchemy`, 30 results).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AlchemyRequest {
+    pub add: Vec<String>,
+    pub subtract: Vec<String>,
+    pub limit: u32,
+}
+
+pub fn alchemy_request(add: Vec<String>, subtract: Vec<String>) -> Option<AlchemyRequest> {
+    (!add.is_empty()).then_some(AlchemyRequest {
+        add,
+        subtract,
+        limit: 30,
+    })
+}
+
+pub async fn alchemy(
+    client: &ApiClient,
+    body: &AlchemyRequest,
+) -> Result<AlchemyResponse, ApiError> {
+    client.post("/api/vibe/alchemy", body).await
 }
 
 pub async fn path(client: &ApiClient, body: &PathRequest) -> Result<PathResponse, ApiError> {
@@ -406,5 +430,16 @@ mod tests {
         assert_eq!(q[1].title, "Edited");
         assert_eq!(q[3].title, "Te");
         assert_eq!(q[0].artist.as_ref().unwrap().name, "Ar");
+    }
+
+    #[test]
+    fn alchemy_request_needs_an_add_track_and_asks_for_30() {
+        assert_eq!(alchemy_request(vec![], vec!["s".into()]), None);
+        let body =
+            serde_json::to_value(alchemy_request(vec!["a".into()], vec![]).unwrap()).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"add": ["a"], "subtract": [], "limit": 30})
+        );
     }
 }

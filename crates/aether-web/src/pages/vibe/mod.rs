@@ -16,7 +16,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use aether_api_types::playback_state::QueueItem;
-use aether_api_types::vibe::{MapResponse, MapTrack, SearchTrack, SimilarResponse};
+use aether_api_types::vibe::{
+    AlchemyResponse, MapResponse, MapTrack, SearchTrack, SimilarResponse,
+};
 use vertigo::{
     Computed, DomElement, DomNode, KeyDownEvent, Reactive, Resource, Value, bind, dom, get_driver,
 };
@@ -27,8 +29,8 @@ use crate::i18n::{self, Msg, UiError};
 use crate::icons::icon;
 use crate::prefs::Prefs;
 use crate::route::Route;
-use crate::ui::{Ctx, cover_url, fixed_text};
-use logic::{CacheUse, Found, Generation, SoundFailure, Via};
+use crate::ui::{Ctx, cover_url, fixed_text, flag_now};
+use logic::{CacheUse, Column, Found, Generation, Picks, SoundFailure, Via};
 
 /// How often a map that is still being computed is asked for again (upstream: every 4 s).
 const POLL_MS: u32 = 4000;
@@ -92,6 +94,17 @@ enum Lit {
     Similar(Rc<Vec<String>>),
     /// A song path being played, start to end.
     Path(Rc<Vec<String>>),
+    /// A blend's results.
+    Blend(Rc<Vec<String>>),
+}
+
+/// The blend request of the open Blend panel.
+#[derive(Clone, PartialEq)]
+enum BlendRun {
+    Idle,
+    Running,
+    Ready(Rc<AlchemyResponse>),
+    Failed(String),
 }
 
 /// The similar-tracks request of the open panel.
@@ -357,6 +370,11 @@ struct Scene {
     hint: Value<bool>,
     /// The start of a song path waiting for its end track (upstream `driftSourceId`).
     drift: Value<Option<String>>,
+    blend_open: Value<bool>,
+    picks: Value<Picks>,
+    column: Value<Column>,
+    blend_run: Value<BlendRun>,
+    blend_gen: Generation,
 }
 
 impl Scene {
@@ -404,6 +422,9 @@ impl Scene {
     /// "Song path" in a track's panel: the next point or search pick ends the path; pressed again, it stops waiting.
     fn toggle_drift(&self, id: String) {
         let waiting = vertigo::transaction(|c| self.drift.get(c));
+        if waiting.is_none() {
+            self.close_blend();
+        }
         self.drift.set(if waiting.as_deref() == Some(id.as_str()) {
             None
         } else {
@@ -440,6 +461,94 @@ impl Scene {
                 Err(_) => me.ctx.notify(me.ctx.prefs.now(Msg::PathFailed)),
             }
         });
+    }
+
+    /// The toolbar's Blend: opens the panel (a waiting song path ends) or closes it.
+    fn toggle_blend(&self) {
+        if vertigo::transaction(|c| self.blend_open.get(c)) {
+            self.close_blend();
+        } else {
+            self.cancel_drift();
+            self.blend_open.set(true);
+        }
+    }
+
+    /// Closing Blend forgets its picks and results, drops an answer still on its way and unlights
+    /// its results (upstream unmounts the panel).
+    fn close_blend(&self) {
+        if !vertigo::transaction(|c| self.blend_open.get(c)) {
+            return;
+        }
+        self.blend_gen.begin();
+        self.blend_open.set(false);
+        self.picks.set(Picks::default());
+        self.column.set(Column::Add);
+        self.blend_run.set(BlendRun::Idle);
+        if matches!(vertigo::transaction(|c| self.lit.get(c)), Lit::Blend(_)) {
+            self.lit.set(Lit::None);
+        }
+    }
+
+    fn add_to_blend(&self, id: String, title: String) {
+        let column = vertigo::transaction(|c| self.column.get(c));
+        let mut picks = vertigo::transaction(|c| self.picks.get(c));
+        if picks.pick(column, &id, &title) {
+            self.picks.set(picks);
+        }
+        self.clear_search();
+    }
+
+    fn remove_from_blend(&self, id: &str) {
+        let mut picks = vertigo::transaction(|c| self.picks.get(c));
+        picks.remove(id);
+        self.picks.set(picks);
+    }
+
+    /// "Blend": the picks' combined sound, its matches listed and lit (upstream `runBlend`).
+    fn run_blend(&self) {
+        let picks = vertigo::transaction(|c| self.picks.get(c));
+        let Some(body) = api::alchemy_request(picks.ids(Column::Add), picks.ids(Column::Subtract))
+        else {
+            return;
+        };
+        let this = self.blend_gen.begin();
+        self.blend_run.set(BlendRun::Running);
+        let me = self.clone();
+        get_driver().spawn(async move {
+            let answer = api::alchemy(&me.ctx.client, &body).await;
+            if !me.blend_gen.is_current(this) || !is_vibe_page(&me.ctx) {
+                return;
+            }
+            match answer {
+                Ok(found) => {
+                    let ids = found.tracks.iter().map(|t| t.id.clone()).collect();
+                    me.select(None);
+                    me.lit.set(Lit::Blend(Rc::new(ids)));
+                    me.blend_run.set(BlendRun::Ready(Rc::new(found)));
+                }
+                Err(err) => {
+                    if matches!(vertigo::transaction(|c| me.lit.get(c)), Lit::Blend(_)) {
+                        me.lit.set(Lit::None);
+                    }
+                    let message = if err.message.is_empty() {
+                        me.ctx.prefs.now(Msg::BlendFailed)
+                    } else {
+                        err.message
+                    };
+                    me.blend_run.set(BlendRun::Failed(message));
+                }
+            }
+        });
+    }
+
+    /// "Play result": the blend's matches replace the queue, in order.
+    fn play_blend(&self) {
+        if let BlendRun::Ready(found) = vertigo::transaction(|c| self.blend_run.get(c)) {
+            let queue: Vec<QueueItem> = found.tracks.iter().map(api::match_item).collect();
+            if !queue.is_empty() {
+                self.ctx.player.play_in_order(queue, 0);
+            }
+        }
     }
 
     /// "Similar": the track's matches, lit on the map and listed in its panel.
@@ -522,6 +631,7 @@ impl Scene {
     fn toggle_mood(&self, mood: String) {
         let current = vertigo::transaction(|c| self.lit.get(c));
         self.cancel_drift();
+        self.close_blend();
         self.clear_search();
         self.select(None);
         self.lit.set(if current == Lit::Mood(mood.clone()) {
@@ -547,9 +657,15 @@ impl Scene {
     }
 
     /// A search result picked: its panel opens, the list closes.
-    fn pick(&self, id: String) {
+    /// A search result picked: added to an open Blend, else the end of a waiting song path or the
+    /// track's panel.
+    fn pick(&self, id: String, title: String) {
         self.close_results();
-        self.choose(id);
+        if vertigo::transaction(|c| self.blend_open.get(c)) {
+            self.add_to_blend(id, title);
+        } else {
+            self.choose(id);
+        }
     }
 
     /// Escape: closes the result list first, then a waiting song path, then the panel.
@@ -559,6 +675,9 @@ impl Scene {
             true
         } else if vertigo::transaction(|c| self.drift.get(c)).is_some() {
             self.cancel_drift();
+            true
+        } else if vertigo::transaction(|c| self.blend_open.get(c)) {
+            self.close_blend();
             true
         } else if vertigo::transaction(|c| self.selected.get(c)).is_some() {
             self.select(None);
@@ -687,6 +806,11 @@ fn scene(ctx: &Ctx, map: Rc<MapResponse>) -> DomNode {
         sound_off: Rc::new(Cell::new(false)),
         hint: Value::new(true),
         drift: Value::new(None),
+        blend_open: Value::new(false),
+        picks: Value::new(Picks::default()),
+        column: Value::new(Column::Add),
+        blend_run: Value::new(BlendRun::Idle),
+        blend_gen: Generation::default(),
     };
     // `?track=<id>` (the player's "match this vibe", a shared link): that track's panel and matches.
     // The page stays mounted when only the param changes, so this follows it without a reload.
@@ -722,6 +846,7 @@ fn scene(ctx: &Ctx, map: Rc<MapResponse>) -> DomNode {
         .child(legend(&s))
         .child(hint(&s))
         .child(drift_note(&s))
+        .child(blend_panel(&s))
         .child(panel(&s))
         .into()
 }
@@ -802,7 +927,7 @@ fn lit_layer(s: &Scene) -> DomNode {
                 .iter()
                 .filter(|t| t.dominant_mood == *mood)
                 .collect(),
-            Lit::Search(ids) | Lit::Similar(ids) | Lit::Path(ids) => {
+            Lit::Search(ids) | Lit::Similar(ids) | Lit::Path(ids) | Lit::Blend(ids) => {
                 ids.iter().filter_map(|id| s.track(id)).collect()
             }
         };
@@ -912,6 +1037,8 @@ fn toolbar(s: &Scene) -> DomNode {
             </button>
         }
     }));
+    let blend = bind!(s, |_| s.toggle_blend());
+    let blend_on = s.blend_open.map(|on| on.to_string());
     let results = s
         .results
         .render_value(bind!(s, |results: Option<Rc<Results>>| match results {
@@ -929,6 +1056,10 @@ fn toolbar(s: &Scene) -> DomNode {
                 {clear_button}
                 {results}
             </div>
+            <button data-testid="vibe-blend-toggle" aria-pressed={blend_on} aria-label={s.ctx.prefs.text(Msg::OpenBlend)} title={s.ctx.prefs.text(Msg::OpenBlend)} on_click={blend}
+                class="flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-white/75 transition-colors hover:bg-white/10 hover:text-white aria-pressed:bg-white/[0.12] aria-pressed:text-white">
+                {icon("sliders-horizontal", "h-4 w-4")}<span class="tablet:hidden">{s.ctx.prefs.text(Msg::Blend)}</span>
+            </button>
         </div>
     }
 }
@@ -957,7 +1088,7 @@ fn results_list(s: &Scene, r: &Results) -> DomNode {
         .found
         .iter()
         .map(|f| {
-            let pick = bind!(s, f, |_| s.pick(f.id.clone()));
+            let pick = bind!(s, f, |_| s.pick(f.id.clone(), f.title.clone()));
             let play = bind!(s, f, |_| s.play_by_id(f.id.clone(), false));
             let queue = bind!(s, f, |_| s.play_by_id(f.id.clone(), true));
             let via = match f.via {
@@ -1082,6 +1213,133 @@ fn drift_note(s: &Scene) -> DomNode {
             </div>
         }
     }))
+}
+
+// ---- blend --------------------------------------------------------------------------------------------------------
+
+/// Upstream `VibeAlchemy`: "more like" and "less like" columns filled from the search box, Blend,
+/// and the numbered results with a play button.
+fn blend_panel(s: &Scene) -> DomNode {
+    s.blend_open.render_value(bind!(s, |open: bool| {
+        if !open {
+            return dom! { <span /> };
+        }
+        let t = |m: Msg| s.ctx.prefs.text(m);
+        let close = bind!(s, |_| s.close_blend());
+        let columns = Computed::from(bind!(s, |c| (s.picks.get(c), s.column.get(c)))).render_value(
+            bind!(s, |(picks, active): (Picks, Column)| {
+                let col = |c: Column, label: Msg, tone: &'static str, mark: &'static str| {
+                    let rows: Vec<DomNode> = picks
+                        .column(c)
+                        .iter()
+                        .map(|(id, title)| {
+                            let remove = bind!(s, id, |_| s.remove_from_blend(&id));
+                            let title = title.clone();
+                            dom! {
+                                <div class="mb-1 flex items-center gap-1" data-vibe-blend-pick={mark}>
+                                    <span class="min-w-0 flex-1 truncate text-xs text-[var(--text-secondary)]">{title}</span>
+                                    <button class="shrink-0 text-[var(--text-muted)] hover:text-white" aria-label={s.ctx.prefs.text(Msg::RemoveFromBlend)} on_click={remove}>
+                                        {icon("x", "h-3 w-3")}
+                                    </button>
+                                </div>
+                            }
+                        })
+                        .collect();
+                    let pressed = (active == c).to_string();
+                    let class = if active == c {
+                        format!("mb-2 flex items-center gap-1 text-xs {tone}")
+                    } else {
+                        "mb-2 flex items-center gap-1 text-xs text-[var(--text-muted)]".to_owned()
+                    };
+                    let choose = bind!(s, |_| s.column.set(c));
+                    let sign = if c == Column::Add { "plus" } else { "x" };
+                    dom! {
+                        <div class="min-w-0">
+                            <button class={class} aria-pressed={pressed} data-vibe-blend-column={mark} on_click={choose}>
+                                {icon(sign, "h-3 w-3")}{s.ctx.prefs.text(label)}
+                            </button>
+                            {..rows}
+                        </div>
+                    }
+                };
+                let add = col(Column::Add, Msg::MoreLike, "text-success", "add");
+                let sub = col(Column::Subtract, Msg::LessLike, "text-danger-light", "subtract");
+                dom! { <div class="grid grid-cols-2 gap-3">{add}{sub}</div> }
+            }),
+        );
+        let go = bind!(s, |_| s.run_blend());
+        let button = Computed::from(bind!(s, |c| (s.picks.get(c).ready(), s.blend_run.get(c) == BlendRun::Running)))
+            .render_value(bind!(s, go, |(ready, running): (bool, bool)| {
+                let label = s.ctx.prefs.text(if running { Msg::BlendComputing } else { Msg::Blend });
+                let disabled = flag_now(!ready || running);
+                dom! {
+                    <button data-testid="vibe-blend-run" disabled={disabled} on_click={go.clone()}
+                        class="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-black hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40">
+                        {icon("sliders-horizontal", "h-3.5 w-3.5")}{label}
+                    </button>
+                }
+            }));
+        let outcome = s.blend_run.render_value(bind!(s, |run: BlendRun| match run {
+            BlendRun::Failed(message) => {
+                dom! { <p class="mt-2 text-center text-xs text-danger-light" role="status">{message}</p> }
+            }
+            BlendRun::Ready(found) => blend_results(&s, &found),
+            _ => dom! { <span /> },
+        }));
+        dom! {
+            <aside id="vibe-blend-panel" role="region" aria-labelledby="vibe-blend-title" data-testid="vibe-blend-panel"
+                class="vibe-glass vibe-glass--solid absolute left-4 top-[4.5rem] z-(--z-scene) w-[min(22rem,calc(100%-2rem))] max-h-[calc(100%-6rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 animate-slide-in tablet:left-3 tablet:right-3 tablet:w-auto tablet:max-h-[45%]">
+                <div class="mb-3 flex items-center gap-2">
+                    {icon("sliders-horizontal", "h-4 w-4 text-brand")}
+                    <p id="vibe-blend-title" class="flex-1 text-sm font-semibold text-[var(--text-primary)]">{t(Msg::Blend)}</p>
+                    <button aria-label={t(Msg::CloseBlend)} on_click={close}
+                        class="-mr-1.5 rounded-md p-1.5 text-[var(--text-muted)] transition-colors hover:bg-white/10 hover:text-white">
+                        {icon("x", "h-4 w-4")}
+                    </button>
+                </div>
+                {columns}
+                <p class="mt-2 text-[11px] text-white/50">{t(Msg::BlendHowTo)}</p>
+                {button}
+                {outcome}
+            </aside>
+        }
+    }))
+}
+
+fn blend_results(s: &Scene, found: &AlchemyResponse) -> DomNode {
+    let prefs = &s.ctx.prefs;
+    let rows: Vec<DomNode> = found
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let n = (i + 1).to_string();
+            let (title, artist) = (api::shown_title(t).to_owned(), t.artist.name.clone());
+            let similarity = logic::percent(t.similarity);
+            dom! {
+                <div class="flex items-center gap-2 px-1 py-1" data-vibe-blend-result="true">
+                    <span class="w-5 shrink-0 text-right text-[11px] tabular-nums text-white/40">{n}</span>
+                    <div class="min-w-0 flex-1">
+                        <span class="block truncate text-xs text-[var(--text-primary)]">{title}</span>
+                        <span class="block truncate text-[11px] text-white/55">{artist}</span>
+                    </div>
+                    <span class="shrink-0 text-[11px] tabular-nums text-white/45">{similarity}</span>
+                </div>
+            }
+        })
+        .collect();
+    let n = found.tracks.len();
+    let label = prefs.format(move |l| i18n::play_blend(l, n));
+    let play = bind!(s, |_| s.play_blend());
+    dom! {
+        <div class="mt-3 border-t border-white/10 pt-3">
+            <button data-testid="vibe-blend-play" on_click={play}
+                class="mb-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--color-brand)]/40 bg-[var(--color-brand)]/15 px-3 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--color-brand)]/25">
+                {icon("play", "h-3.5 w-3.5 fill-current")}{label}
+            </button>
+            <div>{..rows}</div>
+        </div>
+    }
 }
 
 // ---- the selected track's panel ---------------------------------------------------------------------------------

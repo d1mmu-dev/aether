@@ -1049,6 +1049,18 @@ catalogue! {
         "Ścieżka: wybierz utwór końcowy na mapie lub w wyszukiwarce",
     ),
     FindingPath => ("Finding a path…", "Szukanie ścieżki…"),
+    Blend => ("Blend", "Mieszanka"),
+    OpenBlend => ("Blend tracks into a new vibe", "Połącz utwory w nowy klimat"),
+    CloseBlend => ("Close blend", "Zamknij mieszankę"),
+    MoreLike => ("More like", "Więcej jak"),
+    LessLike => ("Less like", "Mniej jak"),
+    BlendHowTo => (
+        "Pick a column, then add tracks with the search above.",
+        "Wybierz kolumnę i dodaj utwory wyszukiwarką powyżej.",
+    ),
+    BlendComputing => ("Computing…", "Obliczanie…"),
+    BlendFailed => ("Failed to compute blend", "Nie udało się obliczyć mieszanki"),
+    RemoveFromBlend => ("Remove from blend", "Usuń z mieszanki"),
     PathFailed => (
         "Couldn't find a path between those two tracks",
         "Nie udało się znaleźć ścieżki między tymi utworami",
@@ -2287,6 +2299,14 @@ pub fn similar_tracks(locale: Locale, n: usize) -> String {
 }
 
 /// "Match Vibe" replaced the queue: the source plus `n` matches.
+/// Blend's play button: "Play result (n)".
+pub fn play_blend(locale: Locale, n: usize) -> String {
+    match locale {
+        Locale::En => format!("Play result ({n})"),
+        Locale::Pl => format!("Odtwórz wynik ({n})"),
+    }
+}
+
 /// A song path started: `n` tracks from start to end.
 pub fn song_path_queued(locale: Locale, n: usize) -> String {
     let n = n as u64;

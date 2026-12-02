@@ -285,8 +285,86 @@ pub fn sound_failure(status: Option<u32>, message: String) -> SoundFailure {
     }
 }
 
+/// Blend's two columns (upstream `VibeAlchemy`: "More like" / "Less like").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Column {
+    Add,
+    Subtract,
+}
+
+/// The server's cap on each column (`'add' may contain at most 10 tracks`).
+pub const BLEND_MAX: usize = 10;
+
+/// The tracks picked for a blend, as (id, shown title), in pick order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Picks {
+    pub add: Vec<(String, String)>,
+    pub subtract: Vec<(String, String)>,
+}
+
+impl Picks {
+    pub fn column(&self, c: Column) -> &[(String, String)] {
+        match c {
+            Column::Add => &self.add,
+            Column::Subtract => &self.subtract,
+        }
+    }
+
+    /// Adds a track to `c`. A track already in the other column moves (the server refuses one track on both
+    /// sides as cancelling out); a full column or a repeat changes nothing. `true` when something changed.
+    pub fn pick(&mut self, c: Column, id: &str, title: &str) -> bool {
+        let (to, from) = match c {
+            Column::Add => (&mut self.add, &mut self.subtract),
+            Column::Subtract => (&mut self.subtract, &mut self.add),
+        };
+        if to.iter().any(|(i, _)| i == id) || to.len() >= BLEND_MAX {
+            return false;
+        }
+        from.retain(|(i, _)| i != id);
+        to.push((id.to_owned(), title.to_owned()));
+        true
+    }
+
+    pub fn remove(&mut self, id: &str) {
+        self.add.retain(|(i, _)| i != id);
+        self.subtract.retain(|(i, _)| i != id);
+    }
+
+    /// Blend needs at least one "more like" track (upstream disables the button otherwise).
+    pub fn ready(&self) -> bool {
+        !self.add.is_empty()
+    }
+
+    pub fn ids(&self, c: Column) -> Vec<String> {
+        self.column(c).iter().map(|(i, _)| i.clone()).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn blend_picks_move_between_columns_cap_and_ignore_repeats() {
+        use super::{BLEND_MAX, Column, Picks};
+        let mut p = Picks::default();
+        assert!(!p.ready());
+        assert!(p.pick(Column::Add, "a", "A"));
+        assert!(!p.pick(Column::Add, "a", "A"));
+        assert!(p.ready());
+        assert!(p.pick(Column::Subtract, "a", "A"));
+        assert_eq!(
+            (p.add.len(), p.ids(Column::Subtract)),
+            (0, vec!["a".to_owned()])
+        );
+        assert!(!p.ready());
+        for i in 0..BLEND_MAX {
+            assert!(p.pick(Column::Add, &i.to_string(), "t"));
+        }
+        assert!(!p.pick(Column::Add, "full", "t"));
+        p.remove("0");
+        p.remove("a");
+        assert_eq!((p.add.len(), p.subtract.len()), (BLEND_MAX - 1, 0));
+    }
+
     use super::*;
     use serde_json::json;
 
