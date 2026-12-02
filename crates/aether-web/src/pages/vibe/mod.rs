@@ -535,6 +535,10 @@ impl Scene {
         let waiting = vertigo::transaction(|c| self.drift.get(c));
         if waiting.is_none() {
             self.close_blend();
+            // On a phone the end is tapped on the map: the sheet steps out of the way.
+            if vertigo::transaction(|c| self.snap.get(c)) != Snap::Peek {
+                self.snap.set(Snap::Peek);
+            }
         }
         self.drift.set(if waiting.as_deref() == Some(id.as_str()) {
             None
@@ -1567,14 +1571,6 @@ fn sheet(s: &Scene) -> DomNode {
         .to_owned()
     });
     let close = bind!(s, |_| s.snap.set(Snap::Peek));
-    let tap_handle = bind!(s, |_| {
-        let snap = vertigo::transaction(|c| s.snap.get(c));
-        s.snap.set(if snap == Snap::Peek {
-            Snap::Half
-        } else {
-            snap.down()
-        });
-    });
     let inert = open.map(|open| (!open).then(|| "true".to_owned()));
     let actions = s.selected.render_value(bind!(s, |selected: Option<String>| {
         let Some(id) = selected else {
@@ -1646,11 +1642,11 @@ fn sheet(s: &Scene) -> DomNode {
             SheetTab::Lyrics => crate::pages::full_player::lyrics_panel(&s.ctx),
         }));
     let host = vertigo::dom_element! {
-        <div class="pointer-events-none absolute inset-x-0 top-0 bottom-[var(--mini-clearance)] z-(--z-scene) hidden tablet:block" style="--vibe-sheet-peek: 88px">
+        <div class="pointer-events-none absolute inset-x-0 top-0 bottom-[calc(var(--mini-clearance)+4px)] z-(--z-scene) hidden tablet:block" style="--vibe-sheet-peek: 90px">
             <div data-testid="vibe-sheet-scrim" aria-hidden="true" class={scrim_class} on_click={close}></div>
             <div id={sheet_id.clone()} data-testid="vibe-sheet" data-snap={snap_name} style={style}
                 class="pointer-events-auto absolute inset-x-0 bottom-0 flex flex-col overflow-clip rounded-t-2xl border-t border-white/10 bg-[var(--bg-primary)] shadow-[0_-20px_48px_-16px_rgba(0,0,0,0.85)]">
-                <div id={handle_id.clone()} role="separator" aria-orientation="horizontal" aria-label={t(Msg::VibePanel)} data-testid="vibe-sheet-handle" on_click={tap_handle}
+                <div id={handle_id.clone()} role="separator" aria-orientation="horizontal" aria-label={t(Msg::VibePanel)} data-testid="vibe-sheet-handle"
                     class="flex h-11 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing">
                     <span class="h-1 w-10 rounded-full bg-white/20"></span>
                 </div>

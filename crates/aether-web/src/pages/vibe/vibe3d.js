@@ -766,9 +766,15 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             if (!d) return;
             cancelAnimationFrame(frame); frame = 0;
             el.style.transition = SETTLE;
-            if (!d.moved) { el.style.height = ''; el.style.removeProperty('height'); return finishTap(); }
-            // A drag is not a tap: the click that follows it must not toggle the sheet.
-            handle.addEventListener('click', c => { c.stopImmediatePropagation(); c.preventDefault(); }, { capture: true, once: true });
+            // A tap toggles: peek opens to half, otherwise one stop down (Rust sets the height).
+            if (!d.moved) {
+                const now = el.dataset.snap;
+                const target = now === 'peek' ? 'half' : now === 'full' ? 'half' : 'peek';
+                el.style.height = { peek: 'var(--vibe-sheet-peek)', half: '56%', full: '100%' }[target];
+                const input = document.getElementById(inputId);
+                if (input) { input.value = target; input.dispatchEvent(new Event('input')); }
+                return;
+            }
             const st = stops();
             const last = d.samples[d.samples.length - 1];
             const first = d.samples.find(s => last.t - s.t <= 110) ?? d.samples[0];
@@ -786,8 +792,6 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             const input = document.getElementById(inputId);
             if (input) { input.value = target; input.dispatchEvent(new Event('input')); }
         };
-        // A tap leaves the height to Rust's style (the click toggles the stop).
-        const finishTap = () => {};
         handle.addEventListener('pointerup', up);
         handle.addEventListener('pointercancel', up);
     }
