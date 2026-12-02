@@ -152,7 +152,7 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
     })
 }
 
-fn lyrics_panel(ctx: &Ctx) -> DomNode {
+pub(crate) fn lyrics_panel(ctx: &Ctx) -> DomNode {
     let id = ctx.player.current().map(|i| i.map(|i| i.id));
     id.render_value(bind!(ctx, |id: Option<String>| {
         let Some(id) = id.filter(|id| episode_ids(id).is_none()) else {

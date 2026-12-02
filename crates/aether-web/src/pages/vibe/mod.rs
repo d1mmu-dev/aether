@@ -110,6 +110,58 @@ enum Lit {
     Blend(Rc<Vec<String>>),
 }
 
+/// The phone sheet's stops (upstream `VibePanelSheet`): the handle and tabs, half the page, all of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Snap {
+    Peek,
+    Half,
+    Full,
+}
+
+impl Snap {
+    fn height(self) -> &'static str {
+        match self {
+            Snap::Peek => "var(--vibe-sheet-peek)",
+            Snap::Half => "56%",
+            Snap::Full => "100%",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Snap::Peek => "peek",
+            Snap::Half => "half",
+            Snap::Full => "full",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Snap> {
+        match name {
+            "peek" => Some(Snap::Peek),
+            "half" => Some(Snap::Half),
+            "full" => Some(Snap::Full),
+            _ => None,
+        }
+    }
+
+    /// One stop down (Escape, upstream): full → half → peek.
+    fn down(self) -> Snap {
+        match self {
+            Snap::Full => Snap::Half,
+            _ => Snap::Peek,
+        }
+    }
+}
+
+/// The phone sheet's tabs. Upstream's fourth, activity (notifications and downloads), has no Aether
+/// counterpart on this page yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SheetTab {
+    NowPlaying,
+    Queue,
+    Lyrics,
+}
+
 /// The blend request of the open Blend panel.
 #[derive(Clone, PartialEq)]
 enum BlendRun {
@@ -426,6 +478,8 @@ struct Scene {
     /// Set for a moment after a click ended a song path, so the click's double does not play over
     /// the path (upstream `driftPickedAt`, 600 ms).
     just_pathed: Rc<Cell<bool>>,
+    snap: Value<Snap>,
+    tab: Value<SheetTab>,
 }
 
 impl Scene {
@@ -752,6 +806,11 @@ impl Scene {
 
     /// Escape: closes the result list first, then a waiting song path, then the panel.
     fn on_escape(&self) -> bool {
+        let snap = vertigo::transaction(|c| self.snap.get(c));
+        if snap != Snap::Peek && compact() {
+            self.snap.set(snap.down());
+            return true;
+        }
         if vertigo::transaction(|c| self.results.get(c)).is_some() {
             self.close_results();
             true
@@ -896,6 +955,8 @@ fn scene(ctx: &Ctx, map: Rc<MapResponse>) -> DomNode {
         host: Rc::new(next_scene_id()),
         webgl: Value::new(true),
         just_pathed: Rc::new(Cell::new(false)),
+        snap: Value::new(Snap::Peek),
+        tab: Value::new(SheetTab::NowPlaying),
     };
     // `?track=<id>` (the player's "match this vibe", a shared link): that track's panel and matches.
     // The page stays mounted when only the param changes, so this follows it without a reload.
@@ -919,6 +980,21 @@ fn scene(ctx: &Ctx, map: Rc<MapResponse>) -> DomNode {
             event.key == "Escape" && s.on_escape()
         }));
     root.append_drop_resource(follow);
+    // The sheet's stop belongs to the selection (upstream): a selection opens it to half, none closes it.
+    let open_on_select = s
+        .selected
+        .to_computed()
+        .subscribe(bind!(s, |selected: Option<String>| {
+            get_driver().spawn(bind!(s, async move {
+                let snap = vertigo::transaction(|c| s.snap.get(c));
+                match (&selected, snap) {
+                    (Some(_), Snap::Peek) => s.snap.set(Snap::Half),
+                    (None, Snap::Half | Snap::Full) => s.snap.set(Snap::Peek),
+                    _ => {}
+                }
+            }));
+        }));
+    root.append_drop_resource(open_on_select);
     let glow = dom! {
         <div aria-hidden="true" class="pointer-events-none absolute inset-0"
             style="background: radial-gradient(circle at 18% 30%, rgba(95,47,142,0.04), transparent 55%), radial-gradient(circle at 82% 72%, rgba(125,47,102,0.03), transparent 55%); mix-blend-mode: screen;"></div>
@@ -932,6 +1008,7 @@ fn scene(ctx: &Ctx, map: Rc<MapResponse>) -> DomNode {
         .child(hint(&s))
         .child(drift_note(&s))
         .child(panel(&s))
+        .child(sheet(&s))
         .into()
 }
 
@@ -1259,7 +1336,7 @@ fn legend(s: &Scene) -> DomNode {
     // On phones and tablets the track panel is a bottom sheet over the legend: hide the legend meanwhile.
     let class = s.selected.map(|selected| {
         format!(
-            "absolute z-(--z-scene) left-3 bottom-3 max-w-[min(30rem,calc(100%-25rem))] tablet:max-w-[calc(100%-1.5rem)] tablet:bottom-[var(--mini-clearance)]{}",
+            "absolute z-(--z-scene) left-3 bottom-3 max-w-[min(30rem,calc(100%-25rem))] tablet:max-w-[calc(100%-1.5rem)] tablet:bottom-[calc(var(--mini-clearance)+96px)]{}",
             if selected.is_some() { " tablet:hidden" } else { "" }
         )
     });
@@ -1443,6 +1520,218 @@ fn blend_results(s: &Scene, found: &AlchemyResponse) -> DomNode {
     }
 }
 
+// ---- the phone sheet ---------------------------------------------------------------------------------------------
+
+/// Phones and tablets (the stylesheet's `tablet` breakpoint), where the sheet replaces the side panel.
+fn compact() -> bool {
+    get_driver().is_browser()
+        && matches!(
+            vertigo::js! { window.matchMedia("(max-width: 1024px)").matches },
+            vertigo::JsJson::True
+        )
+}
+
+const SHEET_ACTION: &str = "flex flex-1 flex-col items-center gap-1 min-h-[52px] rounded-lg border px-1 py-2 text-[var(--text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 border-white/10 bg-white/[0.06] hover:bg-white/[0.12] focus-visible:ring-white/40 aria-pressed:border-brand/40 aria-pressed:bg-brand/15";
+const SHEET_ACTION_PLAY: &str = "flex flex-1 flex-col items-center gap-1 min-h-[52px] rounded-lg border px-1 py-2 text-[var(--text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 border-brand/40 bg-brand/15 focus-visible:ring-brand/60";
+
+/// Upstream `VibePanelSheet` on phones and tablets: a sheet with three stops (handle and tabs, half,
+/// the whole page) dragged by its handle; the selected track's actions above the now playing, queue
+/// and lyrics tabs. The shell's mini player stays under it (upstream folds it into the sheet).
+fn sheet(s: &Scene) -> DomNode {
+    let t = |m: Msg| s.ctx.prefs.text(m);
+    let sheet_id = format!("{}-sheet", s.host);
+    let handle_id = format!("{}-handle", s.host);
+    let events_id = format!("{}-sheet-events", s.host);
+    let events = DomElement::new("input")
+        .attr_static("type", "hidden")
+        .attr("id", events_id.clone())
+        .on_input(bind!(s, |name: String| {
+            if let Some(snap) = Snap::parse(&name) {
+                s.snap.set(snap);
+            }
+        }));
+    let style = s.snap.map(|snap| {
+        format!(
+            "height: {}; transition: height 340ms cubic-bezier(0.32, 0.72, 0, 1);",
+            snap.height()
+        )
+    });
+    let snap_name = s.snap.map(|snap| snap.name().to_owned());
+    let open = s.snap.map(|snap| snap != Snap::Peek);
+    let scrim_class = open.map(|open| {
+        if open {
+            "pointer-events-auto absolute inset-0 bg-black/40 backdrop-blur-sm opacity-100 transition-opacity duration-300"
+        } else {
+            "pointer-events-none absolute inset-0 bg-black/40 backdrop-blur-sm opacity-0 transition-opacity duration-300"
+        }
+        .to_owned()
+    });
+    let close = bind!(s, |_| s.snap.set(Snap::Peek));
+    let tap_handle = bind!(s, |_| {
+        let snap = vertigo::transaction(|c| s.snap.get(c));
+        s.snap.set(if snap == Snap::Peek {
+            Snap::Half
+        } else {
+            snap.down()
+        });
+    });
+    let inert = open.map(|open| (!open).then(|| "true".to_owned()));
+    let actions = s.selected.render_value(bind!(s, |selected: Option<String>| {
+        let Some(id) = selected else {
+            return dom! { <span /> };
+        };
+        let t = |m: Msg| s.ctx.prefs.text(m);
+        let (title, artist) = s
+            .track(&id)
+            .map(|t| (t.title.clone(), t.artist.clone()))
+            .unwrap_or_default();
+        let play = bind!(s, id, |_| s.play_by_id(id.clone(), false));
+        let vibe = bind!(s, id, |_| s.match_vibe(id.clone()));
+        let similar = bind!(s, id, |_| s.similar(id.clone()));
+        let drift = bind!(s, id, |_| s.toggle_drift(id.clone()));
+        let drifting = s
+            .drift
+            .map(bind!(id, |d| (d.as_deref() == Some(id.as_str())).to_string()));
+        dom! {
+            <div data-testid="vibe-sheet-actions" class="shrink-0 border-b border-white/5 px-3 pb-2">
+                <p class="mb-2 mt-0.5 truncate text-xs text-[var(--text-muted)]">
+                    <span class="text-[var(--text-secondary)]">{title}</span>" · "{artist}
+                </p>
+                <div class="flex gap-2">
+                    <button class={SHEET_ACTION_PLAY} aria-label={t(Msg::PlayThisTrack)} on_click={play}>
+                        {icon("play", "h-4 w-4 fill-current")}<span class="text-[11px] font-medium leading-tight">{t(Msg::Play)}</span>
+                    </button>
+                    <button class={SHEET_ACTION} aria-label={t(Msg::BuildVibePlaylist)} on_click={vibe}>
+                        {icon("sparkles", "h-4 w-4")}<span class="text-[11px] font-medium leading-tight">{t(Msg::MatchVibe)}</span>
+                    </button>
+                    <button class={SHEET_ACTION} aria-label={t(Msg::FindSimilar)} on_click={similar}>
+                        {icon("audio-waveform", "h-4 w-4")}<span class="text-[11px] font-medium leading-tight">{t(Msg::Similar)}</span>
+                    </button>
+                    <button class={SHEET_ACTION} data-testid="vibe-sheet-song-path" aria-pressed={drifting} aria-label={t(Msg::SongPathFromHere)} on_click={drift}>
+                        {icon("compass", "h-4 w-4")}<span class="text-[11px] font-medium leading-tight">{t(Msg::SongPath)}</span>
+                    </button>
+                </div>
+            </div>
+        }
+    }));
+    let tab = |which: SheetTab, label: Msg, key: &'static str| {
+        let selected = s.tab.map(move |t| (t == which).to_string());
+        let choose = bind!(s, |_| {
+            s.tab.set(which);
+            if vertigo::transaction(|c| s.snap.get(c)) == Snap::Peek {
+                s.snap.set(Snap::Half);
+            }
+        });
+        dom! {
+            <button role="tab" data-vibe-sheet-tab={key} aria-selected={selected} aria-controls="vibe-sheet-tab" on_click={choose}
+                class="h-11 flex-1 border-b-2 border-transparent text-xs font-medium text-white/60 transition-colors aria-selected:border-brand aria-selected:text-white">
+                {s.ctx.prefs.text(label)}
+            </button>
+        }
+    };
+    let tabs = dom! {
+        <div role="tablist" aria-label={t(Msg::VibePanel)} class="flex shrink-0 border-b border-white/5 px-2">
+            {tab(SheetTab::NowPlaying, Msg::FullPlayer, "now-playing")}
+            {tab(SheetTab::Queue, Msg::QueueEyebrow, "queue")}
+            {tab(SheetTab::Lyrics, Msg::Lyrics, "lyrics")}
+        </div>
+    };
+    let clearing = Value::new(false);
+    let body = s
+        .tab
+        .render_value(bind!(s, clearing, |tab: SheetTab| match tab {
+            SheetTab::NowPlaying => now_playing_tab(&s.ctx),
+            SheetTab::Queue =>
+                crate::queue_panel::queue_view(&s.ctx, "vibe-sheet", clearing.clone()),
+            SheetTab::Lyrics => crate::pages::full_player::lyrics_panel(&s.ctx),
+        }));
+    let host = vertigo::dom_element! {
+        <div class="pointer-events-none absolute inset-x-0 top-0 bottom-[var(--mini-clearance)] z-(--z-scene) hidden tablet:block" style="--vibe-sheet-peek: 88px">
+            <div data-testid="vibe-sheet-scrim" aria-hidden="true" class={scrim_class} on_click={close}></div>
+            <div id={sheet_id.clone()} data-testid="vibe-sheet" data-snap={snap_name} style={style}
+                class="pointer-events-auto absolute inset-x-0 bottom-0 flex flex-col overflow-clip rounded-t-2xl border-t border-white/10 bg-[var(--bg-primary)] shadow-[0_-20px_48px_-16px_rgba(0,0,0,0.85)]">
+                <div id={handle_id.clone()} role="separator" aria-orientation="horizontal" aria-label={t(Msg::VibePanel)} data-testid="vibe-sheet-handle" on_click={tap_handle}
+                    class="flex h-11 shrink-0 cursor-grab touch-none items-center justify-center active:cursor-grabbing">
+                    <span class="h-1 w-10 rounded-full bg-white/20"></span>
+                </div>
+                <div class="flex min-h-0 flex-1 flex-col">
+                    {tabs}
+                    <div inert={inert} class="flex min-h-0 flex-1 flex-col">
+                        {actions}
+                        <div id="vibe-sheet-tab" role="tabpanel" class="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
+                            {body}
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {events}
+            {crate::queue_panel::clear_dialog(&s.ctx, clearing)}
+        </div>
+    };
+    if get_driver().is_browser() {
+        get_driver().spawn(async move {
+            get_driver()
+                .dom_access()
+                .root("window")
+                .get("aetherVibe3d")
+                .call(
+                    "sheet",
+                    vec![handle_id.into(), sheet_id.into(), events_id.into()],
+                )
+                .fetch();
+        });
+    }
+    host.into()
+}
+
+/// Upstream `NowPlayingTab`: the playing track's cover, title, artist, album, length and place in the queue.
+fn now_playing_tab(ctx: &Ctx) -> DomNode {
+    let state = {
+        let (queue, locale) = (ctx.player.queue_state(), ctx.prefs.locale.to_computed());
+        Computed::from(move |c| (queue.get(c), locale.get(c)))
+    };
+    let token = ctx.session.current_token();
+    state.render_value(move |((items, index), locale): ((Vec<QueueItem>, usize), i18n::Locale)| {
+        let Some(item) = items.get(index) else {
+            return dom! {
+                <div class="flex flex-1 flex-col items-center justify-center px-6 py-10 text-center">
+                    {icon("music", "mb-4 h-10 w-10 text-[var(--text-muted)]")}
+                    <p class="text-sm text-[var(--text-muted)]">{Msg::StartListening.text(locale)}</p>
+                </div>
+            };
+        };
+        let cover = item
+            .album
+            .as_ref()
+            .and_then(|a| a.cover_art.as_deref())
+            .and_then(|art| cover_url(art, 200, token.as_deref()));
+        let art = match cover {
+            Some(src) => dom! { <img src={src} alt="" class="h-full w-full object-cover" /> },
+            None => icon("music", "m-auto h-8 w-8 text-white/10"),
+        };
+        let artist = item.artist.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+        let album = item.album.as_ref().map(|a| a.title.clone()).unwrap_or_default();
+        let place = if items.len() > 1 {
+            format!(" · {}", i18n::queue_place(locale, index + 1, items.len()))
+        } else {
+            String::new()
+        };
+        let meta = format!("{}{place}", crate::ui::format_time(item.duration));
+        let title = item.title.clone();
+        dom! {
+            <div data-testid="vibe-now-playing" class="flex items-start gap-3 p-4">
+                <div class="relative flex h-24 w-24 shrink-0 overflow-hidden rounded-lg bg-[#181818]">{art}</div>
+                <div class="min-w-0 flex-1">
+                    <p class="truncate text-base font-semibold text-white">{title}</p>
+                    <p class="truncate text-sm text-[var(--text-secondary)]">{artist}</p>
+                    <p class="truncate text-xs text-[var(--text-secondary)]">{album}</p>
+                    <p class="mt-1 text-[11px] text-[var(--text-muted)]">{meta}</p>
+                </div>
+            </div>
+        }
+    })
+}
+
 // ---- the selected track's panel ---------------------------------------------------------------------------------
 
 const ACTION_PLAIN: &str = "flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 border-white/10 bg-white/[0.06] hover:bg-white/[0.12]";
@@ -1469,7 +1758,7 @@ fn panel(s: &Scene) -> DomNode {
         let list = similar_list(&s, id.clone());
         dom! {
             <aside id="vibe-track-panel" role="region" aria-labelledby="vibe-track-panel-title"
-                class="vibe-glass absolute right-4 top-[4.5rem] z-(--z-scene) w-[min(20rem,calc(100%-2rem))] max-h-[calc(100%-6rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 animate-slide-in tablet:left-3 tablet:right-3 tablet:w-auto tablet:top-auto tablet:bottom-[var(--mini-clearance)] tablet:max-h-[60%]">
+                class="vibe-glass absolute right-4 top-[4.5rem] z-(--z-scene) w-[min(20rem,calc(100%-2rem))] max-h-[calc(100%-6rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 animate-slide-in tablet:hidden">
                 <div class="flex items-start gap-3">
                     {head}
                     <button aria-label={t(Msg::CloseTrackDetails)} on_click={close}
@@ -1782,6 +2071,19 @@ mod tests {
             data["moods"][1],
             serde_json::json!(super::logic::mood_rgb("moodHappy"))
         );
+    }
+
+    #[test]
+    fn the_sheet_steps_down_one_stop_and_reads_back_its_stops() {
+        use super::Snap;
+        assert_eq!(
+            (Snap::Full.down(), Snap::Half.down(), Snap::Peek.down()),
+            (Snap::Half, Snap::Peek, Snap::Peek)
+        );
+        for s in [Snap::Peek, Snap::Half, Snap::Full] {
+            assert_eq!(Snap::parse(s.name()), Some(s));
+        }
+        assert_eq!(Snap::parse("open"), None);
     }
 
     #[test]

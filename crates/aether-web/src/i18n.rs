@@ -996,6 +996,11 @@ catalogue! {
         "This browser cannot draw the map because WebGL is turned off or unavailable.",
         "Ta przeglądarka nie może narysować mapy, bo WebGL jest wyłączony lub niedostępny.",
     ),
+    VibePanel => ("Vibe panel", "Panel klimatu"),
+    StartListening => (
+        "Start listening to see what's playing here",
+        "Zacznij słuchać, a tu zobaczysz, co gra",
+    ),
     ShowWholeLibrary => ("Show the whole library", "Pokaż całą bibliotekę"),
     SoundFeaturesTitle => ("Getting your sound features ready", "Przygotowywanie cech brzmienia"),
     BuildingMap => (
@@ -2317,6 +2322,14 @@ pub fn similar_tracks(locale: Locale, n: usize) -> String {
 }
 
 /// "Match Vibe" replaced the queue: the source plus `n` matches.
+/// "3 of 12 in queue" (upstream `NowPlayingTab`).
+pub fn queue_place(locale: Locale, n: usize, of: usize) -> String {
+    match locale {
+        Locale::En => format!("{n} of {of} in queue"),
+        Locale::Pl => format!("{n} z {of} w kolejce"),
+    }
+}
+
 /// Blend's play button: "Play result (n)".
 pub fn play_blend(locale: Locale, n: usize) -> String {
     match locale {

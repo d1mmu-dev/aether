@@ -426,7 +426,8 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             clearTimer = setTimeout(function check() {
                 if (!s.alive) return;
                 const i = s.state.selected === null ? undefined : f.index.get(s.state.selected);
-                const panel = document.getElementById('vibe-track-panel');
+                const side = document.getElementById('vibe-track-panel');
+                const panel = side && side.getClientRects().length ? side : document.querySelector('[data-testid=vibe-sheet]');
                 if (i === undefined || !panel) return;
                 const hr = host.getBoundingClientRect(), pr = panel.getBoundingClientRect();
                 // A side panel covers the right; a bottom sheet (phones) covers the bottom.
@@ -721,7 +722,78 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
         return true;
     }
 
+    // The phone sheet's handle (upstream VibePanelSheet): a drag moves the sheet directly, once per frame;
+    // on release a flick goes on in its direction, a slow release falls to the nearest stop, and the
+    // stop's name goes back to Rust through the hidden input.
+    function sheet(handleId, sheetId, inputId, tries = 0) {
+        const handle = document.getElementById(handleId), el = document.getElementById(sheetId);
+        if (!handle || !el) {
+            if (tries < 60) requestAnimationFrame(() => sheet(handleId, sheetId, inputId, tries + 1));
+            return;
+        }
+        if (handle.dataset.bound) return;
+        handle.dataset.bound = 'true';
+        const SETTLE = 'height 340ms cubic-bezier(0.32, 0.72, 0, 1)';
+        let drag = null, frame = 0;
+        const stops = () => {
+            const full = el.parentElement.getBoundingClientRect().height;
+            const peek = parseFloat(getComputedStyle(el.parentElement).getPropertyValue('--vibe-sheet-peek')) || 88;
+            return { peek, half: Math.max(peek, Math.round(full * 0.56)), full };
+        };
+        handle.addEventListener('pointerdown', e => {
+            handle.setPointerCapture(e.pointerId);
+            const start = el.getBoundingClientRect().height;
+            drag = { y: e.clientY, start, h: start, moved: false, samples: [{ t: e.timeStamp, h: start }] };
+            el.style.transition = 'none';
+            el.style.height = start + 'px';
+        });
+        handle.addEventListener('pointermove', e => {
+            if (!drag) return;
+            const st = stops();
+            const raw = drag.start - (e.clientY - drag.y);
+            let next = raw;
+            if (raw > st.full) next = st.full + (raw - st.full) * 0.25;
+            else if (raw < st.peek) next = st.peek - (st.peek - raw) * 0.25;
+            if (Math.abs(e.clientY - drag.y) > 5) drag.moved = true;
+            drag.h = next;
+            drag.samples.push({ t: e.timeStamp, h: next });
+            if (drag.samples.length > 10) drag.samples.shift();
+            if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (drag) el.style.height = drag.h + 'px'; });
+        });
+        const up = e => {
+            const d = drag;
+            drag = null;
+            if (!d) return;
+            cancelAnimationFrame(frame); frame = 0;
+            el.style.transition = SETTLE;
+            if (!d.moved) { el.style.height = ''; el.style.removeProperty('height'); return finishTap(); }
+            // A drag is not a tap: the click that follows it must not toggle the sheet.
+            handle.addEventListener('click', c => { c.stopImmediatePropagation(); c.preventDefault(); }, { capture: true, once: true });
+            const st = stops();
+            const last = d.samples[d.samples.length - 1];
+            const first = d.samples.find(s => last.t - s.t <= 110) ?? d.samples[0];
+            const velocity = (last.h - first.h) / Math.max(1, last.t - first.t);
+            const order = ['peek', 'half', 'full'];
+            let target;
+            if (Math.abs(velocity) > 0.45) {
+                const opening = velocity > 0;
+                const c = order.filter(p => (opening ? st[p] > d.h + 1 : st[p] < d.h - 1));
+                target = opening ? c[0] ?? 'full' : c[c.length - 1] ?? 'peek';
+            } else {
+                target = order.slice().sort((a, b) => Math.abs(st[a] - d.h) - Math.abs(st[b] - d.h))[0];
+            }
+            el.style.height = { peek: 'var(--vibe-sheet-peek)', half: '56%', full: '100%' }[target];
+            const input = document.getElementById(inputId);
+            if (input) { input.value = target; input.dispatchEvent(new Event('input')); }
+        };
+        // A tap leaves the height to Rust's style (the click toggles the stop).
+        const finishTap = () => {};
+        handle.addEventListener('pointerup', up);
+        handle.addEventListener('pointercancel', up);
+    }
+
     window.aetherVibe3d = {
+        sheet,
         // The host may not be in the document yet when Rust asks: retry for a few frames.
         mount(hostId, inputId, data, tries = 0) {
             if (!document.getElementById(hostId)) {
