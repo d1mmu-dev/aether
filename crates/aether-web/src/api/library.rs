@@ -39,6 +39,26 @@ pub struct ArtistDetail {
     pub genres: Vec<String>,
     #[serde(default)]
     pub has_user_overrides: bool,
+    /// Upstream "Fans also like": the stored similar artists, library ones resolved (server order, by match).
+    #[serde(default)]
+    pub similar_artists: Vec<SimilarArtist>,
+}
+
+/// One entry of `similarArtists` (server `ResolvedSimilar`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimilarArtist {
+    /// The library artist's id, else the name.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub cover_art: Option<String>,
+    #[serde(default)]
+    pub owned_album_count: i64,
+    #[serde(default)]
+    pub weight: Option<f64>,
+    #[serde(default)]
+    pub in_library: bool,
 }
 
 pub fn album_path(id: &str) -> String {

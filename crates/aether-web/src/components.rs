@@ -331,8 +331,7 @@ pub fn media_card_with_progress(
     };
     let hover_title = title.clone();
     let style = format!("--i: {};", index.min(20));
-    dom! {
-        <a class="group block animate-rise [animation-delay:calc(var(--i)*45ms)]" href={href} style={style}>
+    let body = dom! {
             <div class="relative">
                 <div class="relative w-full h-full bg-(--bg-tertiary) flex items-center justify-center overflow-hidden rounded-lg ring-1 ring-white/10 shadow-[0_8px_24px_rgba(0,0,0,0.35)] aspect-square">
                     {art}
@@ -348,7 +347,12 @@ pub fn media_card_with_progress(
                     </p>
                 </div>
             </div>
-        </a>
+    };
+    // An empty `href`: something with no page here (a similar artist outside the library), shown but not a link.
+    if href.is_empty() {
+        dom! { <div class="group block animate-rise [animation-delay:calc(var(--i)*45ms)]" style={style}>{body}</div> }
+    } else {
+        dom! { <a class="group block animate-rise [animation-delay:calc(var(--i)*45ms)]" href={href} style={style}>{body}</a> }
     }
 }
 

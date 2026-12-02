@@ -1016,6 +1016,14 @@ catalogue! {
     ArtistLoadFailed => ("Couldn't load this artist", "Nie udało się wczytać tego wykonawcy"),
     ArtistAbout => ("About", "O wykonawcy"),
     Discography => ("Discography", "Dyskografia"),
+    ArtistRadio => ("Start artist radio", "Uruchom radio wykonawcy"),
+    ArtistRadioTooFew => (
+        "Not enough similar music in your library for artist radio",
+        "Za mało podobnej muzyki w bibliotece na radio wykonawcy",
+    ),
+    SortDateAdded => ("Date added (recent)", "Data dodania (najnowsze)"),
+    SortDiscography => ("Sort discography", "Sortuj dyskografię"),
+    FansAlsoLike => ("Fans also like", "Fani słuchają też"),
     ArtistNoAlbums => (
         "No albums by this artist in your library yet.",
         "W Twojej bibliotece nie ma jeszcze albumów tego wykonawcy.",
@@ -2365,6 +2373,28 @@ pub fn similar_tracks(locale: Locale, n: usize) -> String {
 }
 
 /// "Match Vibe" replaced the queue: the source plus `n` matches.
+/// A similar artist's card line (upstream `SimilarArtists`): "3 albums in library · 87% match", "Artist · 87% match".
+pub fn similar_artist_line(locale: Locale, owned_albums: i64, weight: Option<f64>) -> String {
+    let library = if owned_albums > 0 {
+        match locale {
+            Locale::En => format!("{} in library", album_count(locale, owned_albums)),
+            Locale::Pl => format!("{} w bibliotece", album_count(locale, owned_albums)),
+        }
+    } else {
+        match locale {
+            Locale::En => "Artist".to_owned(),
+            Locale::Pl => "Wykonawca".to_owned(),
+        }
+    };
+    match weight.filter(|w| *w > 0.0) {
+        Some(w) => match locale {
+            Locale::En => format!("{library} · {}% match", (w * 100.0).round() as i64),
+            Locale::Pl => format!("{library} · {}% zgodności", (w * 100.0).round() as i64),
+        },
+        None => library,
+    }
+}
+
 /// "100% complete".
 pub fn percent_complete(locale: Locale, n: u32) -> String {
     match locale {
@@ -3286,5 +3316,22 @@ mod tests {
             "2004 • 22 utwory"
         );
         assert_eq!(album_card_line(Locale::En, None, 0), "");
+    }
+
+    #[test]
+    fn similar_artist_line_names_owned_albums_and_the_match() {
+        assert_eq!(
+            similar_artist_line(Locale::En, 3, Some(0.874)),
+            "3 albums in library · 87% match"
+        );
+        assert_eq!(
+            similar_artist_line(Locale::En, 0, Some(0.95)),
+            "Artist · 95% match"
+        );
+        assert_eq!(similar_artist_line(Locale::Pl, 0, None), "Wykonawca");
+        assert_eq!(
+            similar_artist_line(Locale::Pl, 1, Some(0.5)),
+            "1 album w bibliotece · 50% zgodności"
+        );
     }
 }

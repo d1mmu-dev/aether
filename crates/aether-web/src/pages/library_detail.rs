@@ -100,19 +100,58 @@ pub fn disc_headers(tracks: &[Track]) -> Vec<(usize, i32, Option<String>)> {
     headers
 }
 
-/// The artist's albums newest first by their shown year ([`album_year`], as the cards show it); year-less
-/// albums last, otherwise in the server's order (upstream Discography's default "year" sort).
-pub fn newest_first(detail: &ArtistDetail) -> Vec<&AlbumDetail> {
+/// The discography's order (upstream `useArtistData` `sortBy`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AlbumSort {
+    /// Newest shown year first.
+    #[default]
+    Year,
+    /// Most recently added first (the album's `lastSynced`, its creation time).
+    DateAdded,
+}
+
+impl AlbumSort {
+    pub fn key(self) -> &'static str {
+        match self {
+            AlbumSort::Year => "year",
+            AlbumSort::DateAdded => "dateAdded",
+        }
+    }
+
+    pub fn parse(key: &str) -> Self {
+        match key {
+            "dateAdded" => AlbumSort::DateAdded,
+            _ => AlbumSort::Year,
+        }
+    }
+}
+
+/// The artist's albums in `sort` order; albums without the sort's value go last, ties keep the server's order
+/// (year, then title). Dates are RFC 3339 UTC from one formatter, so they compare as text.
+pub fn sorted_albums(detail: &ArtistDetail, sort: AlbumSort) -> Vec<&AlbumDetail> {
     let mut albums: Vec<&AlbumDetail> = detail.albums.iter().collect();
-    // Stable: equal years keep the server's title order.
-    albums.sort_by_key(|a| std::cmp::Reverse(album_year(&a.album).map_or(i64::MIN, i64::from)));
+    match sort {
+        AlbumSort::Year => albums
+            .sort_by_key(|a| std::cmp::Reverse(album_year(&a.album).map_or(i64::MIN, i64::from))),
+        AlbumSort::DateAdded => albums.sort_by(|a, b| {
+            match (
+                a.album.last_synced.as_deref(),
+                b.album.last_synced.as_deref(),
+            ) {
+                (Some(x), Some(y)) => y.cmp(x),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+        }),
+    }
     albums
 }
 
-/// Everything the artist page's Play queues: albums newest first, each album's tracks in disc / track order
-/// (upstream `useArtistActions`).
-pub fn artist_queue(detail: &ArtistDetail) -> Vec<Track> {
-    newest_first(detail)
+/// Everything the artist page's Play queues: albums in the discography's order, each album's tracks in disc /
+/// track order (upstream `useArtistActions` over the sorted albums).
+pub fn artist_queue(detail: &ArtistDetail, sort: AlbumSort) -> Vec<Track> {
+    sorted_albums(detail, sort)
         .into_iter()
         .flat_map(|a| a.tracks.iter().cloned())
         .collect()
@@ -226,11 +265,29 @@ mod tests {
     fn discography_is_newest_first_with_yearless_albums_last() {
         // Server order: year ascending, year-less last.
         let detail = with_albums(&[Some(1999), Some(2004), Some(2004), None]);
-        let titles: Vec<&str> = newest_first(&detail)
+        let titles: Vec<&str> = sorted_albums(&detail, AlbumSort::Year)
             .iter()
             .map(|a| a.album.title.as_str())
             .collect();
         assert_eq!(titles, ["A1", "A2", "A0", "A3"]);
+    }
+
+    #[test]
+    fn date_added_sort_is_most_recent_first_with_undated_last() {
+        let mut detail = with_albums(&[Some(1999), Some(2004), Some(2010)]);
+        detail.albums[0].album.last_synced = Some("2026-11-26T06:15:29.366436Z".into());
+        detail.albums[1].album.last_synced = None;
+        detail.albums[2].album.last_synced = Some("2026-11-20T10:00:00.000001Z".into());
+        let titles: Vec<&str> = sorted_albums(&detail, AlbumSort::DateAdded)
+            .iter()
+            .map(|a| a.album.title.as_str())
+            .collect();
+        assert_eq!(titles, ["A0", "A2", "A1"]);
+        assert_eq!(
+            AlbumSort::parse(AlbumSort::DateAdded.key()),
+            AlbumSort::DateAdded
+        );
+        assert_eq!(AlbumSort::parse("anything"), AlbumSort::Year);
     }
 
     #[test]
@@ -239,23 +296,29 @@ mod tests {
         let mut detail = with_albums(&[Some(2010), Some(1990), None]);
         detail.albums[1].album.display_year = Some(2020);
         detail.albums[2].album.display_year = Some(2015);
-        let titles: Vec<&str> = newest_first(&detail)
+        let titles: Vec<&str> = sorted_albums(&detail, AlbumSort::Year)
             .iter()
             .map(|a| a.album.title.as_str())
             .collect();
         assert_eq!(titles, ["A1", "A2", "A0"]);
-        let queue: Vec<String> = artist_queue(&detail).into_iter().map(|t| t.title).collect();
+        let queue: Vec<String> = artist_queue(&detail, AlbumSort::Year)
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
         assert_eq!(queue, ["T1", "T2", "T0"]);
     }
 
     #[test]
     fn artist_play_order_is_newest_album_first_then_track_order() {
         let detail = with_albums(&[Some(1999), Some(2004), None]);
-        let titles: Vec<String> = artist_queue(&detail).into_iter().map(|t| t.title).collect();
+        let titles: Vec<String> = artist_queue(&detail, AlbumSort::Year)
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
         assert_eq!(titles, ["T1", "T0", "T2"]);
 
         let full = artist_fixture();
-        let queue = artist_queue(&full);
+        let queue = artist_queue(&full, AlbumSort::Year);
         assert_eq!(queue.len(), 6);
         assert_eq!(queue, full.albums[0].tracks);
     }

@@ -192,19 +192,48 @@ async fn next_batch(
 /// Upstream `useRadioPlayer().startRadio`: the first batch, then the player plays the station and refills it from
 /// the same seeded cursor.
 fn start_radio(ctx: &Ctx, station: RadioStation, loading: &Value<Option<String>>) {
+    let (id, kind, value) = (station.id.clone(), station.kind, station.value.clone());
+    launch(ctx, &id, kind, value, loading, move |locale, found| {
+        start_problem(locale, &station, found)
+    });
+}
+
+/// Upstream artist page `handleStartRadio`: the artist station (`type=artist`), or "not enough similar music"
+/// when it finds nothing. `loading` holds `"artist"` while the first batch loads.
+pub fn start_artist_radio(ctx: &Ctx, artist_id: &str, loading: &Value<Option<String>>) {
+    launch(
+        ctx,
+        "artist",
+        "artist",
+        Some(artist_id.to_owned()),
+        loading,
+        |locale, found| (found == 0).then(|| Msg::ArtistRadioTooFew.text(locale).to_owned()),
+    );
+}
+
+/// The first batch, then the player plays the station and refills it from the same seeded cursor; `problem`
+/// turns a too-small first batch into the message shown instead.
+fn launch(
+    ctx: &Ctx,
+    id: &str,
+    kind: &'static str,
+    value: Option<String>,
+    loading: &Value<Option<String>>,
+    problem: impl Fn(Locale, usize) -> Option<String> + 'static,
+) {
     if vertigo::transaction(|c| loading.get(c)).is_some() {
         return;
     }
-    loading.set(Some(station.id.clone()));
+    loading.set(Some(id.to_owned()));
     let (ctx, loading) = (ctx.clone(), loading.clone());
     get_driver().spawn(async move {
         let tz = browser_time_zone();
-        let query = station_query(station.kind, station.value.as_deref(), BATCH_LIMIT, &tz);
+        let query = station_query(kind, value.as_deref(), BATCH_LIMIT, &tz);
         let seed = station_seed(get_driver().utc_now(), get_driver().get_random(0, u32::MAX));
         let batches = Rc::new(RefCell::new(StationBatches::new(query, seed)));
         match next_batch(&ctx.client, &batches).await {
             Err(_) => ctx.notify(ctx.prefs.now(Msg::StationStartFailed)),
-            Ok(reply) => match start_problem(ctx.prefs.current(), &station, reply.tracks.len()) {
+            Ok(reply) => match problem(ctx.prefs.current(), reply.tracks.len()) {
                 Some(problem) => ctx.notify(problem),
                 None => {
                     let client = ctx.client.clone();

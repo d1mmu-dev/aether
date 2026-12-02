@@ -6,17 +6,18 @@
 
 use std::rc::Rc;
 
-use vertigo::{DomNode, bind, dom, get_driver};
+use vertigo::{Computed, DomNode, Value, bind, dom, get_driver};
 
 use super::album::{
     Loader, SMALL_BUTTON, hero, loading_view, page_message, play_buttons, retry_button,
 };
-use crate::api::library::{self, ArtistDetail};
+use crate::api::library::{self, ArtistDetail, SimilarArtist};
 use crate::components::{Card, Kind, media_card, media_grid, section_header};
 use crate::i18n::{self, Msg};
 use crate::icons::icon;
 use crate::pages::library_detail::{
-    DetailState, album_title, album_year, artist_name, artist_queue, bio_paragraphs, newest_first,
+    AlbumSort, DetailState, album_title, album_year, artist_name, artist_queue, bio_paragraphs,
+    sorted_albums,
 };
 use crate::player::queue_item;
 use crate::route::Route;
@@ -99,8 +100,128 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
         _ => dom! { <span class="hidden" /> },
     };
 
-    let ordered = newest_first(detail);
-    let discography = if ordered.is_empty() {
+    let sort = Value::new(AlbumSort::Year);
+    let discography = sort.render_value(bind!(ctx, detail, token, |sort: AlbumSort| discography(
+        &ctx,
+        &detail,
+        sort,
+        token.as_deref()
+    )));
+    // Upstream plays the albums in the chosen order.
+    let actions = sort.render_value(bind!(ctx, detail, name, reload, |sort: AlbumSort| {
+        let queue = artist_queue(&detail, sort);
+        dom! {
+            <div class="flex items-center gap-4">
+                {play_buttons(&ctx, &name, &queue, "artist-play", crate::player::QueueSource::Artist(detail.artist.id.to_string()))}
+                {radio_button(&ctx, &detail)}
+                {artist_editor(&ctx, &detail, reload.clone())}
+            </div>
+        }
+    }));
+    let count = detail.albums.len() as i64;
+    let sort_select = if detail.albums.len() > 1 {
+        sort_select(ctx, &sort)
+    } else {
+        dom! { <span class="hidden" /> }
+    };
+    dom! {
+        <div data-state="ready">
+            {hero(art, Msg::ArtistEyebrow, "bg-type-artist", ctx, name.clone(), meta)}
+            <div class="page-shell py-4">{actions}</div>
+            <div class="page-shell page-end space-y-10">
+                {about}
+                <section data-testid="artist-discography">
+                    <div class="flex items-end justify-between gap-3">
+                        <div class="min-w-0 flex-1">{section_header(Kind::Album, ctx.prefs.text(Msg::Discography), count)}</div>
+                        {sort_select}
+                    </div>
+                    {discography}
+                </section>
+                {similar_artists(ctx, &detail.similar_artists, token.as_deref())}
+            </div>
+        </div>
+    }
+}
+
+/// Upstream `Discography`'s sort select: year (newest) or date added (recent).
+fn sort_select(ctx: &Ctx, sort: &Value<AlbumSort>) -> DomNode {
+    let change = bind!(sort, |key: String| sort.set(AlbumSort::parse(&key)));
+    let options: Vec<DomNode> = [(AlbumSort::Year, Msg::SortYearNewest), (AlbumSort::DateAdded, Msg::SortDateAdded)]
+        .into_iter()
+        .map(|(s, m)| {
+            let selected = sort.to_computed().map(move |now| now == s);
+            dom! { <option value={s.key()} selected={crate::ui::flag(selected)}>{ctx.prefs.text(m)}</option> }
+        })
+        .collect();
+    dom! {
+        <select data-testid="artist-sort" aria-label={ctx.prefs.text(Msg::SortDiscography)} on_change={change}
+            class="mb-4 min-h-9 px-3 py-1.5 bg-white/5 border border-white/10 rounded-full text-white text-xs focus:outline-none focus:border-white/20 [&>option]:bg-(--bg-hover)">
+            {..options}
+        </select>
+    }
+}
+
+/// Upstream `ArtistActionBar`'s radio button (library artists): the artist station.
+fn radio_button(ctx: &Ctx, detail: &ArtistDetail) -> DomNode {
+    if detail.albums.iter().all(|a| a.tracks.is_empty()) {
+        return dom! { <span class="hidden" /> };
+    }
+    let loading: Value<Option<String>> = Value::new(None);
+    let id = detail.artist.id.to_string();
+    let start = bind!(ctx, loading, |_| super::radio::start_artist_radio(
+        &ctx, &id, &loading
+    ));
+    let busy: Computed<bool> = loading.to_computed().map(|l| l.is_some());
+    let label = ctx.prefs.text(Msg::ArtistRadio);
+    dom! {
+        <button type="button" data-testid="artist-radio" aria-label={label.clone()} title={label} on_click={start}
+            disabled={crate::ui::flag(busy)}
+            class="h-11 w-11 rounded-md bg-white/5 hover:bg-white/10 flex items-center justify-center text-[var(--text-secondary)] hover:text-white transition-all disabled:opacity-50">
+            {icon("radio", "w-5 h-5")}
+        </button>
+    }
+}
+
+/// Upstream `SimilarArtists` ("Fans also like"): library artists link to their page; others are shown without a
+/// link (there is no page here for an artist outside the library).
+fn similar_artists(ctx: &Ctx, similar: &[SimilarArtist], token: Option<&str>) -> DomNode {
+    if similar.is_empty() {
+        return dom! { <span class="hidden" /> };
+    }
+    let locale = ctx.prefs.locale.to_computed();
+    let cards: Vec<DomNode> = similar
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let (owned, weight) = (s.owned_album_count, s.weight);
+            let card = media_card(
+                locale.clone(),
+                Card {
+                    href: if s.in_library { Route::Artist { id: s.id.clone() }.to_string() } else { String::new() },
+                    covers: s.cover_art.as_deref().and_then(|art| cover_url(art, 300, token)).into_iter().collect(),
+                    title: s.name.clone(),
+                    subtitle: ctx.prefs.format(move |l| i18n::similar_artist_line(l, owned, weight)),
+                    kind: Kind::Artist,
+                    on_play: None,
+                    index: i,
+                },
+            );
+            let in_library = s.in_library.to_string();
+            dom! { <div data-testid="similar-artist-card" data-in-library={in_library}>{card}</div> }
+        })
+        .collect();
+    dom! {
+        <section data-testid="artist-similar">
+            {section_header_plain(ctx, Msg::FansAlsoLike)}
+            {media_grid(cards)}
+        </section>
+    }
+}
+
+/// The discography grid in `sort` order.
+fn discography(ctx: &Ctx, detail: &ArtistDetail, sort: AlbumSort, token: Option<&str>) -> DomNode {
+    let ordered = sorted_albums(detail, sort);
+    if ordered.is_empty() {
         dom! { <p class="text-sm text-[var(--text-muted)]" data-testid="artist-no-albums">{ctx.prefs.text(Msg::ArtistNoAlbums)}</p> }
     } else {
         let locale = ctx.prefs.locale.to_computed();
@@ -121,7 +242,7 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
                             id: a.album.id.to_string(),
                         }
                         .to_string(),
-                        covers: cover_url(&a.album.cover_art, 300, token.as_deref())
+                        covers: cover_url(&a.album.cover_art, 300, token)
                             .into_iter()
                             .collect(),
                         title: album_title(&a.album).to_owned(),
@@ -137,21 +258,6 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
             })
             .collect();
         media_grid(cards)
-    };
-
-    let queue = artist_queue(detail);
-    dom! {
-        <div data-state="ready">
-            {hero(art, Msg::ArtistEyebrow, "bg-type-artist", ctx, name.clone(), meta)}
-            <div class="page-shell py-4 flex items-center gap-4">{play_buttons(ctx, &name, &queue, "artist-play", crate::player::QueueSource::Artist(detail.artist.id.to_string()))}{artist_editor(ctx, detail, reload)}</div>
-            <div class="page-shell page-end space-y-10">
-                {about}
-                <section data-testid="artist-discography">
-                    {section_header(Kind::Album, ctx.prefs.text(Msg::Discography), albums)}
-                    {discography}
-                </section>
-            </div>
-        </div>
     }
 }
 
