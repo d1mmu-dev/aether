@@ -992,6 +992,7 @@ catalogue! {
         "Mapa klimatu i dopasowywanie brzmienia wymagają modelu analizy muzyki (osadzenia klimatu). Gdy administrator go udostępni, a biblioteka zostanie przeanalizowana, pojawią się tu Twoje utwory.",
     ),
     ChartingLibrary => ("Charting your library", "Tworzenie mapy Twojej biblioteki"),
+    SoundFeaturesTitle => ("Getting your sound features ready", "Przygotowywanie cech brzmienia"),
     BuildingMap => (
         "Building the map. Large libraries take a few minutes.",
         "Trwa budowanie mapy. Duże biblioteki wymagają kilku minut.",
@@ -2170,6 +2171,18 @@ pub fn sound_rebuild_line(locale: Locale, step: RebuildStep, done: i64, total: i
             };
             format!("{what}: {d} z {t} {noun}.")
         }
+    }
+}
+
+/// The vibe page's wait while the sound features are built; `line` is a [`sound_rebuild_line`].
+pub fn map_rebuild_note(locale: Locale, line: &str) -> String {
+    match locale {
+        Locale::En => format!(
+            "{line} The map appears when they are done; playback and your library work as usual."
+        ),
+        Locale::Pl => format!(
+            "{line} Mapa pojawi się po ich zakończeniu; odtwarzanie i biblioteka działają normalnie."
+        ),
     }
 }
 

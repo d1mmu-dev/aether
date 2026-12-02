@@ -24,6 +24,7 @@ use vertigo::{
 };
 
 use crate::api::client::load;
+use crate::api::radio::{SoundRebuild, describe_sound_rebuild, enrichment_progress, sound_rebuild};
 use crate::api::vibe::{self as api, Features, MapState, SEARCH_LIMIT};
 use crate::i18n::{self, Msg, UiError};
 use crate::icons::icon;
@@ -92,6 +93,8 @@ impl Shared {
 enum MapLoad {
     Loading,
     Computing,
+    /// The map waits on the sound features (upstream `useSoundRebuild` on the vibe page).
+    Rebuilding(SoundRebuild),
     Ready(Rc<MapResponse>),
     /// The server's message as received, or the page's own (polling gave up).
     Failed(UiError),
@@ -247,6 +250,14 @@ fn map_page(ctx: &Ctx) -> DomNode {
             true,
             None,
         ),
+        MapLoad::Rebuilding(rebuild) => note(
+            t(Msg::SoundFeaturesTitle),
+            Some(ctx.prefs.format(move |l| {
+                i18n::map_rebuild_note(l, &describe_sound_rebuild(l, rebuild))
+            })),
+            true,
+            None,
+        ),
         MapLoad::Failed(error) => {
             let retry = bind!(ctx, state, |_| {
                 let (initial, job) = plan_map(&ctx, true);
@@ -317,6 +328,15 @@ fn plan_map(ctx: &Ctx, retry: bool) -> (MapLoad, Option<MapJob>) {
 
 /// Asks for the map until it is ready, failed, a newer loader started or the page was left; checks
 /// after every await. A refresh of a shown map keeps the drawing when the layout did not change.
+/// The step still being built, if any; a failed progress read counts as nothing owed.
+async fn rebuilding(ctx: &Ctx) -> Option<SoundRebuild> {
+    enrichment_progress(&ctx.client)
+        .await
+        .ok()
+        .as_ref()
+        .and_then(sound_rebuild)
+}
+
 fn run_map(ctx: &Ctx, state: Value<MapLoad>, job: MapJob) {
     let shared = ctx.vibe.clone();
     let MapJob {
@@ -337,6 +357,17 @@ fn run_map(ctx: &Ctx, state: Value<MapLoad>, job: MapJob) {
                     shared.keep(old);
                     return;
                 }
+                // An empty map while the features are still built waits on them and is fetched again.
+                (Ok(MapState::Ready(map)), None) if map.tracks.is_empty() => {
+                    match rebuilding(&ctx).await {
+                        Some(r) if live() => state.set(MapLoad::Rebuilding(r)),
+                        Some(_) => return,
+                        None => {
+                            state.set(MapLoad::Ready(Rc::new(map)));
+                            return;
+                        }
+                    }
+                }
                 (Ok(MapState::Ready(map)), _) => {
                     let map = Rc::new(map);
                     shared.keep(map.clone());
@@ -345,7 +376,11 @@ fn run_map(ctx: &Ctx, state: Value<MapLoad>, job: MapJob) {
                 }
                 (Ok(MapState::Computing(_)), _) => {
                     shared.forget();
-                    state.set(MapLoad::Computing);
+                    let r = rebuilding(&ctx).await;
+                    if !live() {
+                        return;
+                    }
+                    state.set(r.map_or(MapLoad::Computing, MapLoad::Rebuilding));
                 }
                 // A failed background refresh keeps the map on screen (upstream keeps cached data).
                 (Err(_), Some(_)) => return,
