@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Stara statyczna ścieżka frontendu (AETHER_FRONTEND_DIR) została usunięta (D-169). Jedynym frontendem jest teraz wbudowany serwer SSR aether-web; nieznana ścieżka zwraca gołe 404.
+
 API vibe map: odpowiedzi na `GET /api/vibe/map` mają teraz ETag i obsługują warunkowe żądania (D-185). Przeglądarka ponownie odpytująca mapę z identycznym nagłówkiem dostaje puste 304 zamiast pełnej mapy. Dotyczy tylko backendu — strona `/vibe` jeszcze nie wykorzystuje tego mechanizmu po stronie klienta.
 
 Wyszukiwanie: tryb „Biblioteka + Soulseek” pokazuje wyniki z biblioteki obok formularza Soulseek. Wyszukiwanie w sieci i pobieranie nadal wymagają osobnego kliknięcia.
