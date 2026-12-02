@@ -35,7 +35,7 @@ if (!window.aetherVibe3d) {
 
     // ---- constants (upstream values) ----
     const FIELD_RADIUS = 60;
-    const STAR_SIZE_SCALE = 118, STAR_MIN_PX = 2.2, TRACK_MIN_PX = 4.5, STAR_MAX_PX = 40, DISC_EDGE = 0.36;
+    const STAR_SIZE_SCALE = 118, STAR_MIN_PX = 2.2, TRACK_MIN_PX = 4.5, STAR_MAX_PX = 96, DISC_EDGE = 0.36;
     const FOV = 40 * Math.PI / 180;
     const HOME_DIRECTION = norm([0, 0.42, 1]);
     const HOME_SHARE = 0.95;
@@ -68,7 +68,7 @@ if (!window.aetherVibe3d) {
     // ---- shaders: the upstream star shader, ported to GLSL ES 3.00 ----
     const STAR_VERT = `#version 300 es
 uniform mat4 uView; uniform mat4 uProj;
-uniform float uSizeScale, uPixelRatio, uTime, uMinPx, uReveal, uRevealFade, uFocusMood, uFocusMix;
+uniform float uSizeScale, uPixelRatio, uTime, uMinPx, uReveal, uRevealFade, uFocusMood, uFocusMix, uZoom;
 uniform vec3 uFocusColor;
 in vec3 aPos; in vec3 aColor; in float aSize, aPhase, aTwAmp, aSpark, aEmph, aMood, aReveal;
 out vec3 vColor; out float vTw, vEmph, vShow, vPx;
@@ -87,7 +87,7 @@ void main() {
   vec4 mv = uView * vec4(aPos, 1.0);
   gl_Position = uProj * mv;
   float depth = max(-mv.z, 0.001);
-  float ps = aSize * uSizeScale * uPixelRatio / depth;
+  float ps = aSize * uSizeScale * uPixelRatio * uZoom / depth;
   ps *= mix(0.8, 1.0, clamp(aEmph, 0.0, 1.0)) * max(1.0, aEmph) * (1.0 + focus * 0.25);
   gl_PointSize = clamp(ps, uMinPx, ${STAR_MAX_PX.toFixed(1)});
   vPx = gl_PointSize;
@@ -358,6 +358,17 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             return [((x / w + 1) / 2) * s.width, ((1 - y / w) / 2) * s.height, nz];
         };
         const starAt = i => [f.pos[i * 3], f.pos[i * 3 + 1], f.pos[i * 3 + 2]];
+        // Close up, the music's stars grow faster than distance alone would make them (upstream keeps
+        // world size, which leaves specks too small to aim at): up to 4x at the closest zoom.
+        const zoomBoost = () => clamp(Math.sqrt((s.home ? s.home.distance : s.dist) / s.dist), 1, 4);
+        // CSS-px radius of star i's crisp disc as drawn now.
+        const discPx = i => {
+            const v = s.view, at = starAt(i);
+            const depth = Math.max(-(v[2] * at[0] + v[6] * at[1] + v[10] * at[2] + v[14]), 0.001);
+            const e = f.emph[i];
+            const ps = clamp((f.size[i] * STAR_SIZE_SCALE * s.ratio * zoomBoost() * (0.8 + 0.2 * clamp(e, 0, 1)) * Math.max(1, e)) / depth, TRACK_MIN_PX * s.ratio, STAR_MAX_PX);
+            return (ps / 2) * DISC_EDGE / s.ratio;
+        };
         const pick = (x, y) => {
             matrices();
             let best = null, bestScore = Infinity;
@@ -365,7 +376,7 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
                 const p = screenOfPoint(starAt(i));
                 if (!p) continue;
                 const d = Math.hypot(p[0] - x, p[1] - y);
-                if (d > PICK_RADIUS_PX) continue;
+                if (d > PICK_RADIUS_PX && d > discPx(i) + 6) continue;
                 const score = d + p[2] * 2;
                 if (score < bestScore) { bestScore = score; best = i; }
             }
@@ -382,7 +393,17 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             return [r.left + p[0], r.top + p[1]];
         };
         s.reset = () => fly(s.home.position, s.home.target, 1.2);
-        s.debug = () => ({ target: s.target, dist: s.dist, theta: s.theta, phi: s.phi, flying: !!s.flight, home: s.home });
+        s.debug = () => {
+            matrices();
+            // Median disc radius of the stars on screen, for tests.
+            const discs = [];
+            for (let i = 0; i < f.n; i++) {
+                const p = screenOfPoint(starAt(i));
+                if (p && p[0] > 0 && p[0] < s.width && p[1] > 0 && p[1] < s.height) discs.push(discPx(i));
+            }
+            discs.sort((a, b) => a - b);
+            return { target: s.target, dist: s.dist, theta: s.theta, phi: s.phi, flying: !!s.flight, home: s.home, discPx: discs[discs.length >> 1] ?? 0 };
+        };
         s.flyTo = id => {
             const i = f.index.get(id);
             if (i === undefined) return;
@@ -574,11 +595,7 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             const i = id === null || id === undefined ? undefined : f.index.get(id);
             if (i === undefined) return;
             const at = starAt(i);
-            const v = s.view;
-            const depth = Math.max(-(v[2] * at[0] + v[6] * at[1] + v[10] * at[2] + v[14]), 0.001);
-            const e = f.emph[i];
-            const ps = clamp((f.size[i] * STAR_SIZE_SCALE * s.ratio * (0.8 + 0.2 * clamp(e, 0, 1)) * Math.max(1, e)) / depth, TRACK_MIN_PX * s.ratio, STAR_MAX_PX);
-            const radius = ((ps / 2) * DISC_EDGE + gap * s.ratio) * swell;
+            const radius = (discPx(i) + gap) * s.ratio * swell;
             const span = Math.ceil((radius + width * s.ratio + 2) * 2);
             gl.uniform3fv(ringProg.u.uAt, at);
             gl.uniform1f(ringProg.u.uSpan, span);
@@ -651,6 +668,7 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             gl.uniform3fv(u.uFocusColor, s.focus ? s.focus.map(c => c / 255) : [1, 1, 1]);
             gl.uniform1f(u.uReveal, still ? 1e6 : time);
             gl.uniform1f(u.uRevealFade, 0.9);
+            gl.uniform1f(u.uZoom, 1);
             gl.bindVertexArray(sky.vao);
             gl.drawArrays(gl.POINTS, 0, sky.count);
             if (s.lineCount > 1) {
@@ -666,6 +684,7 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             gl.uniform1f(u.uRevealFade, 0.3);
             // Without upstream's bloom pass the music's stars need a larger floor to read as a cloud.
             gl.uniform1f(u.uMinPx, TRACK_MIN_PX * s.ratio);
+            gl.uniform1f(u.uZoom, zoomBoost());
             gl.bindVertexArray(field.vao);
             gl.drawArrays(gl.POINTS, 0, field.count);
 
