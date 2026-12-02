@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Klimat — ścieżka (S13a): w panelu utworu przycisk „Ścieżka” czeka na utwór końcowy (kliknięty na mapie albo wybrany w wyszukiwarce). Serwer wyznacza 12 kroków; start, kroki i koniec zastępują kolejkę i grają od początku, a ścieżka jest podświetlona i połączona linią. Escape lub ponowny wybór startu anuluje. Przeglądarka 19/19 na prawdziwej mapie 906 utworów. Naprawiono też test stylów: wygenerowany CSS nie zawiera już klasy zmieniającej tekst na małe litery.
+
 Klimat działa na dev: 906 utworów ma wektory dźwięku (CUDA, ok. 3 min), mapa zbudowana. Ponowne wejście na `/vibe` wysyła `If-None-Match`, serwer odpowiada 304, przeglądarka rysuje mapę z pamięci podręcznej (71 KB → 0,8 KB). Nastroje nadal wyłączone (brak przypiętych głowic nastrojów), analiza MusiCNN nie jest skonfigurowana.
 
 Wyszukiwanie „Biblioteka + Soulseek”: na szerokim ekranie panel Soulseek jest obok wyników biblioteki, na telefonie pod nimi. Stary adres `/library` przekierowuje na `/collection`.
