@@ -301,7 +301,7 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             goal: new Float32Array(f.n).fill(1), settled: true, focusMix: 0,
             target: [...f.center], dist: 100, theta: 0, phi: 1.17, vel: { t: 0, p: 0 }, flight: null,
             width: 1, height: 1, ratio: 1, view: null, proj: null, start: null, hover: null, movingUntil: 0,
-            pointers: new Map(), down: null, multi: false, lastClick: { id: null, at: 0 }, pinch: null, frame: 0,
+            lens: { now: [0, 0], goal: [0, 0] }, pointers: new Map(), down: null, multi: false, lastClick: { id: null, at: 0 }, pinch: null, frame: 0,
         };
         scenes.set(hostId, s);
 
@@ -331,7 +331,7 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             s.home = { target: [...f.center], distance, position: add(f.center, scale(HOME_DIRECTION, distance)) };
         };
         resize();
-        const observer = new ResizeObserver(resize);
+        const observer = new ResizeObserver(() => { resize(); if (s.state && s.state.selected) keepClear(); });
         observer.observe(host);
         let saved = null;
         try {
@@ -343,6 +343,9 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
         const matrices = () => {
             s.view = lookAt(eye(), s.target, [0, 1, 0]);
             s.proj = perspective(FOV, s.width / s.height, 0.1, 1200);
+            // Lens shift in NDC: the orbit centre is drawn at (lens.x, lens.y) instead of the middle.
+            s.proj[8] = -s.lens.now[0];
+            s.proj[9] = -s.lens.now[1];
             s.vp = mul(s.proj, s.view);
         };
         // Canvas CSS px of world point p, or null behind the camera.
@@ -419,36 +422,39 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             fly(add(star, scale(dir, dist)), star, 1.1);
         };
 
-        // Keep the selected star out from under the track panel on the right (upstream coveredRight).
+        // A selected star becomes the orbit centre (owner request: turning moves around the selection, not the
+        // cloud's middle). The camera turns to it where it stands; a lens shift (an off-centre projection) then
+        // draws the centre in the middle of the part of the map no panel covers, so the star stays clear of the
+        // side panel or the phone sheet without moving the camera off it. Waits out a double click first.
         let clearTimer = null;
+        const lensGoal = () => {
+            const side = document.getElementById('vibe-track-panel');
+            const panel = side && side.getClientRects().length ? side : document.querySelector('[data-testid=vibe-sheet]');
+            if (!s.state.selected || !panel) return [0, 0];
+            const hr = host.getBoundingClientRect(), pr = panel.getBoundingClientRect();
+            if (pr.width >= hr.width * 0.8) {
+                const free = clamp(pr.top - hr.top, s.height * 0.25, s.height);
+                return [0, 1 - free / s.height];
+            }
+            if (pr.left - hr.left < hr.width / 2) return [0, 0];
+            const free = clamp(pr.left - hr.left, s.width * 0.3, s.width);
+            return [free / s.width - 1, 0];
+        };
         const keepClear = () => {
             clearTimeout(clearTimer);
             clearTimer = setTimeout(function check() {
                 if (!s.alive) return;
-                const i = s.state.selected === null ? undefined : f.index.get(s.state.selected);
-                const side = document.getElementById('vibe-track-panel');
-                const panel = side && side.getClientRects().length ? side : document.querySelector('[data-testid=vibe-sheet]');
-                if (i === undefined || !panel) return;
-                const hr = host.getBoundingClientRect(), pr = panel.getBoundingClientRect();
-                // A side panel covers the right; a bottom sheet (phones) covers the bottom.
-                const bottom = pr.width >= hr.width * 0.8;
-                if (!bottom && pr.left - hr.left < hr.width / 2) return;
                 if (s.flight) { clearTimer = setTimeout(check, 120); return; }
-                const free = bottom ? pr.top - hr.top : pr.left - hr.left;
-                matrices();
-                const p = screenOfPoint(starAt(i));
-                if (p && (bottom ? p[1] > 32 && p[1] < free - 32 : p[0] < free - 32)) return;
+                s.lens.goal = lensGoal();
+                const i = s.state.selected === null ? undefined : f.index.get(s.state.selected);
+                if (i === undefined) return;
                 const star = starAt(i);
-                if (!p) {
-                    const dir = norm(sub(eye(), s.target));
-                    fly(add(star, scale(dir, s.dist)), star, 0.9);
-                    return;
-                }
-                const perPixel = (2 * len(sub(eye(), star)) * Math.tan(FOV / 2)) / s.height;
-                const shift = bottom
-                    ? scale([s.view[1], s.view[5], s.view[9]], -(p[1] - free / 2) * perPixel)
-                    : scale([s.view[0], s.view[4], s.view[8]], (p[0] - free / 2) * perPixel);
-                fly(add(eye(), shift), add(s.target, shift), 0.7);
+                if (len(sub(star, s.target)) < 1e-3) return;
+                const e = eye();
+                // Behind or right on top of the camera: step back along the current view instead.
+                const toStar = sub(star, e);
+                const ahead = dot(toStar, norm(sub(s.target, e))) > 0.5 && len(toStar) > minDist;
+                fly(ahead ? e : add(star, scale(norm(sub(e, s.target)), s.dist)), star, 0.7);
             }, DOUBLE_CLICK_MS + 20);
         };
 
@@ -475,7 +481,7 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             host.dataset.pathSteps = String(s.lineCount);
             host.dataset.selectedId = next.selected || '';
             host.dataset.playingId = next.playing || '';
-            if (selectedChanged) keepClear();
+            if (selectedChanged) { if (!next.selected) s.lens.goal = [0, 0]; keepClear(); }
         };
 
         // ---- pointer: orbit (left), pan (right or shift), wheel/pinch zoom, tap picks ----
@@ -492,7 +498,8 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             // Zoom toward the cursor: the point under it keeps its place.
             if (at) {
                 const k = 1 - s.dist / before;
-                pan(-(at[0] - s.width / 2) * k * (before / s.dist), -(at[1] - s.height / 2) * k * (before / s.dist));
+                const cx = (s.lens.now[0] + 1) / 2 * s.width, cy = (1 - s.lens.now[1]) / 2 * s.height;
+                pan(-(at[0] - cx) * k * (before / s.dist), -(at[1] - cy) * k * (before / s.dist));
             }
         };
         let hoverTimer = null, lastMove = [0, 0];
@@ -633,9 +640,11 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
                 const keep = s.down ? 0 : Math.pow(1 - 0.08, dt * 60);
                 s.vel = { t: s.vel.t * keep, p: s.vel.p * keep };
             }
-            // Keep the orbit centre inside the cloud.
+            // Keep the orbit centre inside the cloud (a selected star may sit outside it: it is the centre then).
             const off = sub(s.target, f.center);
-            if (len(off) > f.radius * 1.3) s.target = add(f.center, scale(norm(off), f.radius * 1.3));
+            if (!s.state.selected && len(off) > f.radius * 1.3) s.target = add(f.center, scale(norm(off), f.radius * 1.3));
+            const lk = still ? 1 : Math.min(1, dt * 6);
+            s.lens.now = [s.lens.now[0] + (s.lens.goal[0] - s.lens.now[0]) * lk, s.lens.now[1] + (s.lens.goal[1] - s.lens.now[1]) * lk];
             s.dist = clamp(s.dist, minDist, maxDist());
 
             matrices();
@@ -708,6 +717,8 @@ void main() { outColor = vec4(uColor, uAlpha); }`;
             placeChip(selectedChip, sel && sel !== s.hover ? sel : null, t => [text(t[4])]);
             placeChip(hoverChip, s.hover, t => [text(t[4]), text(t[5], 'color:rgba(255,255,255,0.6)')]);
 
+            // The free part of the map follows the panel (the phone sheet moves between stops).
+            if (s.frame % 15 === 0 && s.state.selected) s.lens.goal = lensGoal();
             if (++s.frame % 15 === 0 && !s.flight) {
                 const save = JSON.stringify({ p: eye(), t: s.target });
                 if (save !== lastSave) { lastSave = save; try { sessionStorage.setItem(CAMERA_KEY, save); } catch { /* storage unavailable */ } }
