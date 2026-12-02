@@ -817,6 +817,25 @@ fn lit_layer(s: &Scene) -> DomNode {
         // The white outline sets a few lit points apart; on a whole mood (thousands of points) it
         // only costs paint time, so large layers go without it.
         let outline = tracks.len() <= OUTLINE_MAX;
+        // A song path is an order, not a set: a line joins its steps from start to end.
+        if let Lit::Path(_) = &lit {
+            let points: Vec<String> = tracks
+                .iter()
+                .map(|t| {
+                    let (x, y) = logic::project(t.x, t.y);
+                    format!("{x:.1},{y:.1}")
+                })
+                .collect();
+            svg.add_child(
+                DomElement::new("polyline")
+                    .attr("points", points.join(" "))
+                    .attr_static("fill", "none")
+                    .attr_static("stroke-width", "2")
+                    .attr_static("stroke-linejoin", "round")
+                    .attr_static("style", "stroke: var(--color-brand); opacity: 0.75;")
+                    .attr_static("data-vibe-path-line", "true"),
+            );
+        }
         for (mood, points) in by_mood {
             let path = DomElement::new("path")
                 .attr("d", logic::circles_path(&points, 6.0))
@@ -1056,7 +1075,7 @@ fn drift_note(s: &Scene) -> DomNode {
         }
         let cancel = bind!(s, |_| s.cancel_drift());
         dom! {
-            <div data-testid="vibe-drift" role="status" class="vibe-glass absolute left-1/2 top-[4.25rem] z-(--z-scene) flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-3 rounded-xl px-3 py-2 text-xs text-[var(--text-primary)] tablet:top-auto tablet:bottom-[var(--mini-clearance)]">
+            <div data-testid="vibe-drift" role="status" class="vibe-glass vibe-glass--solid absolute inset-x-3 top-[4.25rem] z-(--z-scene) mx-auto flex w-fit max-w-[calc(100%-1.5rem)] items-center gap-3 rounded-xl px-3 py-2 text-xs text-[var(--text-primary)]">
                 {icon("compass", "h-4 w-4 shrink-0 text-brand")}
                 <span>{s.ctx.prefs.text(Msg::SongPathPickEnd)}</span>
                 <button class="shrink-0 rounded-md px-2 py-1 text-white/70 hover:bg-white/10 hover:text-white" on_click={cancel}>{s.ctx.prefs.text(Msg::Cancel)}</button>
