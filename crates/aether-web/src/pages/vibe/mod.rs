@@ -842,11 +842,12 @@ fn scene(ctx: &Ctx, map: Rc<MapResponse>) -> DomNode {
         .child(stars(&s))
         .child(lit_layer(&s))
         .child(rings(&s))
+        // Blend sits under the toolbar so the search results it is filled from stay on top.
+        .child(blend_panel(&s))
         .child(toolbar(&s))
         .child(legend(&s))
         .child(hint(&s))
         .child(drift_note(&s))
-        .child(blend_panel(&s))
         .child(panel(&s))
         .into()
 }
@@ -1288,7 +1289,7 @@ fn blend_panel(s: &Scene) -> DomNode {
         }));
         dom! {
             <aside id="vibe-blend-panel" role="region" aria-labelledby="vibe-blend-title" data-testid="vibe-blend-panel"
-                class="vibe-glass vibe-glass--solid absolute left-4 top-[4.5rem] z-(--z-scene) w-[min(22rem,calc(100%-2rem))] max-h-[calc(100%-6rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 animate-slide-in tablet:left-3 tablet:right-3 tablet:w-auto tablet:max-h-[45%]">
+                class="vibe-glass vibe-glass--solid absolute left-4 top-[4.5rem] z-(--z-scene) w-[min(22rem,calc(100%-2rem))] max-h-[calc(100%-11rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 animate-slide-in tablet:left-3 tablet:right-3 tablet:w-auto tablet:max-h-[45%]">
                 <div class="mb-3 flex items-center gap-2">
                     {icon("sliders-horizontal", "h-4 w-4 text-brand")}
                     <p id="vibe-blend-title" class="flex-1 text-sm font-semibold text-[var(--text-primary)]">{t(Msg::Blend)}</p>
