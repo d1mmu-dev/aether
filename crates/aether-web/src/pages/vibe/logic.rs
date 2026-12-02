@@ -165,34 +165,6 @@ pub fn found_tracks(by_name: Vec<Found>, by_sound: &[SearchTrack], limit: usize)
     found
 }
 
-/// Side of the square map drawing (SVG user units) and the margin kept free around the points.
-pub const MAP_SIZE: f64 = 1000.0;
-const MAP_MARGIN: f64 = 30.0;
-
-/// A map position (`x`, `y` in 0..1 around 0.5) in the drawing: seen from above, `y` up.
-pub fn project(x: f64, y: f64) -> (f64, f64) {
-    let span = MAP_SIZE - 2.0 * MAP_MARGIN;
-    let at = |v: f64| MAP_MARGIN + v.clamp(0.0, 1.0) * span;
-    (at(x), MAP_SIZE - at(y))
-}
-
-/// One SVG path drawing a circle of radius `r` around each point (two arcs per circle), so a layer
-/// of thousands of lit points is one element instead of one per point.
-pub fn circles_path(points: &[(f64, f64)], r: f64) -> String {
-    use std::fmt::Write;
-    let mut d = String::with_capacity(points.len() * 40);
-    for (x, y) in points {
-        let _ = write!(
-            d,
-            "M{:.1} {:.1}a{r} {r} 0 1 0 {d2} 0a{r} {r} 0 1 0 -{d2} 0",
-            x - r,
-            y,
-            d2 = 2.0 * r
-        );
-    }
-    d
-}
-
 /// The selected track's moods above zero, strongest first, each with its bar width in percent of
 /// the strongest (`TrackPanel`).
 pub fn mood_bars(moods: &BTreeMap<String, f64>) -> Vec<(String, f64)> {
@@ -508,29 +480,6 @@ mod tests {
         assert_eq!(ids, [("a", Via::Name), ("b", Via::Name), ("c", Via::Sound)]);
         assert_eq!(got[2].title, "Sc");
         assert_eq!(got[2].artist, "Snd");
-    }
-
-    #[test]
-    fn projection_keeps_a_margin_and_puts_y_up() {
-        assert_eq!(project(0.0, 0.0), (30.0, 970.0));
-        assert_eq!(project(1.0, 1.0), (970.0, 30.0));
-        assert_eq!(project(0.5, 0.5), (500.0, 500.0));
-        // Out-of-range values stay inside the drawing.
-        assert_eq!(project(-1.0, 2.0), (30.0, 30.0));
-    }
-
-    #[test]
-    fn circles_path_draws_two_arcs_per_point() {
-        assert_eq!(circles_path(&[], 6.0), "");
-        assert_eq!(
-            circles_path(&[(500.0, 250.5)], 6.0),
-            "M494.0 250.5a6 6 0 1 0 12 0a6 6 0 1 0 -12 0"
-        );
-        let two = circles_path(&[(10.0, 20.0), (30.04, 40.06)], 6.0);
-        assert_eq!(
-            two,
-            "M4.0 20.0a6 6 0 1 0 12 0a6 6 0 1 0 -12 0M24.0 40.1a6 6 0 1 0 12 0a6 6 0 1 0 -12 0"
-        );
     }
 
     #[test]

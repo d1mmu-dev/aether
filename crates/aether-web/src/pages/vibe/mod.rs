@@ -56,9 +56,6 @@ fn mark_hint_seen(storage: &dyn crate::auth::Storage) {
     storage.set(HINT_SEEN_KEY, "true");
 }
 
-/// Lit layers up to this many points get a white outline (see `lit_layer`).
-const OUTLINE_MAX: usize = 1000;
-
 /// Vibe state that outlives one visit to the page, kept in [`Ctx`]: the loaded map (upstream keeps
 /// it in React Query for an hour) and the generation of the map loader, so a page left and opened
 /// again never leaves an older polling loop running.
@@ -422,6 +419,13 @@ struct Scene {
     column: Value<Column>,
     blend_run: Value<BlendRun>,
     blend_gen: Generation,
+    /// The 3-D scene's host element id (one scene per mounted page).
+    host: Rc<String>,
+    /// False once the browser turned out to have no WebGL 2.
+    webgl: Value<bool>,
+    /// Set for a moment after a click ended a song path, so the click's double does not play over
+    /// the path (upstream `driftPickedAt`, 600 ms).
+    just_pathed: Rc<Cell<bool>>,
 }
 
 impl Scene {
@@ -453,6 +457,12 @@ impl Scene {
         if let Some(start) = vertigo::transaction(|c| self.drift.get(c)) {
             self.drift.set(None);
             if start != id {
+                self.just_pathed.set(true);
+                let flag = self.just_pathed.clone();
+                get_driver().spawn(async move {
+                    get_driver().sleep(600).await;
+                    flag.set(false);
+                });
                 self.song_path(start, id);
             }
             return;
@@ -711,7 +721,32 @@ impl Scene {
         if vertigo::transaction(|c| self.blend_open.get(c)) {
             self.add_to_blend(id, title);
         } else {
+            self.fly_to(&id);
             self.choose(id);
+        }
+    }
+
+    /// Glides the camera to a track (upstream `flyTo` on a search pick).
+    fn fly_to(&self, id: &str) {
+        call_scene("flyTo", &self.host, id);
+    }
+
+    /// What the 3-D scene hears from the pointer.
+    fn on_scene(&self, message: &str) {
+        if let Some(id) = message.strip_prefix("click:") {
+            self.choose(id.to_owned());
+        } else if let Some(id) = message.strip_prefix("play:") {
+            if !self.just_pathed.get() {
+                self.play_by_id(id.to_owned(), false);
+            }
+        } else if message == "background" {
+            // Upstream `handleBackgroundClick`: a waiting path stops; with nothing lit the panel closes.
+            self.cancel_drift();
+            if vertigo::transaction(|c| self.lit.get(c)) == Lit::None {
+                self.select(None);
+            }
+        } else if message == "unsupported" {
+            self.webgl.set(false);
         }
     }
 
@@ -858,6 +893,9 @@ fn scene(ctx: &Ctx, map: Rc<MapResponse>) -> DomNode {
         column: Value::new(Column::Add),
         blend_run: Value::new(BlendRun::Idle),
         blend_gen: Generation::default(),
+        host: Rc::new(next_scene_id()),
+        webgl: Value::new(true),
+        just_pathed: Rc::new(Cell::new(false)),
     };
     // `?track=<id>` (the player's "match this vibe", a shared link): that track's panel and matches.
     // The page stays mounted when only the param changes, so this follows it without a reload.
@@ -886,9 +924,7 @@ fn scene(ctx: &Ctx, map: Rc<MapResponse>) -> DomNode {
             style="background: radial-gradient(circle at 18% 30%, rgba(95,47,142,0.04), transparent 55%), radial-gradient(circle at 82% 72%, rgba(125,47,102,0.03), transparent 55%); mix-blend-mode: screen;"></div>
     };
     root.child(glow)
-        .child(stars(&s))
-        .child(lit_layer(&s))
-        .child(rings(&s))
+        .child(map3d(&s))
         // Blend sits under the toolbar so the search results it is filled from stay on top.
         .child(blend_panel(&s))
         .child(toolbar(&s))
@@ -901,173 +937,182 @@ fn scene(ctx: &Ctx, map: Rc<MapResponse>) -> DomNode {
 
 // ---- the map drawing ------------------------------------------------------------------------------------------
 
-fn svg_root(class: &'static str) -> DomElement {
-    let size = format!("0 0 {0} {0}", logic::MAP_SIZE);
-    DomElement::new("svg")
-        .attr_static("xmlns", "http://www.w3.org/2000/svg")
-        .attr("viewBox", size)
-        .attr_static("preserveAspectRatio", "xMidYMid meet")
-        .attr("class", class)
+thread_local! { static SCENE_SEQ: Cell<u64> = const { Cell::new(0) }; }
+
+fn next_scene_id() -> String {
+    SCENE_SEQ.with(|s| {
+        s.set(s.get() + 1);
+        format!("vibe-scene-{}", s.get())
+    })
 }
 
-fn rgb((r, g, b): (u8, u8, u8)) -> String {
-    format!("rgb({r},{g},{b})")
-}
-
-/// Every track as a point, coloured by its mood; clicking one opens its panel. Drawn once.
-fn stars(s: &Scene) -> DomNode {
-    let dimmed = Computed::from(bind!(s, |c| {
-        s.lit.get(c) != Lit::None || s.selected.get(c).is_some()
-    }));
-    // Dimming is an opacity on the whole drawing in its own compositor layer: the browser fades the
-    // layer instead of repainting 15k points.
-    let style = dimmed.map(|d| {
-        format!(
-            "will-change: opacity; opacity: {}",
-            if d { "0.28" } else { "0.9" }
-        )
-    });
-    let group = DomElement::new("g");
-    for t in s.map.tracks.iter() {
-        let (cx, cy) = logic::project(t.x, t.y);
-        let id = t.id.clone();
-        let label = format!("{} — {}", t.title, t.artist);
-        let point = DomElement::new("circle")
-            .attr("cx", format!("{cx:.1}"))
-            .attr("cy", format!("{cy:.1}"))
-            .attr_static("r", "4")
-            .attr("fill", rgb(logic::mood_rgb(&t.dominant_mood)))
-            // A wider transparent stroke makes small points easier to hit.
-            .attr_static("stroke", "transparent")
-            .attr_static("stroke-width", "8")
-            .attr_static("class", "cursor-pointer")
-            .attr_static("data-vibe-point", "true")
-            .on_click(bind!(s, |_| s.choose(id.clone())));
-        point.add_child(DomElement::new("svg:title").child_text(label));
-        group.add_child(point);
+/// Calls `window.aetherVibe3d.<method>(host, arg)` in the browser.
+fn call_scene(method: &str, host: &str, arg: &str) {
+    if get_driver().is_browser() {
+        get_driver()
+            .dom_access()
+            .root("window")
+            .get("aetherVibe3d")
+            .call(method, vec![host.into(), arg.into()])
+            .exec();
     }
-    // Not `role="img"`: the points are clickable. They are not keyboard stops (15k of them); the
-    // search box is the keyboard way to open a track.
-    svg_root("absolute inset-0 h-full w-full")
-        .attr("style", style)
-        .attr_static("role", "group")
-        .attr("aria-label", s.ctx.prefs.text(Msg::VibeMapLabel))
-        .child(group)
-        .into()
 }
 
-fn overlay() -> DomElement {
-    svg_root("pointer-events-none absolute inset-0 h-full w-full")
-        .attr_static("aria-hidden", "true")
+/// What the scene is given once: per track `[id, x, y, z, title, artist, mood]` (mood an index into
+/// `moods`, or -1), and each mood's colour.
+fn scene_data(map: &MapResponse, moods: &[String]) -> String {
+    let tracks: Vec<serde_json::Value> = map
+        .tracks
+        .iter()
+        .map(|t| {
+            let mood = moods
+                .iter()
+                .position(|m| *m == t.dominant_mood)
+                .map_or(-1, |i| i as i64);
+            serde_json::json!([t.id, t.x, t.y, t.z, t.title, t.artist, mood])
+        })
+        .collect();
+    let colours: Vec<[u8; 3]> = moods
+        .iter()
+        .map(|m| {
+            let (r, g, b) = logic::mood_rgb(m);
+            [r, g, b]
+        })
+        .collect();
+    serde_json::json!({ "tracks": tracks, "moods": colours }).to_string()
 }
 
-/// The lit tracks (a mood, search or similar matches), drawn over the points (no pointer events).
-/// Rebuilt only when what is lit changes, as one `<path>` per mood colour: a lit mood of 15k tracks
-/// is one element, not 15k.
-fn lit_layer(s: &Scene) -> DomNode {
-    s.lit.render_value(bind!(s, |lit: Lit| {
-        let svg = overlay();
-        let tracks: Vec<&MapTrack> = match &lit {
-            Lit::None => Vec::new(),
-            Lit::Mood(mood) => s
-                .map
-                .tracks
+/// The moods that colour the scene: every mood a track leads with, except none.
+fn scene_moods(map: &MapResponse) -> Vec<String> {
+    logic::mood_counts(&map.tracks)
+        .into_iter()
+        .map(|(m, _)| m)
+        .collect()
+}
+
+/// The scene's state: what is lit (a song path in order), the selected and playing tracks, the
+/// mood being previewed, and whether a click picks a song path's end.
+fn scene_state(
+    tracks: &[MapTrack],
+    moods: &[String],
+    lit: &Lit,
+    selected: Option<String>,
+    playing: Option<String>,
+    picking: bool,
+) -> String {
+    let (ids, ordered, focus): (Vec<&str>, bool, i64) = match lit {
+        Lit::None => (Vec::new(), false, -1),
+        Lit::Mood(mood) => (
+            tracks
                 .iter()
                 .filter(|t| t.dominant_mood == *mood)
+                .map(|t| t.id.as_str())
                 .collect(),
-            Lit::Search(ids) | Lit::Similar(ids) | Lit::Path(ids) | Lit::Blend(ids) => {
-                ids.iter().filter_map(|id| s.track(id)).collect()
-            }
-        };
-        let mut by_mood: Vec<(&str, Vec<(f64, f64)>)> = Vec::new();
-        for t in &tracks {
-            let at = logic::project(t.x, t.y);
-            match by_mood.iter_mut().find(|(m, _)| *m == t.dominant_mood) {
-                Some((_, points)) => points.push(at),
-                None => by_mood.push((&t.dominant_mood, vec![at])),
-            }
-        }
-        // The white outline sets a few lit points apart; on a whole mood (thousands of points) it
-        // only costs paint time, so large layers go without it.
-        let outline = tracks.len() <= OUTLINE_MAX;
-        // A song path is an order, not a set: a line joins its steps from start to end.
-        if let Lit::Path(_) = &lit {
-            let points: Vec<String> = tracks
+            false,
+            moods
                 .iter()
-                .map(|t| {
-                    let (x, y) = logic::project(t.x, t.y);
-                    format!("{x:.1},{y:.1}")
-                })
-                .collect();
-            svg.add_child(
-                DomElement::new("polyline")
-                    .attr("points", points.join(" "))
-                    .attr_static("fill", "none")
-                    .attr_static("stroke-width", "2")
-                    .attr_static("stroke-linejoin", "round")
-                    .attr_static("style", "stroke: var(--color-brand); opacity: 0.75;")
-                    .attr_static("data-vibe-path-line", "true"),
-            );
+                .position(|m| m == mood)
+                .map_or(-1, |i| i as i64),
+        ),
+        Lit::Path(ids) => (ids.iter().map(String::as_str).collect(), true, -1),
+        Lit::Search(ids) | Lit::Similar(ids) | Lit::Blend(ids) => {
+            (ids.iter().map(String::as_str).collect(), false, -1)
         }
-        for (mood, points) in by_mood {
-            let path = DomElement::new("path")
-                .attr("d", logic::circles_path(&points, 6.0))
-                .attr("fill", rgb(logic::mood_rgb(mood)))
-                .attr("data-vibe-lit", points.len().to_string());
-            svg.add_child(if outline {
-                path.attr_static("stroke", "rgba(255,255,255,0.45)")
-                    .attr_static("stroke-width", "1.5")
-            } else {
-                path
-            });
-        }
-        svg.into()
-    }))
+    };
+    serde_json::json!({
+        "lit": ids,
+        "ordered": ordered,
+        "selected": selected,
+        "playing": playing,
+        "focusMood": focus,
+        "picking": picking,
+    })
+    .to_string()
 }
 
-/// The playing track's ring and the selected track's ring, each its own small layer so a click or a
-/// track change never redraws the lit points.
-fn rings(s: &Scene) -> DomNode {
-    let playing = s.ctx.player.now_playing().map(|(id, _)| id);
-    let ring = |s: &Scene,
-                which: Computed<Option<String>>,
-                r: &'static str,
-                style: &'static str,
-                mark: &'static str| {
-        which.render_value(bind!(s, |id: Option<String>| {
-            let svg = overlay();
-            if let Some(t) = id.as_deref().and_then(|id| s.track(id)) {
-                let (cx, cy) = logic::project(t.x, t.y);
-                svg.add_child(
-                    DomElement::new("circle")
-                        .attr("cx", format!("{cx:.1}"))
-                        .attr("cy", format!("{cy:.1}"))
-                        .attr_static("r", r)
-                        .attr_static("fill", "none")
-                        .attr_static("stroke-width", "2.5")
-                        .attr_static("style", style)
-                        .attr_static(mark, "true"),
-                );
-            }
-            svg.into()
-        }))
-    };
-    let playing = ring(
-        s,
-        playing,
-        "10",
-        "stroke: var(--color-brand);",
-        "data-vibe-playing",
-    );
-    let selected = ring(
-        s,
-        s.selected.to_computed(),
-        "14",
-        "stroke: #ffffff;",
-        "data-vibe-selected",
-    );
-    dom! { <div class="contents">{playing}{selected}</div> }
+/// The 3-D star field (upstream `VibeMapScene`): a WebGL 2 canvas driven by `vibe3d.js`. Without
+/// WebGL 2 it says so, as upstream does.
+fn map3d(s: &Scene) -> DomNode {
+    let moods = Rc::new(scene_moods(&s.map));
+    let input_id = format!("{}-events", s.host);
+    let input = DomElement::new("input")
+        .attr_static("type", "hidden")
+        .attr("id", input_id.clone())
+        .on_input(bind!(s, |message: String| s.on_scene(&message)));
+    let label = s.ctx.prefs.text(Msg::VibeMapLabel);
+    let canvas = dom! { <canvas class="absolute inset-0 h-full w-full" aria-hidden="true" /> };
+    let host = DomElement::new("div")
+        .attr("id", s.host.as_str().to_owned())
+        .attr_static("class", "absolute inset-0 touch-none select-none")
+        .attr_static("style", "cursor: grab")
+        .attr_static("role", "application")
+        .attr_static("data-testid", "vibe-map-field")
+        .attr("data-track-count", s.map.tracks.len().to_string())
+        .attr("aria-label", label)
+        .child(canvas)
+        .child(input);
+    if get_driver().is_browser() {
+        vertigo::js! { window.eval(SCENE_JS) };
+        let playing = s.ctx.player.now_playing().map(|(id, _)| id);
+        let state = Computed::from(bind!(s, playing, |c| (
+            s.lit.get(c),
+            s.selected.get(c),
+            playing.get(c),
+            s.drift.get(c).is_some()
+        )));
+        let push = state.subscribe(bind!(s, moods, |(lit, selected, playing, picking): (
+            Lit,
+            Option<String>,
+            Option<String>,
+            bool
+        )| {
+            call_scene(
+                "update",
+                &s.host,
+                &scene_state(&s.map.tracks, &moods, &lit, selected, playing, picking),
+            );
+        }));
+        host.append_drop_resource(push);
+        let data = scene_data(&s.map, &moods);
+        let (host_id, events) = (s.host.clone(), input_id);
+        get_driver().spawn(async move {
+            get_driver()
+                .dom_access()
+                .root("window")
+                .get("aetherVibe3d")
+                .call(
+                    "mount",
+                    vec![host_id.as_str().into(), events.into(), data.into()],
+                )
+                .exec();
+        });
+        let host_id = s.host.clone();
+        host.append_drop_resource(vertigo::DropResource::new(move || {
+            call_scene("dispose", &host_id, "");
+        }));
+    }
+    let unsupported = s.webgl.render_value(bind!(s, |ok: bool| {
+        if ok {
+            return dom! { <span /> };
+        }
+        dom! {
+            <div data-testid="vibe-map-unsupported" class="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-[var(--text-secondary)]">
+                {s.ctx.prefs.text(Msg::WebGlUnavailable)}
+            </div>
+        }
+    }));
+    // Upstream's vignette pass, as a gradient over the canvas.
+    dom! {
+        <div class="contents">
+            {host}
+            <div aria-hidden="true" class="pointer-events-none absolute inset-0"
+                style="background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,0.55) 100%);"></div>
+            {unsupported}
+        </div>
+    }
 }
+
+const SCENE_JS: &str = include_str!("vibe3d.js");
 
 // ---- toolbar (search) -----------------------------------------------------------------------------------------
 
@@ -1086,6 +1131,7 @@ fn toolbar(s: &Scene) -> DomNode {
         }
     }));
     let blend = bind!(s, |_| s.toggle_blend());
+    let home = bind!(s, |_| call_scene("reset", &s.host, ""));
     let blend_on = s.blend_open.map(|on| on.to_string());
     let results = s
         .results
@@ -1104,6 +1150,10 @@ fn toolbar(s: &Scene) -> DomNode {
                 {clear_button}
                 {results}
             </div>
+            <button data-testid="vibe-home" aria-label={s.ctx.prefs.text(Msg::ShowWholeLibrary)} title={s.ctx.prefs.text(Msg::ShowWholeLibrary)} on_click={home}
+                class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-white/10 hover:text-white">
+                {icon("maximize-2", "h-4 w-4")}
+            </button>
             <button data-testid="vibe-blend-toggle" aria-pressed={blend_on} aria-label={s.ctx.prefs.text(Msg::OpenBlend)} title={s.ctx.prefs.text(Msg::OpenBlend)} on_click={blend}
                 class="flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-white/75 transition-colors hover:bg-white/10 hover:text-white aria-pressed:bg-white/[0.12] aria-pressed:text-white">
                 {icon("sliders-horizontal", "h-4 w-4")}<span class="tablet:hidden">{s.ctx.prefs.text(Msg::Blend)}</span>
@@ -1667,6 +1717,72 @@ fn match_rows(s: &Scene, id: &str, found: &SimilarResponse) -> DomNode {
 mod tests {
     use super::{hint_seen, mark_hint_seen};
     use crate::auth::MemoryStorage;
+
+    fn track(id: &str, mood: &str) -> aether_api_types::vibe::MapTrack {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "x": 0.1, "y": 0.2, "z": 0.3, "colour": 0.0, "title": format!("T {id}"),
+            "artist": "A", "artistId": "a", "albumId": "b", "coverUrl": null, "dominantMood": mood,
+            "moodScore": 0.0, "moods": {}, "energy": null, "valence": null
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_scene_hears_what_is_lit_in_order_and_the_previewed_mood() {
+        use super::{Lit, scene_data, scene_state};
+        use std::rc::Rc;
+        let tracks = vec![
+            track("a", "moodHappy"),
+            track("b", "moodSad"),
+            track("c", "moodHappy"),
+        ];
+        let moods = vec!["moodSad".to_owned(), "moodHappy".to_owned()];
+        let state = |lit: &Lit| -> serde_json::Value {
+            serde_json::from_str(&scene_state(
+                &tracks,
+                &moods,
+                lit,
+                Some("b".into()),
+                None,
+                true,
+            ))
+            .unwrap()
+        };
+        let path = state(&Lit::Path(Rc::new(vec!["c".into(), "a".into()])));
+        assert_eq!(path["lit"], serde_json::json!(["c", "a"]));
+        assert_eq!(
+            (path["ordered"].as_bool(), path["focusMood"].as_i64()),
+            (Some(true), Some(-1))
+        );
+        assert_eq!(
+            (path["selected"].as_str(), path["picking"].as_bool()),
+            (Some("b"), Some(true))
+        );
+        let mood = state(&Lit::Mood("moodHappy".into()));
+        assert_eq!(mood["lit"], serde_json::json!(["a", "c"]));
+        assert_eq!(
+            (mood["ordered"].as_bool(), mood["focusMood"].as_i64()),
+            (Some(false), Some(1))
+        );
+        assert_eq!(state(&Lit::None)["lit"], serde_json::json!([]));
+
+        let map = aether_api_types::vibe::MapResponse {
+            tracks: vec![track("a", "moodHappy"), track("b", "")],
+            track_count: 2,
+            computed_at: String::new(),
+            mood_signature: String::new(),
+        };
+        let data: serde_json::Value = serde_json::from_str(&scene_data(&map, &moods)).unwrap();
+        assert_eq!(
+            data["tracks"][0],
+            serde_json::json!(["a", 0.1, 0.2, 0.3, "T a", "A", 1])
+        );
+        assert_eq!(data["tracks"][1][6], -1);
+        assert_eq!(
+            data["moods"][1],
+            serde_json::json!(super::logic::mood_rgb("moodHappy"))
+        );
+    }
 
     #[test]
     fn the_hint_shows_until_dismissed_and_stays_dismissed() {

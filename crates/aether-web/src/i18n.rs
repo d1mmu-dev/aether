@@ -992,6 +992,11 @@ catalogue! {
         "Mapa klimatu i dopasowywanie brzmienia wymagają modelu analizy muzyki (osadzenia klimatu). Gdy administrator go udostępni, a biblioteka zostanie przeanalizowana, pojawią się tu Twoje utwory.",
     ),
     ChartingLibrary => ("Charting your library", "Tworzenie mapy Twojej biblioteki"),
+    WebGlUnavailable => (
+        "This browser cannot draw the map because WebGL is turned off or unavailable.",
+        "Ta przeglądarka nie może narysować mapy, bo WebGL jest wyłączony lub niedostępny.",
+    ),
+    ShowWholeLibrary => ("Show the whole library", "Pokaż całą bibliotekę"),
     SoundFeaturesTitle => ("Getting your sound features ready", "Przygotowywanie cech brzmienia"),
     BuildingMap => (
         "Building the map. Large libraries take a few minutes.",
