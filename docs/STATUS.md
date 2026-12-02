@@ -1,5 +1,9 @@
 # Aether — stan prac
 
+Klimat działa na dev: 906 utworów ma wektory dźwięku (CUDA, ok. 3 min), mapa zbudowana. Ponowne wejście na `/vibe` wysyła `If-None-Match`, serwer odpowiada 304, przeglądarka rysuje mapę z pamięci podręcznej (71 KB → 0,8 KB). Nastroje nadal wyłączone (brak przypiętych głowic nastrojów), analiza MusiCNN nie jest skonfigurowana.
+
+Wyszukiwanie „Biblioteka + Soulseek”: na szerokim ekranie panel Soulseek jest obok wyników biblioteki, na telefonie pod nimi. Stary adres `/library` przekierowuje na `/collection`.
+
 Stara statyczna ścieżka frontendu (AETHER_FRONTEND_DIR) została usunięta (D-169). Jedynym frontendem jest teraz wbudowany serwer SSR aether-web; nieznana ścieżka zwraca gołe 404.
 
 API vibe map: odpowiedzi na `GET /api/vibe/map` mają teraz ETag i obsługują warunkowe żądania (D-185). Przeglądarka ponownie odpytująca mapę z identycznym nagłówkiem dostaje puste 304 zamiast pełnej mapy. Dotyczy tylko backendu — strona `/vibe` jeszcze nie wykorzystuje tego mechanizmu po stronie klienta.
