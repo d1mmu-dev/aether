@@ -185,6 +185,15 @@ catalogue! {
     ConfirmPassword => ("Confirm Password", "Potwierdź hasło"),
     ConfirmPasswordPlaceholder => ("Confirm your password", "Wpisz hasło ponownie"),
     Continue => ("Continue", "Dalej"),
+    StepAccount => ("Account", "Konto"),
+    StepIntegrations => ("Integrations", "Integracje"),
+    IntegrationsTitle => ("Connect your services", "Podłącz swoje usługi"),
+    IntegrationsIntro => (
+        "Optional. Set up Soulseek now to search for and download music, or do it later in Settings.",
+        "Opcjonalnie. Skonfiguruj Soulseek teraz, żeby wyszukiwać i pobierać muzykę, albo zrób to później w Ustawieniach.",
+    ),
+    SkipForNow => ("Skip for now", "Pomiń na razie"),
+    FinishSetup => ("Finish setup", "Zakończ konfigurację"),
     AccountExistsRedirecting => (
         "An account already exists. Redirecting to sign in…",
         "Konto już istnieje. Przekierowuję do logowania…",

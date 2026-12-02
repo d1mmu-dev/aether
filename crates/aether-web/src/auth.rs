@@ -253,11 +253,13 @@ impl Session {
 
 /// The guard: what to actually show for a requested route.
 /// Guarded routes need a session (else `/login`); `/login` and `/setup` with a session go to the library
-/// (right after registering, the session exists and the setup form must leave). Without a session
+/// (`/setup` to `/onboarding`: right after registering, the session exists and setup goes on with its second
+/// step, which sends a finished account home). Without a session
 /// `/setup` is reachable; the page itself redirects to `/login` once an admin exists.
 pub fn effective_route(requested: &Route, signed_in: bool) -> Route {
     match (requested, signed_in) {
-        (Route::Login | Route::Setup, true) => Route::Home,
+        (Route::Login, true) => Route::Home,
+        (Route::Setup, true) => Route::Onboarding,
         (r, false) if r.requires_auth() => Route::Login,
         (r, _) => r.clone(),
     }
@@ -520,7 +522,9 @@ mod tests {
         assert_eq!(effective_route(&Route::Setup, false), Route::Setup);
         assert_eq!(effective_route(&Route::Login, false), Route::Login);
         assert_eq!(effective_route(&Route::Login, true), Route::Home);
-        assert_eq!(effective_route(&Route::Setup, true), Route::Home);
+        assert_eq!(effective_route(&Route::Setup, true), Route::Onboarding);
+        assert_eq!(effective_route(&Route::Onboarding, false), Route::Login);
+        assert_eq!(effective_route(&Route::Onboarding, true), Route::Onboarding);
         assert_eq!(effective_route(&Route::NotFound, false), Route::NotFound);
     }
 

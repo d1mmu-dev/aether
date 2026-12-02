@@ -7,7 +7,7 @@ mod library;
 mod playback;
 mod profiles;
 mod server;
-mod soulseek;
+pub(crate) mod soulseek;
 mod soulseek_account;
 mod soulseek_network;
 mod users;

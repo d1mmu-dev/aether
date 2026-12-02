@@ -21,6 +21,7 @@ use axum::response::{IntoResponse, Response};
 pub const WEB_ROUTES: &[&str] = &[
     "/login",
     "/setup",
+    "/onboarding",
     "/collection",
     "/search",
     "/playlists",
@@ -165,6 +166,7 @@ mod tests {
             "/login",
             "/login/",
             "/setup",
+            "/onboarding",
             "/collection",
             "/collection/albums",
             "/collection/tracks",

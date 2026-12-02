@@ -11,6 +11,8 @@ use std::fmt;
 pub enum Route {
     Login,
     Setup,
+    /// `/onboarding`: the first-run integrations step after the account is made (upstream step 2).
+    Onboarding,
     Profiles,
     /// `/`: the Home page (greeting, Library radio, Continue listening, Recently added, Made for you,
     /// Recommended; upstream `app/page.tsx`).
@@ -128,6 +130,7 @@ impl Route {
             },
             "/login" => Route::Login,
             "/setup" => Route::Setup,
+            "/onboarding" => Route::Onboarding,
             "/profiles" => Route::Profiles,
             "/collection/albums" => {
                 param("artist").map_or(Route::NotFound, |artist| Route::Albums { artist })
@@ -143,8 +146,9 @@ impl Route {
             "/stats" => Route::Stats,
             "/changelog" => Route::Changelog,
             "/soulseek" => Route::Soulseek,
-            "/identification" => param("album")
-                .map_or(Route::NotFound, |album| Route::Identification { album }),
+            "/identification" => {
+                param("album").map_or(Route::NotFound, |album| Route::Identification { album })
+            }
             "/vibe" => param("track").map_or(Route::NotFound, |track| Route::Vibe { track }),
             "/album" => match param("id") {
                 Ok(Some(id)) => Route::Album { id },
@@ -207,6 +211,7 @@ impl fmt::Display for Route {
         match self {
             Route::Login => f.write_str("/login"),
             Route::Setup => f.write_str("/setup"),
+            Route::Onboarding => f.write_str("/onboarding"),
             Route::Profiles => f.write_str("/profiles"),
             Route::Home => f.write_str("/"),
             Route::Artists => f.write_str("/collection"),
@@ -266,11 +271,20 @@ mod tests {
             assert!(route.requires_auth());
         }
         let selected = Route::new(&format!("/identification?album={ID}"));
-        assert_eq!(selected, Route::Identification { album: Some(ID.into()) });
+        assert_eq!(
+            selected,
+            Route::Identification {
+                album: Some(ID.into())
+            }
+        );
         assert_eq!(selected.to_string(), format!("/identification?album={ID}"));
         // Choosing another album keeps the same page mounted (its list, filter and page survive).
         assert_eq!(selected.page(), Route::Identification { album: None });
-        for bad in ["/identification?album=../x", "/identification?album=%2F", "/identifications"] {
+        for bad in [
+            "/identification?album=../x",
+            "/identification?album=%2F",
+            "/identifications",
+        ] {
             assert_eq!(Route::new(bad), Route::NotFound, "{bad}");
         }
     }
@@ -289,6 +303,7 @@ mod tests {
         vec![
             ("/login", Route::Login),
             ("/setup", Route::Setup),
+            ("/onboarding", Route::Onboarding),
             ("/collection", Route::Artists),
             ("/collection/albums", Route::Albums { artist: None }),
             ("/collection/tracks", Route::Tracks { album: None }),

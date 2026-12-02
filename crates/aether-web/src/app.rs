@@ -101,8 +101,12 @@ pub fn render() -> DomNode {
         })
     };
     // The shell is rebuilt only when switching between a bare page and an app page, not on every navigation.
-    let bare: Computed<bool> = routes
-        .map(|(_, effective)| matches!(effective, Route::Login | Route::Setup | Route::Profiles));
+    let bare: Computed<bool> = routes.map(|(_, effective)| {
+        matches!(
+            effective,
+            Route::Login | Route::Setup | Route::Onboarding | Route::Profiles
+        )
+    });
 
     // (redirect, page): a page is rebuilt only when it changes, not when only its own state in the
     // URL does (`/vibe` <-> `/vibe?track=`, see `Route::page`).
@@ -118,6 +122,7 @@ pub fn render() -> DomNode {
             match page {
                 Route::Login => pages::login::render(&ctx),
                 Route::Setup => pages::onboarding::render(&ctx),
+                Route::Onboarding => pages::onboarding::integrations(&ctx),
                 Route::Profiles => pages::profiles::render(&ctx),
                 Route::Home => pages::home::render(&ctx),
                 Route::Artists => pages::artists::render(&ctx),

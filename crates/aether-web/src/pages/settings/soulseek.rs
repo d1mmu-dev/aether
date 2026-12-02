@@ -88,7 +88,7 @@ impl State {
     }
 }
 
-fn render(ctx: &Ctx) -> DomNode {
+pub(crate) fn render(ctx: &Ctx) -> DomNode {
     let net = NetCard::new(ctx);
     let s = State {
         saved: Value::new(None),
