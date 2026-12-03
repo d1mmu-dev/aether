@@ -137,7 +137,8 @@ async fn fresh_schema_has_owner_set_null_and_unchanged_checksums(pool: PgPool) {
         .map(|m| (m.version, m.checksum.to_vec()))
         .collect();
     assert_eq!(applied, embedded);
-    assert_eq!(applied.last().unwrap().0, 67);
+    // 0067 is applied; later migrations may follow it.
+    assert!(applied.iter().any(|(version, _)| *version == 67));
     let mut fks: Vec<(String, String)> = sqlx::query_as(
         "SELECT confrelid::regclass::text, confdeltype::text FROM pg_constraint
           WHERE contype = 'f' AND conrelid = 'slskd_downloads'::regclass",

@@ -405,7 +405,8 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
     assert_eq!(stats.status(), StatusCode::OK);
     let stats = stats.text().await.unwrap();
     assert!(stats.contains(r#"data-testid="stats-page""#), "{stats}");
-    assert!(stats.contains("Listening statistics"), "{stats}");
+    // The page has no heading of its own since its chapters (M10 S11): the period switch is its shell.
+    assert!(stats.contains(r#"data-stats-period="all""#), "{stats}");
     assert!(stats.contains(r#"data-stats="loading""#), "{stats}");
     assert!(!stats.contains(r#"data-stats="ready""#), "{stats}");
 

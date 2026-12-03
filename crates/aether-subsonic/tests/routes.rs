@@ -344,14 +344,23 @@ fixture_test!(
     every_endpoint_answers_internal_error_when_db_breaks,
     |server, pool| {
         // Auth needs `users` and `api_keys` (and a new account writes its main profile with the
-        // `users` row), so break everything else instead of closing the pool.
+        // `users` row; deleting it runs the profile trigger that clears its `slskd_downloads`), so
+        // break everything else instead of closing the pool.
         let tables: Vec<(String,)> =
             sqlx::query_as("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()")
                 .fetch_all(&pool)
                 .await
                 .unwrap();
         for (table,) in &tables {
-            if ["users", "profiles", "api_keys", "_sqlx_migrations"].contains(&table.as_str()) {
+            if [
+                "users",
+                "profiles",
+                "api_keys",
+                "slskd_downloads",
+                "_sqlx_migrations",
+            ]
+            .contains(&table.as_str())
+            {
                 continue;
             }
             sqlx::query(&format!(
@@ -427,7 +436,8 @@ fixture_test!(
         }
 
         // The user writes under password auth, which is how they work for real. Password auth,
-        // the user lookups and the password and token updates touch only `users`, `profiles` and `api_keys`
+        // the user lookups and the password and token updates touch only `users`, `profiles`, `api_keys`
+        // and (deleting a user) `slskd_downloads`
         // (session revocation is in memory), so all four still succeed with the other tables
         // gone. The outcomes are pinned, and `admin_call` checks that no body leaks a detail.
         let admin_call = |endpoint: &'static str, extra: Vec<(&'static str, String)>| {
