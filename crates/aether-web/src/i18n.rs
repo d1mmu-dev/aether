@@ -80,23 +80,44 @@ catalogue! {
     // navigation
     NavCollection => ("Collection", "Kolekcja"),
     NavStats => ("Statistics", "Statystyki"),
-    StatsTitle => ("Listening statistics", "Statystyki odsłuchów"),
-    StatsIntro => ("Listening totals and rankings for your current profile.", "Podsumowanie odsłuchów i rankingi bieżącego profilu."),
     StatsPeriod => ("Period", "Okres"),
     StatsDays30 => ("Last 30 days", "Ostatnie 30 dni"),
     StatsMonths12 => ("Last 12 months", "Ostatnie 12 miesięcy"),
     StatsAllTime => ("All time", "Cały okres"),
-    StatsPlays => ("Listens", "Odsłuchy"),
-    StatsZeroTime => ("0 min", "0 min"),
-    StatsEstimatedTime => ("Estimated listening time", "Szacowany czas słuchania"),
-    StatsDistinctTracks => ("Distinct tracks", "Różne utwory"),
-    StatsDistinctArtists => ("Distinct artists", "Różni wykonawcy"),
-    StatsDistinctAlbums => ("Distinct albums", "Różne albumy"),
-    StatsEstimateNote => ("Time is a server estimate, not an exact playback timer.", "Czas jest szacunkiem serwera, a nie dokładnym pomiarem odtwarzania."),
-    StatsEmpty => ("No listens in this period yet.", "Brak odsłuchów w wybranym okresie."),
-    StatsTopArtists => ("Most listened artists", "Najczęściej słuchani wykonawcy"),
-    StatsTopTracks => ("Most listened tracks", "Najczęściej słuchane utwory"),
-    StatsRankingNote => ("Up to 10 entries, with listen counts.", "Do 10 pozycji z liczbą odsłuchów."),
+    StatsSections => ("Stats sections", "Sekcje statystyk"),
+    StatsChapterOverview => ("Overview", "Przegląd"),
+    StatsChapterPlayed => ("Most played", "Najczęściej grane"),
+    StatsChapterUnplayed => ("Unplayed", "Niegrane"),
+    StatsChapterOther => ("Other stats", "Inne statystyki"),
+    StatsLoadFailed => ("Couldn't load stats", "Nie udało się wczytać statystyk"),
+    StatsTryAgain => ("Try again", "Spróbuj ponownie"),
+    StatsNoPlaysYet => ("No plays yet", "Jeszcze nic nie odtworzono"),
+    StatsNoPlaysPeriod => ("No plays in this period", "Brak odtworzeń w tym okresie"),
+    StatsPlayCounts => ("A play counts after half the track", "Odtworzenie liczy się po połowie utworu"),
+    StatsTryLonger => ("Try a longer period", "Wybierz dłuższy okres"),
+    StatsReadingPlays => ("Plays", "Odtworzenia"),
+    StatsReadingArtists => ("Artists", "Wykonawcy"),
+    StatsReadingAlbums => ("Albums", "Albumy"),
+    StatsReadingHeard => ("Of library played", "Biblioteki odtworzone"),
+    StatsReadingHeardAllTime => ("Of library played · all time", "Biblioteki odtworzone · cały okres"),
+    StatsBusiestHour => ("Busiest hour of the week", "Najbardziej aktywna godzina tygodnia"),
+    StatsInAlbumOrder => ("Played in album order", "Granych w kolejności albumu"),
+    StatsMedianYear => ("Median release year", "Mediana roku wydania"),
+    StatsListArtists => ("Artists", "Wykonawcy"),
+    StatsListTracks => ("Tracks", "Utwory"),
+    StatsTracksPlayed => ("Tracks played", "Odtworzone utwory"),
+    StatsAlbumsPlayed => ("Albums played", "Odtworzone albumy"),
+    StatsArtistsPlayed => ("Artists played", "Odtworzeni wykonawcy"),
+    StatsTracksAnalysed => ("Tracks analysed", "Przeanalizowane utwory"),
+    StatsShuffleUnplayed => ("Shuffle 40 unplayed", "Losuj 40 niegranych"),
+    StatsAllTimeNote => ("All time", "Cały okres"),
+    StatsDecadesKey => ("Size = albums owned · fill = albums played", "Wielkość = posiadane albumy · wypełnienie = odtworzone albumy"),
+    StatsSpokenWord => ("Podcasts & audiobooks", "Podcasty i audiobooki"),
+    StatsPlaySources => ("Play sources", "Źródła odtworzeń"),
+    StatsNoSpoken => ("No podcasts or audiobooks yet", "Jeszcze brak podcastów i audiobooków"),
+    StatsSourceLibrary => ("Library", "Biblioteka"),
+    StatsSourceSubsonic => ("Subsonic apps", "Aplikacje Subsonic"),
+    StatsCouldNotSwitch => ("Couldn't load that period · showing the previous one", "Nie udało się wczytać tego okresu · widać poprzedni"),
     NavRadio => ("Radio", "Radio"),
     NavSearch => ("Search", "Szukaj"),
     NavPlaylists => ("Playlists", "Playlisty"),
@@ -2396,6 +2417,315 @@ pub fn similar_artist_line(locale: Locale, owned_albums: i64, weight: Option<f64
     }
 }
 
+/// Upstream stats `hoursValue`: one decimal under ten hours (but above zero), else whole and grouped.
+pub fn stats_hours_value(locale: Locale, seconds: i64) -> String {
+    let h = seconds as f64 / 3600.0;
+    if h > 0.0 && h < 10.0 {
+        let s = format!("{h:.1}");
+        return match locale {
+            Locale::En => s,
+            Locale::Pl => s.replace('.', ","),
+        };
+    }
+    grouped(locale, h.round() as i64)
+}
+
+/// The Overview headline: "about 1.3 hours of music · last 30 days".
+pub fn stats_headline(locale: Locale, seconds: i64, period: &str) -> String {
+    let hours = stats_hours_value(locale, seconds);
+    let window = match (locale, period) {
+        (Locale::En, "30d") => " · last 30 days",
+        (Locale::En, "12mo") => " · last 12 months",
+        (Locale::Pl, "30d") => " · ostatnie 30 dni",
+        (Locale::Pl, "12mo") => " · ostatnie 12 miesięcy",
+        _ => "",
+    };
+    match locale {
+        Locale::En => format!("About {hours} hours of music{window}"),
+        Locale::Pl => format!("Około {hours} godz. muzyki{window}"),
+    }
+}
+
+/// Upstream `whenLabel`: "Thursday 9pm" / "czwartek 21:00" (weekday 0 = Sunday).
+pub fn stats_when(locale: Locale, weekday: i32, hour: i32) -> String {
+    const EN: [&str; 7] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    const PL: [&str; 7] = [
+        "Niedziela",
+        "Poniedziałek",
+        "Wtorek",
+        "Środa",
+        "Czwartek",
+        "Piątek",
+        "Sobota",
+    ];
+    let day = weekday.rem_euclid(7) as usize;
+    match locale {
+        Locale::En => format!("{} {}", EN[day], stats_hour(locale, hour)),
+        Locale::Pl => format!("{} {}", PL[day], stats_hour(locale, hour)),
+    }
+}
+
+/// Upstream `hourLabel`: "9pm"; Polish uses the 24-hour clock ("21:00").
+pub fn stats_hour(locale: Locale, hour: i32) -> String {
+    let hour = hour.rem_euclid(24);
+    match locale {
+        Locale::En => {
+            let h = if hour % 12 == 0 { 12 } else { hour % 12 };
+            format!("{h}{}", if hour < 12 { "am" } else { "pm" })
+        }
+        Locale::Pl => format!("{hour}:00"),
+    }
+}
+
+/// "10 tracks" + "make up half your plays" (upstream concentration fact).
+pub fn stats_half_value(locale: Locale, n: i64) -> String {
+    track_count(locale, n)
+}
+
+pub fn stats_half_note(locale: Locale, n: i64) -> String {
+    match locale {
+        Locale::En if n == 1 => "Makes up half your plays".to_owned(),
+        Locale::En => "Make up half your plays".to_owned(),
+        Locale::Pl => "To połowa twoich odtworzeń".to_owned(),
+    }
+}
+
+/// Upstream `PlayCore`: "play these 10" / "play the top 100" (the server caps a slice at 100).
+pub fn stats_play_core(locale: Locale, count: i64) -> String {
+    let will = count.min(100);
+    match (locale, will < count) {
+        (Locale::En, true) => format!("Play the top {will}"),
+        (Locale::En, false) => format!("Play these {will}"),
+        (Locale::Pl, true) => format!("Odtwórz pierwsze {will}"),
+        (Locale::Pl, false) => format!("Odtwórz te {will}"),
+    }
+}
+
+/// "since November 2026" over the period picker (all time only); from an RFC 3339 timestamp.
+pub fn stats_since(locale: Locale, iso: &str) -> Option<String> {
+    const EN: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    const PL: [&str; 12] = [
+        "styczeń",
+        "luty",
+        "marzec",
+        "kwiecień",
+        "maj",
+        "czerwiec",
+        "lipiec",
+        "sierpień",
+        "wrzesień",
+        "październik",
+        "listopad",
+        "grudzień",
+    ];
+    let year = iso.get(0..4)?.parse::<i32>().ok()?;
+    let month = iso
+        .get(5..7)?
+        .parse::<usize>()
+        .ok()
+        .filter(|m| (1..=12).contains(m))?;
+    Some(match locale {
+        Locale::En => format!("Since {} {year}", EN[month - 1]),
+        Locale::Pl => format!("Od: {} {year}", PL[month - 1]),
+    })
+}
+
+/// "887 tracks never played".
+pub fn stats_never_played(locale: Locale, n: i64) -> String {
+    let count = counted_grouped(
+        locale,
+        n,
+        ("track", "tracks"),
+        ("utwór", "utwory", "utworów"),
+    );
+    match locale {
+        Locale::En => format!("{count} never played"),
+        Locale::Pl if n == 1 => format!("{count} nigdy nieodtworzony"),
+        Locale::Pl => format!("{count} nigdy nieodtworzonych"),
+    }
+}
+
+/// "19 of 906" under a coverage figure.
+pub fn stats_part_of(locale: Locale, part: i64, whole: i64) -> String {
+    let (p, w) = (grouped(locale, part), grouped(locale, whole));
+    match locale {
+        Locale::En => format!("{p} of {w}"),
+        Locale::Pl => format!("{p} z {w}"),
+    }
+}
+
+/// Upstream `Decades` caption: "most albums: 00s · least played: 80s".
+pub fn stats_decades_line(locale: Locale, most: i32, coldest: Option<i32>) -> String {
+    let short = |d: i32| format!("{:02}s", d.rem_euclid(100));
+    let short_pl = |d: i32| format!("lata {:02}.", d.rem_euclid(100));
+    match (locale, coldest) {
+        (Locale::En, Some(c)) => {
+            format!("Most albums: {} · least played: {}", short(most), short(c))
+        }
+        (Locale::En, None) => format!("Most albums: {}", short(most)),
+        (Locale::Pl, Some(c)) => format!(
+            "Najwięcej albumów: {} · najmniej grane: {}",
+            short_pl(most),
+            short_pl(c)
+        ),
+        (Locale::Pl, None) => format!("Najwięcej albumów: {}", short_pl(most)),
+    }
+}
+
+/// A decade disc's tooltip: "1990s: 3 of 7 albums played".
+pub fn stats_decade_title(locale: Locale, decade: i32, heard: i64, albums: i64) -> String {
+    match locale {
+        Locale::En => format!(
+            "{decade}s: {heard} of {} played",
+            album_count(locale, albums)
+        ),
+        Locale::Pl => format!(
+            "Lata {decade}.: odtworzono {heard} z {}",
+            album_count(locale, albums)
+        ),
+    }
+}
+
+/// Upstream `SourceSplit` when one source has 97 % or more: "all plays from library".
+pub fn stats_all_from(locale: Locale, source: &str) -> String {
+    match locale {
+        Locale::En => format!("All plays from {source}"),
+        Locale::Pl => format!("Wszystkie odtworzenia: {source}"),
+    }
+}
+
+/// Upstream `SpokenWord` lines: "2.5 hours of podcasts", "1 subscription · 3 episodes finished", "49 unplayed episodes".
+pub fn stats_spoken_unit(locale: Locale, podcasts: bool) -> &'static str {
+    match (locale, podcasts) {
+        (Locale::En, true) => "hours of podcasts",
+        (Locale::En, false) => "hours of audiobooks",
+        (Locale::Pl, true) => "godz. podcastów",
+        (Locale::Pl, false) => "godz. audiobooków",
+    }
+}
+
+pub fn stats_podcast_lines(
+    locale: Locale,
+    subscriptions: i64,
+    finished: i64,
+    backlog: i64,
+) -> Vec<String> {
+    let mut first = Vec::new();
+    if subscriptions > 0 {
+        first.push(counted(
+            locale,
+            subscriptions,
+            ("subscription", "subscriptions"),
+            ("subskrypcja", "subskrypcje", "subskrypcji"),
+        ));
+    }
+    if finished > 0 {
+        let episodes = counted(
+            locale,
+            finished,
+            ("episode", "episodes"),
+            ("odcinek", "odcinki", "odcinków"),
+        );
+        first.push(match locale {
+            Locale::En => format!("{episodes} finished"),
+            Locale::Pl => format!("ukończone: {episodes}"),
+        });
+    }
+    let mut lines = Vec::new();
+    if !first.is_empty() {
+        lines.push(first.join(" · "));
+    }
+    if backlog > 0 {
+        let episodes = counted_grouped(
+            locale,
+            backlog,
+            ("episode", "episodes"),
+            ("odcinek", "odcinki", "odcinków"),
+        );
+        lines.push(match locale {
+            Locale::En => format!(
+                "{} unplayed {}",
+                grouped(locale, backlog),
+                if backlog == 1 { "episode" } else { "episodes" }
+            ),
+            Locale::Pl => format!("nieodsłuchane: {episodes}"),
+        });
+    }
+    lines
+}
+
+pub fn stats_audiobook_lines(
+    locale: Locale,
+    finished: i64,
+    in_progress: i64,
+    set_aside: i64,
+    current: Option<(&str, f64)>,
+    author: Option<&str>,
+) -> Vec<String> {
+    let mut first = Vec::new();
+    let say = |en: String, pl: String| match locale {
+        Locale::En => en,
+        Locale::Pl => pl,
+    };
+    if finished > 0 {
+        first.push(say(
+            format!("{finished} finished"),
+            format!("ukończone: {finished}"),
+        ));
+    }
+    if in_progress > 0 {
+        first.push(say(
+            format!("{in_progress} in progress"),
+            format!("w trakcie: {in_progress}"),
+        ));
+    }
+    if set_aside > 0 {
+        first.push(say(
+            format!("{set_aside} untouched 90+ days"),
+            format!("nieruszane 90+ dni: {set_aside}"),
+        ));
+    }
+    let mut lines = Vec::new();
+    if !first.is_empty() {
+        lines.push(first.join(" · "));
+    }
+    if let Some((title, percent)) = current {
+        let p = (percent * 100.0).round() as i64;
+        lines.push(say(
+            format!("Current: {title} · {p}%"),
+            format!("Teraz: {title} · {p}%"),
+        ));
+    }
+    if let Some(name) = author {
+        lines.push(say(
+            format!("Top author: {name}"),
+            format!("Najczęściej: {name}"),
+        ));
+    }
+    lines
+}
+
 /// "100% complete".
 pub fn percent_complete(locale: Locale, n: u32) -> String {
     match locale {
@@ -2823,7 +3153,6 @@ mod tests {
         assert_eq!(
             same,
             vec![
-                Msg::StatsZeroTime, // "0 min" is the same unit in both languages.
                 Msg::NavRadio,
                 Msg::RoleAdministrator,
                 Msg::AvatarPanda,
@@ -3334,5 +3663,50 @@ mod tests {
             similar_artist_line(Locale::Pl, 1, Some(0.5)),
             "1 album w bibliotece · 50% zgodności"
         );
+    }
+
+    #[test]
+    fn stats_phrases_read_naturally_in_both_languages() {
+        assert_eq!(stats_hours_value(Locale::En, 4722), "1.3");
+        assert_eq!(stats_hours_value(Locale::Pl, 4722), "1,3");
+        assert_eq!(stats_hours_value(Locale::En, 0), "0");
+        assert_eq!(stats_hours_value(Locale::En, 3600 * 1234), "1,234");
+        assert_eq!(
+            stats_headline(Locale::En, 4722, "30d"),
+            "About 1.3 hours of music · last 30 days"
+        );
+        assert_eq!(
+            stats_headline(Locale::Pl, 4722, "all"),
+            "Około 1,3 godz. muzyki"
+        );
+        assert_eq!(stats_when(Locale::En, 1, 8), "Monday 8am");
+        assert_eq!(stats_when(Locale::En, 4, 21), "Thursday 9pm");
+        assert_eq!(stats_when(Locale::Pl, 0, 0), "Niedziela 0:00");
+        assert_eq!(stats_hour(Locale::En, 0), "12am");
+        assert_eq!(stats_hour(Locale::En, 12), "12pm");
+        assert_eq!(stats_play_core(Locale::En, 10), "Play these 10");
+        assert_eq!(stats_play_core(Locale::En, 250), "Play the top 100");
+        assert_eq!(
+            stats_since(Locale::En, "2026-11-26T09:34:33.746Z").as_deref(),
+            Some("Since November 2026")
+        );
+        assert_eq!(stats_since(Locale::En, "garbage"), None);
+        assert_eq!(
+            stats_never_played(Locale::En, 887),
+            "887 tracks never played"
+        );
+        assert_eq!(
+            stats_never_played(Locale::Pl, 887),
+            "887 utworów nigdy nieodtworzonych"
+        );
+        assert_eq!(
+            stats_decades_line(Locale::En, 2000, Some(1990)),
+            "Most albums: 00s · least played: 90s"
+        );
+        assert_eq!(
+            stats_podcast_lines(Locale::En, 1, 0, 49),
+            ["1 subscription", "49 unplayed episodes"]
+        );
+        assert!(stats_podcast_lines(Locale::En, 0, 0, 0).is_empty());
     }
 }
