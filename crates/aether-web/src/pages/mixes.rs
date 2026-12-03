@@ -296,7 +296,7 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
                         <p class="text-xs font-medium text-[var(--text-primary)] mb-1">{ctx.prefs.text(Msg::MixEyebrow)}</p>
                         <h1 class="text-2xl md:text-4xl lg:text-5xl font-bold text-white leading-tight line-clamp-2 mb-2">{name}</h1>
                         {description}
-                        <div class="flex items-center gap-1 text-sm text-[var(--text-secondary)]">
+                        <div class="flex items-center text-sm text-[var(--text-secondary)]">
                             <span>{songs}</span>
                             {total}
                         </div>
