@@ -13,6 +13,110 @@ pub const ROLE_USER: &str = "user";
 /// cannot sign in.
 pub const MAX_USERNAME_CHARS: usize = 50;
 
+/// A username's fold key (D-390): lower case (Unicode, not the database's locale), then
+/// compatibility decomposition with every combining mark dropped, then NFC. Every spelling that
+/// reads as the same name (`Ivy`, `ＩＶＹ`, `i̇vy`) gets one key, and the key alone decides
+/// whether a name is taken and which account a sign-in names.
+pub fn username_key(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    use unicode_normalization::char::is_combining_mark;
+    name.trim()
+        .to_lowercase()
+        .nfkd()
+        .filter(|c| !is_combining_mark(*c))
+        .nfc()
+        .collect()
+}
+
+/// Whether `name` (trimmed) may be given to a new account (D-390): 1 to
+/// [`MAX_USERNAME_CHARS`] characters, each a digit, `.`, `_`, `-` or a Latin letter (A–Z and
+/// the accented Latin letters U+00C0–U+024F, so `Michał` or `Zoë` work), written in NFC.
+/// Other scripts are refused so a name cannot be spelled to look like another; existing names
+/// keep working.
+pub fn check_new_username(name: &str) -> Result<(), &'static str> {
+    use unicode_normalization::UnicodeNormalization;
+    let name = name.trim();
+    let count = name.chars().count();
+    if count == 0 || count > MAX_USERNAME_CHARS {
+        return Err("Username must be 1 to 50 characters");
+    }
+    let latin = |c: char| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, '.' | '_' | '-')
+            || (('\u{00C0}'..='\u{024F}').contains(&c) && c.is_alphabetic())
+    };
+    if !name.chars().all(latin) || name.nfc().ne(name.chars()) {
+        return Err("Username may only use letters, digits, '.', '_' and '-'");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn look_alike_spellings_share_one_key() {
+        assert_eq!(username_key("Ivy"), "ivy");
+        assert_eq!(username_key(" ＩＶＹ "), "ivy");
+        assert_eq!(username_key("i\u{307}vy"), "ivy");
+        assert_eq!(username_key("\u{130}vy"), "ivy");
+        assert_eq!(username_key("Zoë"), username_key("zoe\u{308}"));
+        assert_eq!(username_key("Michał"), "michał");
+        assert_ne!(username_key("anna"), username_key("ana"));
+    }
+
+    #[test]
+    fn new_names_are_latin_letters_digits_and_three_marks() {
+        for ok in ["ana", "Michał", "Zoë", "dj.k-9_x", "A"] {
+            assert_eq!(check_new_username(ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            "",
+            "a b",
+            "аna",
+            "ivy\u{307}",
+            "zoe\u{308}",
+            "x@y",
+            "名前",
+            &"a".repeat(51),
+        ] {
+            assert!(check_new_username(bad).is_err(), "{bad:?}");
+        }
+    }
+}
+
+/// Fills [`username_key`] for accounts made before it existed. A key another account already
+/// holds is left empty and logged: that account is still found by its exact name.
+pub async fn backfill_username_keys(pool: &PgPool) -> sqlx::Result<u64> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, username FROM users WHERE username_key IS NULL ORDER BY created_at, id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut filled = 0;
+    for (id, name) in rows {
+        let done = sqlx::query(
+            "UPDATE users SET username_key = $2
+             WHERE id = $1 AND username_key IS NULL
+               AND NOT EXISTS (SELECT 1 FROM users WHERE username_key = $2)",
+        )
+        .bind(id)
+        .bind(username_key(&name))
+        .execute(pool)
+        .await;
+        match done {
+            Ok(d) if d.rows_affected() == 1 => filled += 1,
+            Ok(_) => tracing::warn!(user = %id, "another account already has this username's key"),
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+                tracing::warn!(user = %id, "another account already has this username's key")
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(filled)
+}
+
 /// Advisory lock key that serialises registrations ("kima" in ASCII, then 1).
 const REGISTRATION_LOCK: i64 = 0x6b69_6d61_0000_0001;
 
@@ -70,8 +174,10 @@ pub async fn register(
             return Ok(Registration::Closed);
         }
         let taken = sqlx::query_scalar!(
-            r#"SELECT EXISTS (SELECT 1 FROM users WHERE lower(username) = lower($1)) AS "taken!""#,
-            username
+            r#"SELECT EXISTS (SELECT 1 FROM users
+                 WHERE username_key = $2 OR lower(username) = lower($1)) AS "taken!""#,
+            username,
+            username_key(username)
         )
         .fetch_one(&mut *tx)
         .await?;
@@ -83,13 +189,14 @@ pub async fn register(
     let role = if existing == 0 { ROLE_ADMIN } else { ROLE_USER };
     let user = sqlx::query_as!(
         User,
-        r#"INSERT INTO users (id, username, password_hash, role)
-           VALUES ($1, $2, $3, $4)
+        r#"INSERT INTO users (id, username, password_hash, role, username_key)
+           VALUES ($1, $2, $3, $4, $5)
            RETURNING id, username, password_hash, role, onboarding_complete, token_version, created_at"#,
         id,
         username,
         password_hash,
-        role
+        role,
+        username_key(username)
     )
     .fetch_one(&mut *tx)
     .await?;
@@ -101,8 +208,9 @@ pub async fn find_by_username(pool: &PgPool, username: &str) -> sqlx::Result<Opt
     sqlx::query_as!(
         User,
         r#"SELECT id, username, password_hash, role, onboarding_complete, token_version, created_at
-           FROM users WHERE lower(username) = lower($1)"#,
-        username
+           FROM users WHERE id = user_named($1, $2)"#,
+        username,
+        username_key(username)
     )
     .fetch_optional(pool)
     .await
@@ -112,7 +220,7 @@ pub async fn find_by_username(pool: &PgPool, username: &str) -> sqlx::Result<Opt
 /// present) and the account it resolves to, if any.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignInLookup {
-    /// `lower(name)` under the database's locale: the fold every lookup matches on.
+    /// [`username_key`] of the typed name: the key every lookup matches on.
     pub fold: String,
     pub user: Option<User>,
 }
@@ -122,14 +230,16 @@ pub struct SignInLookup {
 /// spelling that reaches the same account shares one budget, and an unknown name is charged
 /// exactly like a known one.
 pub async fn sign_in_lookup(pool: &PgPool, username: &str) -> sqlx::Result<SignInLookup> {
+    let fold = username_key(username);
     let row = sqlx::query!(
-        r#"SELECT lower($1::text) AS "fold!", u.id AS "id?", u.username AS "username?",
+        r#"SELECT u.id AS "id?", u.username AS "username?",
                   u.password_hash AS "password_hash?", u.role AS "role?",
                   u.onboarding_complete AS "onboarding_complete?",
                   u.token_version AS "token_version?", u.created_at AS "created_at?"
            FROM (SELECT 1) AS one
-           LEFT JOIN users u ON lower(u.username) = lower($1::text)"#,
-        username
+           LEFT JOIN users u ON u.id = user_named($1::text, $2)"#,
+        username,
+        fold
     )
     .fetch_one(pool)
     .await?;
@@ -161,10 +271,7 @@ pub async fn sign_in_lookup(pool: &PgPool, username: &str) -> sqlx::Result<SignI
         }),
         _ => None,
     };
-    Ok(SignInLookup {
-        fold: row.fold,
-        user,
-    })
+    Ok(SignInLookup { fold, user })
 }
 
 pub async fn find_by_id(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<User>> {
@@ -276,17 +383,19 @@ pub async fn create_by_admin(
     password_hash: &str,
     role: &str,
 ) -> sqlx::Result<Result<User, Taken>> {
-    // The unique index on lower(username) arbitrates races; no conflict target means any counts.
+    // The unique indexes on lower(username) and username_key arbitrate races; no conflict
+    // target means any counts.
     let user = sqlx::query_as!(
         User,
-        r#"INSERT INTO users (id, username, password_hash, role, onboarding_complete)
-           VALUES ($1, $2, $3, $4, true)
+        r#"INSERT INTO users (id, username, password_hash, role, onboarding_complete, username_key)
+           VALUES ($1, $2, $3, $4, true, $5)
            ON CONFLICT DO NOTHING
            RETURNING id, username, password_hash, role, onboarding_complete, token_version, created_at"#,
         id,
         username,
         password_hash,
-        role
+        role,
+        username_key(username)
     )
     .fetch_optional(pool)
     .await?;

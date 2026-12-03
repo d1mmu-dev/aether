@@ -96,9 +96,8 @@ async fn login(
         .check(ip, &username, now)
         .map_err(rate_limited)?;
 
-    // The database folds case its own way (`lower()` under its locale), Rust another. Also
-    // count the attempt on the key of the database's fold of the typed name: every spelling that
-    // reaches an account shares that fold, so none gets a separate budget. The fold comes from
+    // Also count the attempt on the typed name's username key (D-390): every spelling that
+    // reaches an account shares that key, so none gets a separate budget. The key comes from
     // the typed name alone, charged whether or not the account exists, so the limiter's answers
     // reveal nothing about existence (spec §5.7). The attempts are counted as failures now
     // (parallel or abandoned requests cannot dodge the backoff) and cleared only on success;
@@ -356,6 +355,7 @@ async fn create_user(
             "Username must be at most {MAX_USERNAME_CHARS} characters"
         )));
     }
+    users::check_new_username(&username).map_err(|e| ApiError::BadRequest(e.into()))?;
     if body.password.chars().count() < 6 {
         return Err(ApiError::BadRequest(
             "Password must be at least 6 characters".into(),

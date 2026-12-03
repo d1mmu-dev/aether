@@ -231,3 +231,55 @@ async fn set_role_unless_last_admin_refuses_last_admin(pool: PgPool) {
         RoleChange::NotFound
     );
 }
+
+/// D-390: the Rust username key decides, so look-alike spellings cannot both exist.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn look_alike_names_cannot_coexist(pool: PgPool) {
+    assert!(matches!(
+        register(&pool, "ivy").await,
+        Registration::Created(_)
+    ));
+    open_registration(&pool).await;
+    assert!(matches!(
+        register(&pool, "\u{130}vy").await,
+        Registration::UsernameTaken
+    ));
+    let taken = users::create_by_admin(&pool, Uuid::now_v7(), "i\u{307}vy", "h", ROLE_USER)
+        .await
+        .unwrap();
+    assert!(taken.is_err());
+    let found = users::find_by_username(&pool, "ＩＶＹ")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.username, "ivy");
+    assert_eq!(
+        users::sign_in_lookup(&pool, "İvy").await.unwrap().fold,
+        "ivy"
+    );
+}
+
+/// Accounts made before the key are filled at start; one whose key is taken stays findable by name.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn older_accounts_get_their_key_and_a_clash_stays_findable(pool: PgPool) {
+    for name in ["Zoë", "zoe\u{308}"] {
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, role) VALUES ($1, $2, 'h', 'user')",
+        )
+        .bind(Uuid::now_v7())
+        .bind(name)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    assert_eq!(users::backfill_username_keys(&pool).await.unwrap(), 1);
+    let keys: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT username_key FROM users ORDER BY created_at, id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(keys, [Some("zoe".to_owned()), None]);
+    let clash = users::find_by_username(&pool, "zoe\u{308}").await.unwrap();
+    assert_eq!(clash.map(|u| u.username).as_deref(), Some("zoe\u{308}"));
+    assert_eq!(users::backfill_username_keys(&pool).await.unwrap(), 0);
+}

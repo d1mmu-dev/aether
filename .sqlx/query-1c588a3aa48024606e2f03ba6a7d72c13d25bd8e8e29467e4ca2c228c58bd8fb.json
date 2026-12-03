@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO users (id, username, password_hash, role)\n           VALUES ($1, $2, $3, $4)\n           RETURNING id, username, password_hash, role, onboarding_complete, token_version, created_at",
+  "query": "SELECT id, username, password_hash, role, onboarding_complete, token_version, created_at\n           FROM users WHERE id = user_named($1, $2)",
   "describe": {
     "columns": [
       {
@@ -41,8 +41,6 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Text",
         "Text",
         "Text"
       ]
@@ -57,5 +55,5 @@
       false
     ]
   },
-  "hash": "f84d78ab8e3dd6f8285ba650cb24fd8b685f0e8d04636e99e4b0d0059a400811"
+  "hash": "1c588a3aa48024606e2f03ba6a7d72c13d25bd8e8e29467e4ca2c228c58bd8fb"
 }

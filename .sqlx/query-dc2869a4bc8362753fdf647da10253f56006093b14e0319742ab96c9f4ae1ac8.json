@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT u.id, u.username, u.password_hash, u.role, u.onboarding_complete,\n                  u.token_version, u.created_at,\n                  k.id AS \"key_id?\", k.profile_id AS \"profile_id?\", pr.kind AS \"profile_kind?\",\n                  k.secret_enc AS \"secret_enc?\"\n           FROM users u\n           LEFT JOIN (api_keys k JOIN profiles pr ON pr.id = k.profile_id) ON pr.user_id = u.id\n           WHERE lower(u.username) = lower($1)\n           ORDER BY k.created_at ASC, k.id ASC\n           LIMIT $2",
+  "query": "SELECT u.id, u.username, u.password_hash, u.role, u.onboarding_complete,\n                  u.token_version, u.created_at,\n                  k.id AS \"key_id?\", k.profile_id AS \"profile_id?\", pr.kind AS \"profile_kind?\",\n                  k.secret_enc AS \"secret_enc?\"\n           FROM users u\n           LEFT JOIN (api_keys k JOIN profiles pr ON pr.id = k.profile_id) ON pr.user_id = u.id\n           WHERE u.id = user_named($1, $3)\n           ORDER BY k.created_at ASC, k.id ASC\n           LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -62,7 +62,8 @@
     "parameters": {
       "Left": [
         "Text",
-        "Int8"
+        "Int8",
+        "Text"
       ]
     },
     "nullable": [
@@ -79,5 +80,5 @@
       false
     ]
   },
-  "hash": "c1d3d6173e0a0ec82d25013755bb992259e31ff7409b71e57a1e4938d2e2ad17"
+  "hash": "dc2869a4bc8362753fdf647da10253f56006093b14e0319742ab96c9f4ae1ac8"
 }

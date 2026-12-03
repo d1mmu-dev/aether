@@ -178,10 +178,17 @@ async fn upgrade_from_0066_keeps_rows_and_serves_existing_profiles(pool: PgPool)
 
     aether_db::MIGRATOR.run(&pool).await.unwrap();
 
-    let after: Vec<Value> = futures::future::join_all(
+    let mut after: Vec<Value> = futures::future::join_all(
         ["users", "profiles", "jobs", "settings_kv"].map(|t| rows(&pool, t)),
     )
     .await;
+    // 0073 adds `users.username_key`, left empty until the server fills it (D-390).
+    for user in after[0].as_array_mut().unwrap() {
+        assert_eq!(
+            user.as_object_mut().unwrap().remove("username_key"),
+            Some(Value::Null)
+        );
+    }
     assert_eq!(after, before, "0067 changes no existing row");
     let id = created(&pool, &request(a, "Music/A/B/01.flac", "A/B/01.flac")).await;
     assert_eq!(state(&pool, id).await, Some(State::Requested));

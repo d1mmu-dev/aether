@@ -709,15 +709,22 @@ async fn create_user_enc_password_and_duplicate_0(pool: PgPool) {
     assert!(s.find("erin").await.is_none());
 }
 
-/// Self is decided by user id after the database lookup, never by comparing names in Rust. Rust
-/// lowercases `İ` (U+0130) to `i` + U+0307, the database (en_US) to plain `i`. So `İvy` folds to
-/// the caller `i̇vy` in Rust, but the database resolves it to another user, `ivy`.
+/// Self is decided by user id after the database lookup, never by comparing names in Rust. New
+/// look-alike names cannot coexist (D-390), but an account older than the username key can:
+/// here the caller `i̇vy` predates it and could not get the key `ivy` the victim holds. Rust
+/// lowercases `İvy` (U+0130) to the caller's name, while the lookup resolves it to the victim.
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn self_check_uses_the_resolved_user_not_name_folding(pool: PgPool) {
     let s = Setup::new(pool).await;
     let caller_name = "i\u{307}vy";
-    user(&s.state, caller_name, "callerpass1", ROLE_USER).await;
     let victim = user(&s.state, "ivy", "victimpass1", ROLE_USER).await;
+    let caller = user(&s.state, "caller", "callerpass1", ROLE_USER).await;
+    sqlx::query("UPDATE users SET username = $2, username_key = NULL WHERE id = $1")
+        .bind(caller.id)
+        .bind(caller_name)
+        .execute(&s.state.pool)
+        .await
+        .unwrap();
     let probe = "\u{130}vy";
     assert_eq!(probe.to_lowercase(), caller_name.to_lowercase());
     assert_eq!(

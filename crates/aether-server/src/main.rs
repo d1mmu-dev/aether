@@ -65,6 +65,9 @@ async fn main() -> anyhow::Result<()> {
         .run(&pool)
         .await
         .context("running migrations")?;
+    aether_db::users::backfill_username_keys(&pool)
+        .await
+        .context("filling username keys")?;
 
     let library_root = aether_library::scan::effective_root(&pool, &config.music_path)
         .await

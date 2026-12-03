@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO users (id, username, password_hash, role, onboarding_complete)\n           VALUES ($1, $2, $3, $4, true)\n           ON CONFLICT DO NOTHING\n           RETURNING id, username, password_hash, role, onboarding_complete, token_version, created_at",
+  "query": "INSERT INTO users (id, username, password_hash, role, onboarding_complete, username_key)\n           VALUES ($1, $2, $3, $4, true, $5)\n           ON CONFLICT DO NOTHING\n           RETURNING id, username, password_hash, role, onboarding_complete, token_version, created_at",
   "describe": {
     "columns": [
       {
@@ -44,6 +44,7 @@
         "Uuid",
         "Text",
         "Text",
+        "Text",
         "Text"
       ]
     },
@@ -57,5 +58,5 @@
       false
     ]
   },
-  "hash": "322b796e879500e284bf6b106bd5978566f43b6cc747bbfb1a68d9c0090fbd5c"
+  "hash": "740079ba05e31b999730efa8b22a2597ce3ad09b92f9a12f0630168665bee221"
 }
