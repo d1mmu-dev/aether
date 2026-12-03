@@ -61,53 +61,76 @@ struct Queued {
 }
 
 /// What a page hands the dialog.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub kind: Kind,
     pub id: String,
     pub title: String,
 }
 
+/// The item a list's trash button picked; the list draws one [`dialog_host`] for it outside its rows (a row
+/// animates with a transform, which would trap a fixed dialog inside the row).
+pub type Picked = Value<Option<Rc<Item>>>;
+
 /// The trash button (nothing unless `allowed`: an administrator, [`crate::metadata_editor::can_edit`], asked
-/// once per page) and its dialog. `class`: the button's look.
+/// once per page) with its own dialog. `class`: the button's look.
 pub fn button(ctx: &Ctx, allowed: &Computed<bool>, item: Item, class: &'static str) -> DomNode {
+    let picked: Picked = Value::new(None);
+    let trash = trigger(ctx, allowed, &picked, item, class);
+    dom! {
+        <div class="contents">
+            {trash}
+            {dialog_host(ctx, &picked)}
+        </div>
+    }
+}
+
+/// Only the trash button: it puts `item` into `picked`.
+pub fn trigger(
+    ctx: &Ctx,
+    allowed: &Computed<bool>,
+    picked: &Picked,
+    item: Item,
+    class: &'static str,
+) -> DomNode {
     let item = Rc::new(item);
-    allowed.render_value(bind!(ctx, item, |allowed: bool| {
+    allowed.render_value(bind!(ctx, item, picked, |allowed: bool| {
         if !allowed {
             return dom! { <span class="hidden" /> };
         }
-        let open = Value::new(false);
-        let show = bind!(open, |_| open.set(true));
+        let show = bind!(picked, item, |_| picked.set(Some(item.clone())));
         let label = ctx.prefs.text(match item.kind {
             Kind::Track => Msg::DeleteTrackTitle,
             Kind::Album => Msg::DeleteAlbumTitle,
             Kind::Artist => Msg::DeleteArtistTitle,
         });
-        let dialog = open.render_value(bind!(ctx, item, open, |shown: bool| {
-            if shown { dialog(&ctx, &item, open.clone()) } else { dom! { <span class="hidden" /> } }
-        }));
         dom! {
-            <div class="contents">
-                <button type="button" data-testid="library-delete" title={label.clone()} aria-label={label} on_click={show} class={class}>
-                    {icon("trash-2", "w-5 h-5")}
-                </button>
-                {dialog}
-            </div>
+            <button type="button" data-testid="library-delete" title={label.clone()} aria-label={label} on_click={show} class={class}>
+                {icon("trash-2", "w-5 h-5")}
+            </button>
         }
+    }))
+}
+
+/// The dialog for whatever `picked` holds.
+pub fn dialog_host(ctx: &Ctx, picked: &Picked) -> DomNode {
+    picked.render_value(bind!(ctx, picked, |item: Option<Rc<Item>>| match item {
+        Some(item) => dialog(&ctx, &item, picked.clone()),
+        None => dom! { <span class="hidden" /> },
     }))
 }
 
 /// The look of the trash button beside the album/artist title (as the pencil).
 pub const HERO_BUTTON: &str = "h-11 w-11 rounded-full hover:bg-danger/10 flex items-center justify-center text-[var(--text-secondary)] hover:text-danger-light transition-all";
 
-fn dialog(ctx: &Ctx, item: &Rc<Item>, open: Value<bool>) -> DomNode {
+fn dialog(ctx: &Ctx, item: &Rc<Item>, open: Picked) -> DomNode {
     let t = |m: Msg| ctx.prefs.text(m);
     let delete_files = Value::new(false);
     let busy = Value::new(false);
     let error: Value<Option<UiError>> = Value::new(None);
     let close = bind!(open, busy, |_| {
         if !transaction(|c| busy.get(c)) {
-            open.set(false);
+            open.set(None);
         }
     });
     let toggle = bind!(delete_files, |_| delete_files.change(|v| *v = !*v));
@@ -123,7 +146,7 @@ fn dialog(ctx: &Ctx, item: &Rc<Item>, open: Value<bool>) -> DomNode {
             busy.set(false);
             match outcome {
                 Ok(done) => {
-                    open.set(false);
+                    open.set(None);
                     let l = ctx.prefs.current();
                     ctx.notify(if done {
                         i18n::deleted_item(l, &item.title)
@@ -181,7 +204,7 @@ fn dialog(ctx: &Ctx, item: &Rc<Item>, open: Value<bool>) -> DomNode {
     };
     let escape = bind!(open, busy, |e: KeyDownEvent| {
         if e.key == "Escape" && !transaction(|c| busy.get(c)) {
-            open.set(false);
+            open.set(None);
             return true;
         }
         false

@@ -298,6 +298,7 @@ pub fn library_rows_with(
 ) -> DomNode {
     let grid = row_grid(album_column);
     let admin = deletable.then(|| crate::metadata_editor::can_edit(ctx));
+    let picked: crate::library_delete::Picked = vertigo::Value::new(None);
     let tracks = Rc::new(tracks);
     let rows: Vec<DomNode> = tracks
         .iter()
@@ -348,9 +349,10 @@ pub fn library_rows_with(
             let queue = queue_button(ctx, t, ROW_ACTION);
             let add = add_to_playlist(ctx, t.id.to_string(), ROW_ACTION);
             let trash = if let Some(admin) = &admin {
-                crate::library_delete::button(
+                crate::library_delete::trigger(
                     ctx,
                     admin,
+                    &picked,
                     crate::library_delete::Item {
                         kind: crate::library_delete::Kind::Track,
                         id: t.id.to_string(),
@@ -414,6 +416,7 @@ pub fn library_rows_with(
                 <div class="w-[140px] text-right pr-2 text-xs font-semibold text-[var(--text-muted)]">{ctx.prefs.text(Msg::ColumnDuration)}</div>
             </div>
             <div class="space-y-1">{..with_headers(rows, headers)}</div>
+            {crate::library_delete::dialog_host(ctx, &picked)}
         </div>
     }
 }
