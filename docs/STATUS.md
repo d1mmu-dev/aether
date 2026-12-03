@@ -1,6 +1,6 @@
 # Aether — stan prac
 
-M12 (nastroje): własne głowice nastrojów z opisów tekstowych przez model tekstowy CLAP, bez pliku i bez danych treningowych (D-386). Na dev 906 utworów ma nastroje; włączyły się legenda nastrojów w Klimacie, 14 stacji nastroju w Radiu i miksy nastrojów. Zdalny serwer ML i połączenie z LLM — po 1.0 (decyzja właściciela 2026-12-03). Dalej: polskie nazwy stacji i miksów, potem widoki nastrojów odłożone w M10.
+M12 (nastroje): własne głowice nastrojów z opisów tekstowych przez model tekstowy CLAP, bez pliku i bez danych treningowych (D-386). Na dev 906 utworów ma nastroje; włączyły się legenda nastrojów w Klimacie, 14 stacji nastroju w Radiu i miksy nastrojów. Zdalny serwer ML i połączenie z LLM — po 1.0 (decyzja właściciela 2026-12-03). Polskie nazwy miksów i stacji nastroju, pasek nastrojów w Kolekcji, kropki nastroju na kartach albumów i wykonawców oraz w odtwarzaczu (D-387): przeglądarka 11/11.
 
 S18 (odbiór M10): każda strona bez błędów konsoli i odpowiedzi 4xx/5xx (komputer i telefon, profil główny i dziecięcy), test e2e 102/102, porównanie wyglądu z kima-hub, `cargo clippy --all` czysty. Otwarte: hosted CI (wymaga push) i decyzje właściciela.
 
