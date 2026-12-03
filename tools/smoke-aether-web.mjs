@@ -111,12 +111,6 @@ try {
   }
   ws.close();
 }
-// Known and documented (D-043): an album without any picture still names its cover URL and the server answers 404,
-// which the page shows as the placeholder. Reported, not failed.
-const known = (i) => /\/api\/library\/cover-art\/[0-9a-f-]+\?/.test(i.text) && /404/.test(i.text);
-const knownCount = issues.filter(known).length;
-issues.splice(0, issues.length, ...issues.filter((i) => !known(i)));
-if (knownCount) console.log(`${knownCount} known cover-art 404s (albums without a picture, D-043)`);
 if (OUT) { fs.mkdirSync(OUT, { recursive: true }); fs.writeFileSync(path.join(OUT, 'smoke.json'), JSON.stringify({ visited, issues }, null, 1)); }
 const grouped = {};
 for (const i of issues) { const k = `${i.kind} | ${i.text.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>').slice(0, 160)}`; (grouped[k] ||= []).push(i.page); }
