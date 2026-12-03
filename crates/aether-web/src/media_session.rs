@@ -127,15 +127,17 @@ pub fn handlers_script() -> String {
 }
 
 /// Runs a script from this module in the page (nothing during SSR or native tests, or for an empty one).
+/// `fetch`, not `exec`: a script ending in an assignment (`playbackState = "paused"`) makes `eval`
+/// return that string, and `exec` panics on any value but null ("Expected null, got string").
 pub fn run(script: String) {
     if script.is_empty() || !vertigo::get_driver().is_browser() {
         return;
     }
-    vertigo::get_driver()
+    let _ = vertigo::get_driver()
         .dom_access()
         .root("window")
         .call("eval", vec![vertigo::JsJson::String(script)])
-        .exec();
+        .fetch();
 }
 
 /// A media-session action as the player applies it.
