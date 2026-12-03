@@ -9,8 +9,9 @@
 //! the server boots.
 //!
 //! Rights (owner decision Q3, 2026-11-05): `feelProbe.json` is CC BY-NC and the mood heads' training-data licences
-//! are unchecked, so neither is in Git. The feel probe is pinned (provisioned privately, D-194); the mood heads stay
-//! unpinned (`None`) and therefore unavailable until their licences are cleared.
+//! are unchecked, so neither is in Git. The feel probe is pinned (provisioned privately, D-194); upstream's mood
+//! heads stay unpinned (`None`) and are never read. Since M12 (D-386) the moods come from Aether's own heads, built
+//! from text by [`text_heads`] when no pinned file supplies them.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -175,9 +176,52 @@ fn assets_now(ctx: &IdentCtx) -> Arc<VibeAssets> {
         return loaded.clone();
     }
     let dir: Option<PathBuf> = ctx.config.vibe.asset_dir.clone();
-    let loaded = Arc::new(load(dir.as_deref(), &VibePins::compiled()));
+    let mut loaded = load(dir.as_deref(), &VibePins::compiled());
+    if loaded.heads.is_none() {
+        let heads = text_heads(ctx);
+        loaded.report.capabilities.insert(
+            Capability::VibeMoodHeads,
+            match &heads {
+                Ok(_) => CapabilityStatus::Available,
+                Err(f) => CapabilityStatus::Unavailable {
+                    errors: vec![f.clone()],
+                },
+            },
+        );
+        loaded.heads = heads.ok().map(Arc::new);
+    }
+    let loaded = Arc::new(loaded);
     *slot = Some(loaded.clone());
     loaded
+}
+
+/// Aether's own mood heads (M12, D-386): the descriptions in [`aether_vibe::text_moods::PROMPTS`]
+/// through the CLAP music text model, behind the same model check as the zero-shot readings. Blocking
+/// (the text model runs here once per process); a failure leaves moods off until the next start.
+fn text_heads(ctx: &IdentCtx) -> Result<MoodHeads, ArtifactFailure> {
+    use super::embedding::{NativeTextEmbedder, TextEmbedder};
+    use aether_vibe::text_moods;
+    const ID: &str = "vibe-text-moods";
+    if ctx.config.embedding.disabled {
+        return Err(failure(ID, FailureCategory::Missing, "CLAP is disabled"));
+    }
+    let identity = NativeTextEmbedder.readings_identity().ok_or_else(|| {
+        failure(
+            ID,
+            FailureCategory::ConsumerLoadFailed,
+            "the music text model does not match the sound model",
+        )
+    })?;
+    let mut vectors = Vec::with_capacity(text_moods::PROMPT_COUNT);
+    for (_, prompts) in text_moods::PROMPTS {
+        for text in prompts {
+            let v = super::embedding::embed_text_blocking(ctx, text)
+                .map_err(|e| failure(ID, FailureCategory::ConsumerLoadFailed, format!("{e:?}")))?;
+            vectors.push(v);
+        }
+    }
+    text_moods::heads(&vectors, &identity.text_sha256, identity.sound.model_id)
+        .map_err(|e| failure(ID, FailureCategory::ConsumerLoadFailed, e.0))
 }
 
 /// Whether the compiled native audio encoder produces the matching vector space

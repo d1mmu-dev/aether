@@ -420,7 +420,7 @@ fn finish_text_vector(
         .map_err(|e| TextEmbeddingError::Invalid(e.to_string()))
 }
 
-fn embed_text_blocking(
+pub(crate) fn embed_text_blocking(
     ctx: &IdentCtx,
     text: &str,
 ) -> Result<[f32; aether_ml::clap::CLAP_EMBEDDING_DIM], TextEmbeddingError> {
