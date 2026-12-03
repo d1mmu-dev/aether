@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Aplikacja do zainstalowania (S14a): ikona strony, manifest, ikony ekranu głównego, service worker trzymający okładki w pamięci i strona „You're offline” bez sieci.
+
 Nagłówki albumu i wykonawcy (S11d): rozmyta okładka w tle i odcień z jej kolorów, znacznik „Edytowano” i ołówek przy tytule. S11 zamknięte.
 
 Decyzja właściciela 2026-12-02: tryb TV (nawigacja pilotem) przesunięty na sam koniec, po audiobookach (M6b). Ikona strony i pamięć podręczna okładek zostają w M10.
