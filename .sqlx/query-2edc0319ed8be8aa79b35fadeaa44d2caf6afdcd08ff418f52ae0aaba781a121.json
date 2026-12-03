@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.path FROM tracks t JOIN albums al ON al.id = t.album_id\n         WHERE t.id = $1 OR t.album_id = $2 OR al.artist_id = $3 ORDER BY t.path",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "path",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2edc0319ed8be8aa79b35fadeaa44d2caf6afdcd08ff418f52ae0aaba781a121"
+}

@@ -18,7 +18,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/library/tracks", get(list))
         .route("/library/tracks/shuffle", get(shuffle))
-        .route("/library/tracks/{id}", get(detail))
+        .route(
+            "/library/tracks/{id}",
+            get(detail).delete(super::delete::track),
+        )
 }
 
 #[derive(Deserialize)]

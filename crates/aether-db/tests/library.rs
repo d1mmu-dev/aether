@@ -1354,3 +1354,151 @@ async fn hand_over_keeps_profiles_apart(pool: PgPool) {
         vec![(kid, flac, 0)]
     );
 }
+
+fn at(artist: &str, album: &str, n: i32, title: &str, path: &str) -> ResolvedTrack {
+    let mut t = track(artist, album, None, title, path);
+    t.track_no = n;
+    t
+}
+
+async fn album_of(pool: &PgPool, t: uuid::Uuid) -> uuid::Uuid {
+    sqlx::query_scalar("SELECT album_id FROM tracks WHERE id = $1")
+        .bind(t)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn exclusions(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar("SELECT path FROM library_exclusions ORDER BY path")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// D-382: an album delete takes its songs only, closes playlist gaps and logs them.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn deleting_an_album_takes_its_songs_and_keeps_plays(pool: PgPool) {
+    let u = user(&pool, "u").await;
+    let a1 = upsert(&pool, &at("A", "X", 1, "One", "A/X/1")).await;
+    let a2 = upsert(&pool, &at("A", "X", 2, "Two", "A/X/2")).await;
+    let other = upsert(&pool, &at("A", "Y", 1, "Other", "A/Y/1")).await;
+    play(&pool, u, a1, true).await;
+    let list = playlist(&pool, u, &[a1, other, a2]).await;
+    let album = album_of(&pool, a1).await;
+
+    assert_eq!(
+        library::target_paths(&pool, library::Target::Album(album))
+            .await
+            .unwrap(),
+        vec!["A/X/1", "A/X/2"]
+    );
+    let r = library::delete(&pool, library::Target::Album(album), false, None)
+        .await
+        .unwrap();
+    assert_eq!(r.tracks, 2);
+    let mut paths = r.paths.clone();
+    paths.sort();
+    assert_eq!(paths, vec!["A/X/1", "A/X/2"]);
+    assert_eq!(r.playlists, vec![(ProfileId::new(u), list)]);
+    assert_eq!(count(&pool, "tracks").await, 1);
+    // As for a retired song (D-161): with no copy to take them, its plays go with it.
+    assert_eq!(count(&pool, "plays").await, 0);
+    assert_eq!(count_for(&pool, "playlist_items", other).await, 1);
+    let sorts: Vec<i32> =
+        sqlx::query_scalar("SELECT sort FROM playlist_items WHERE playlist_id = $1")
+            .bind(list)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(sorts, vec![0]);
+    let reasons: Vec<String> = log_rows(&pool).await.into_iter().map(|r| r.4).collect();
+    assert_eq!(reasons, vec!["deleted", "deleted"]);
+    assert!(exclusions(&pool).await.is_empty());
+    let pruned = library::prune_empty(&pool).await.unwrap();
+    assert_eq!(pruned.albums, vec![album]);
+    assert!(
+        pruned.artists.is_empty(),
+        "the artist still has another album"
+    );
+}
+
+/// Kept files are excluded from scans and logged as such; an artist delete takes every album.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn deleting_an_artist_keeping_files_excludes_their_paths(pool: PgPool) {
+    let a = upsert(&pool, &at("A", "X", 1, "One", "A/X/1")).await;
+    upsert(&pool, &at("A", "Y", 1, "Two", "A/Y/1")).await;
+    let b = upsert(&pool, &at("B", "Z", 1, "Three", "B/Z/1")).await;
+    let artist: uuid::Uuid = sqlx::query_scalar("SELECT artist_id FROM albums WHERE id = $1")
+        .bind(album_of(&pool, a).await)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(
+        library::target_exists(&pool, library::Target::Artist(artist))
+            .await
+            .unwrap()
+    );
+    let r = library::delete(&pool, library::Target::Artist(artist), true, None)
+        .await
+        .unwrap();
+    assert_eq!(r.tracks, 2);
+    assert_eq!(exclusions(&pool).await, vec!["A/X/1", "A/Y/1"]);
+    assert!(
+        log_rows(&pool)
+            .await
+            .iter()
+            .all(|r| r.4 == "deleted-kept-on-disk")
+    );
+    let pruned = library::prune_empty(&pool).await.unwrap();
+    assert_eq!((pruned.albums.len(), pruned.artists), (2, vec![artist]));
+    assert!(
+        !library::target_exists(&pool, library::Target::Artist(artist))
+            .await
+            .unwrap()
+    );
+    assert!(
+        library::target_exists(&pool, library::Target::Track(b))
+            .await
+            .unwrap()
+    );
+    assert_eq!(aether_db::exclusions::paths(&pool).await.unwrap().len(), 2);
+    assert!(
+        aether_db::exclusions::contains(&pool, "A/X/1")
+            .await
+            .unwrap()
+    );
+    assert!(aether_db::exclusions::remove(&pool, "A/X/1").await.unwrap());
+    assert!(!aether_db::exclusions::remove(&pool, "A/X/1").await.unwrap());
+    assert_eq!(aether_db::exclusions::list(&pool).await.unwrap().len(), 1);
+}
+
+/// A song deleted on its own hands its history to a live copy; a copy deleted with it does not.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_deleted_song_hands_history_to_a_copy_outside_the_delete(pool: PgPool) {
+    let u = user(&pool, "u").await;
+    let first = upsert(&pool, &at("A", "X", 1, "Song", "A/X/1.flac")).await;
+    let copy = upsert(&pool, &at("A", "X", 1, "song", "A/X/1.mp3")).await;
+    play(&pool, u, first, true).await;
+    star(&pool, u, first).await;
+    let r = library::delete(&pool, library::Target::Track(first), false, None)
+        .await
+        .unwrap();
+    assert_eq!((r.tracks, r.handed_over), (1, 1));
+    assert_eq!(count_for(&pool, "plays", copy).await, 1);
+    assert_eq!(count_for(&pool, "stars", copy).await, 1);
+    assert_eq!(log_rows(&pool).await[0].4, "deleted");
+
+    // Both copies in one delete: nobody to hand to.
+    let a = upsert(&pool, &at("B", "Y", 1, "S", "B/Y/1.flac")).await;
+    upsert(&pool, &at("B", "Y", 1, "S", "B/Y/1.mp3")).await;
+    let r = library::delete(
+        &pool,
+        library::Target::Album(album_of(&pool, a).await),
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!((r.tracks, r.handed_over), (2, 0));
+}

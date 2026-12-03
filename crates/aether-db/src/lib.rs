@@ -14,6 +14,7 @@ pub mod autotag;
 pub mod bookmarks;
 pub mod browse;
 pub mod enrichment;
+pub mod exclusions;
 pub mod genres;
 pub mod http_cache;
 pub mod identity;

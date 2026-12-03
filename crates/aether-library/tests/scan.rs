@@ -4239,3 +4239,84 @@ async fn pinned_album_keeps_a_track_whose_year_disagrees(pool: PgPool) {
     assert!(guessed(&pool, b).await.year_conflict);
     assert_eq!(identity(&pool, album).await.0, "autotag");
 }
+
+async fn album_of_path(pool: &PgPool, path: &str) -> Uuid {
+    sqlx::query_scalar("SELECT album_id FROM tracks WHERE path = $1")
+        .bind(path)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// D-382: deleting an album while keeping its files keeps them out of every later scan and file
+/// event until brought back; deleting with files unlinks them and their emptied folder.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn deleted_albums_stay_out_or_lose_their_files(pool: PgPool) {
+    if !require_ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    make_audio(
+        root,
+        "A/Kept/01.flac",
+        tags("A", "Kept", "One", "2001", "1"),
+    );
+    make_audio(
+        root,
+        "A/Gone/01.flac",
+        tags("A", "Gone", "Two", "2002", "1"),
+    );
+    make_audio(
+        root,
+        "B/Stay/01.flac",
+        tags("B", "Stay", "Three", "2003", "1"),
+    );
+    let c = ctx(&pool, root);
+    scan::reconcile(&c).await.unwrap();
+    assert_eq!(count(&pool, "tracks").await, 3);
+
+    let kept = album_of_path(&pool, "A/Kept/01.flac").await;
+    let done = aether_library::delete::run(&c, aether_db::library::Target::Album(kept), true)
+        .await
+        .unwrap();
+    assert_eq!((done.tracks, done.files), (1, 0));
+    assert!(root.join("A/Kept/01.flac").exists());
+    scan::reconcile(&c).await.unwrap();
+    assert_eq!(
+        count(&pool, "tracks").await,
+        2,
+        "an excluded file is not read again"
+    );
+    bump_mtime(&root.join("A/Kept/01.flac"));
+    assert_eq!(
+        scan::update_path(&c, "A/Kept/01.flac").await.unwrap(),
+        PathOutcome::Ignored
+    );
+
+    let gone = album_of_path(&pool, "A/Gone/01.flac").await;
+    let done = aether_library::delete::run(&c, aether_db::library::Target::Album(gone), false)
+        .await
+        .unwrap();
+    assert_eq!((done.tracks, done.files), (1, 1));
+    assert!(
+        !root.join("A/Gone").exists(),
+        "the emptied album folder goes"
+    );
+    assert!(
+        root.join("A/Kept/01.flac").exists(),
+        "so the artist folder stays"
+    );
+    assert_eq!(count(&pool, "albums").await, 1);
+
+    assert!(
+        aether_db::exclusions::remove(&pool, "A/Kept/01.flac")
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        scan::update_path(&c, "A/Kept/01.flac").await.unwrap(),
+        PathOutcome::Added
+    );
+    assert_eq!(count(&pool, "tracks").await, 2);
+}

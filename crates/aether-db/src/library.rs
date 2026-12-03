@@ -635,7 +635,7 @@ pub const MASS_MISSING_FLOOR: i64 = 10;
 /// See [`MASS_MISSING_FLOOR`] (upstream `libraryReconcile.ts`: 10 % and 10).
 pub const MASS_MISSING_ABORT: f64 = 0.10;
 
-/// What [`retire_missing`] did.
+/// What [`retire_missing`] or [`delete`] did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Retired {
     /// Tracks deleted.
@@ -650,6 +650,18 @@ pub struct Retired {
     pub stood_down: bool,
     /// How many tracks had their history handed to another copy.
     pub handed_over: usize,
+    /// Library-relative paths of the deleted tracks, in id order.
+    pub paths: Vec<String>,
+}
+
+/// A track leaving the library, as logged.
+struct Gone {
+    id: Uuid,
+    album_id: Uuid,
+    path: String,
+    title: String,
+    album_title: String,
+    artist_name: String,
 }
 
 /// Deletes tracks missing for longer than `older_than` (D-040, D-161), in one transaction:
@@ -680,7 +692,8 @@ pub async fn retire_missing(
             ..Default::default()
         });
     }
-    let gone = sqlx::query!(
+    let gone = sqlx::query_as!(
+        Gone,
         r#"SELECT t.id, t.album_id, t.path, t.title, al.title AS album_title, ar.name AS artist_name
            FROM tracks t JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id
            WHERE t.missing_since IS NOT NULL
@@ -691,6 +704,136 @@ pub async fn retire_missing(
     )
     .fetch_all(&mut *tx)
     .await?;
+    let retired = retire(&mut tx, &gone, cache_dir, None).await?;
+    tx.commit().await?;
+    Ok(retired)
+}
+
+/// What [`delete`] removes: one song, an album's songs or all of an artist's songs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Track(Uuid),
+    Album(Uuid),
+    Artist(Uuid),
+}
+
+/// Deletes the target's tracks on purpose (M10 S16, D-382), in one transaction, as
+/// [`retire_missing`] retires (history to a copy outside the target, `removal_log` with reason
+/// `deleted`, playback state, playlist places). `keep_files`: the files stay on disk, so their
+/// paths are written to `library_exclusions` (reason `deleted-kept-on-disk`) for the scanner to
+/// pass over. Albums and artists left empty are for [`prune_empty`]; files for the caller.
+pub async fn delete(
+    pool: &PgPool,
+    target: Target,
+    keep_files: bool,
+    cache_dir: Option<&std::path::Path>,
+) -> sqlx::Result<Retired> {
+    let (track, album, artist) = target.split();
+    let mut tx = pool.begin().await?;
+    sqlx::query!("SET LOCAL statement_timeout = '120s'")
+        .execute(&mut *tx)
+        .await?;
+    let gone = sqlx::query_as!(
+        Gone,
+        r#"SELECT t.id, t.album_id, t.path, t.title, al.title AS album_title, ar.name AS artist_name
+           FROM tracks t JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id
+           WHERE t.id = $1 OR t.album_id = $2 OR al.artist_id = $3
+           ORDER BY t.id
+           FOR UPDATE OF t"#,
+        track,
+        album,
+        artist
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    if keep_files {
+        for g in &gone {
+            sqlx::query!(
+                "INSERT INTO library_exclusions (path, title, artist_name, album_title)
+                 VALUES ($1, $2, $3, $4) ON CONFLICT (path) DO NOTHING",
+                g.path,
+                g.title,
+                g.artist_name,
+                g.album_title
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    let reason = if keep_files {
+        "deleted-kept-on-disk"
+    } else {
+        "deleted"
+    };
+    let retired = retire(&mut tx, &gone, cache_dir, Some(reason)).await?;
+    tx.commit().await?;
+    Ok(retired)
+}
+
+/// Whether the target is in the library.
+pub async fn target_exists(pool: &PgPool, target: Target) -> sqlx::Result<bool> {
+    let found = match target {
+        Target::Track(id) => {
+            sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM tracks WHERE id = $1) AS "e!""#,
+                id
+            )
+            .fetch_one(pool)
+            .await?
+        }
+        Target::Album(id) => {
+            sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM albums WHERE id = $1) AS "e!""#,
+                id
+            )
+            .fetch_one(pool)
+            .await?
+        }
+        Target::Artist(id) => {
+            sqlx::query_scalar!(
+                r#"SELECT EXISTS (SELECT 1 FROM artists WHERE id = $1) AS "e!""#,
+                id
+            )
+            .fetch_one(pool)
+            .await?
+        }
+    };
+    Ok(found)
+}
+
+/// Library-relative paths of the target's tracks, in path order.
+pub async fn target_paths(pool: &PgPool, target: Target) -> sqlx::Result<Vec<String>> {
+    let (track, album, artist) = target.split();
+    sqlx::query_scalar!(
+        "SELECT t.path FROM tracks t JOIN albums al ON al.id = t.album_id
+         WHERE t.id = $1 OR t.album_id = $2 OR al.artist_id = $3 ORDER BY t.path",
+        track,
+        album,
+        artist
+    )
+    .fetch_all(pool)
+    .await
+}
+
+impl Target {
+    /// `(track, album, artist)` with only this target's id set, for one `OR` query.
+    fn split(self) -> (Option<Uuid>, Option<Uuid>, Option<Uuid>) {
+        match self {
+            Target::Track(id) => (Some(id), None, None),
+            Target::Album(id) => (None, Some(id), None),
+            Target::Artist(id) => (None, None, Some(id)),
+        }
+    }
+}
+
+/// The common part of [`retire_missing`] and [`delete`]. `reason`: the log reason for every
+/// track; `None` logs a handed-over track as replaced and the rest as missing.
+async fn retire(
+    tx: &mut PgConnection,
+    gone: &[Gone],
+    cache_dir: Option<&std::path::Path>,
+    reason: Option<&str>,
+) -> sqlx::Result<Retired> {
     if gone.is_empty() {
         return Ok(Retired::default());
     }
@@ -707,12 +850,13 @@ pub async fn retire_missing(
     .map(|r| (ProfileId::new(r.profile_id), r.id))
     .collect();
 
-    // Titles are compared here, not in SQL: the database lower-cases ASCII only.
+    // Titles are compared here, not in SQL: the database lower-cases ASCII only. A copy that
+    // leaves in the same delete takes nothing.
     let slots = sqlx::query!(
         r#"SELECT g.id AS gone, k.id AS kept, g.title AS gone_title, k.title AS kept_title
            FROM tracks g JOIN tracks k
              ON k.album_id = g.album_id AND k.track_no = g.track_no AND k.disc = g.disc
-            AND k.missing_since IS NULL AND k.id <> g.id
+            AND k.missing_since IS NULL AND k.id <> ALL($1)
            WHERE g.id = ANY($1) ORDER BY g.id, k.id"#,
         &ids
     )
@@ -728,7 +872,7 @@ pub async fn retire_missing(
         }
     }
     for &(from, to) in &pairs {
-        hand_over(&mut tx, from, to).await?;
+        hand_over(&mut *tx, from, to).await?;
     }
     let copy_of: std::collections::HashMap<Uuid, Uuid> = pairs.iter().copied().collect();
 
@@ -743,7 +887,7 @@ pub async fn retire_missing(
             .collect();
         files.sort();
     }
-    for g in &gone {
+    for g in gone {
         let prefix = format!("{}-", g.id);
         let mine: Vec<std::path::PathBuf> = files
             .iter()
@@ -755,11 +899,11 @@ pub async fn retire_missing(
                 .map(|p| serde_json::json!({"table": "transcodes", "path": p.to_string_lossy()}))
                 .collect::<Vec<_>>(),
         );
-        let reason = if copy_of.contains_key(&g.id) {
+        let reason = reason.unwrap_or(if copy_of.contains_key(&g.id) {
             "replaced-by-another-file"
         } else {
             "file-missing-grace"
-        };
+        });
         sqlx::query!(
             "INSERT INTO removal_log (id, file_path, title, artist_name, album_title, reason, artifacts)
              VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -798,7 +942,6 @@ pub async fn retire_missing(
     )
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
     Ok(Retired {
         tracks: gone.len(),
         albums: gone.iter().map(|g| g.album_id).collect(),
@@ -806,6 +949,7 @@ pub async fn retire_missing(
         artifacts,
         stood_down: false,
         handed_over: pairs.len(),
+        paths: gone.iter().map(|g| g.path.clone()).collect(),
     })
 }
 

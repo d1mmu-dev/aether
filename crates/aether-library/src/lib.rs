@@ -2,6 +2,7 @@
 
 pub mod artwork;
 pub mod autotag;
+pub mod delete;
 pub mod fingerprint;
 pub mod ingest;
 pub mod jobs;

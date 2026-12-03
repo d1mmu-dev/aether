@@ -48,6 +48,49 @@ pub enum LibraryJob {
         #[serde(rename = "runId")]
         run_id: Uuid,
     },
+    /// Deleting a song, album or artist (D-382).
+    Delete {
+        target: DeleteKind,
+        id: Uuid,
+        #[serde(rename = "keepFiles")]
+        keep_files: bool,
+    },
+}
+
+/// What a [`LibraryJob::Delete`] names.
+#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DeleteKind {
+    Track,
+    Album,
+    Artist,
+}
+
+impl DeleteKind {
+    pub fn target(self, id: Uuid) -> aether_db::library::Target {
+        use aether_db::library::Target;
+        match self {
+            DeleteKind::Track => Target::Track(id),
+            DeleteKind::Album => Target::Album(id),
+            DeleteKind::Artist => Target::Artist(id),
+        }
+    }
+}
+
+/// Queues a delete; the id polls like a scan's.
+pub async fn enqueue_delete(
+    pool: &PgPool,
+    kind: DeleteKind,
+    id: Uuid,
+    keep_files: bool,
+) -> sqlx::Result<Uuid> {
+    queue::enqueue(
+        pool,
+        QUEUE,
+        serde_json::json!({"kind": "delete", "target": kind, "id": id, "keepFiles": keep_files}),
+        MAX_ATTEMPTS,
+    )
+    .await
 }
 
 /// Queues a reconcile unless one is already waiting.
@@ -205,6 +248,16 @@ pub async fn run_attempt(
         LibraryJob::AutotagUndo { run_id } => {
             autotag_undo::run_job(ctx, run_id, cancel, final_attempt).await
         }
+        LibraryJob::Delete {
+            target,
+            id,
+            keep_files,
+        } => {
+            let done = crate::delete::run(ctx, target.target(id), keep_files)
+                .await
+                .map_err(|e| JobError::Retry(e.to_string()))?;
+            Ok(done.tracks > 0)
+        }
     }
 }
 
@@ -268,6 +321,20 @@ mod tests {
             LibraryJob::AutotagUndo { run_id: run }
         );
         assert!(serde_json::from_value::<LibraryJob>(json!({"kind": "autotag-apply"})).is_err());
+        assert_eq!(
+            parse(json!({"kind": "delete", "target": "album", "id": run, "keepFiles": true})),
+            LibraryJob::Delete {
+                target: DeleteKind::Album,
+                id: run,
+                keep_files: true
+            }
+        );
+        assert!(
+            serde_json::from_value::<LibraryJob>(
+                json!({"kind": "delete", "target": "album", "id": run})
+            )
+            .is_err()
+        );
         assert!(serde_json::from_value::<LibraryJob>(json!({"kind": "nope"})).is_err());
         assert!(serde_json::from_value::<LibraryJob>(json!({"kind": "path"})).is_err());
     }

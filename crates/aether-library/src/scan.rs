@@ -315,7 +315,7 @@ fn is_hidden(name: &str) -> bool {
 
 /// The file at `rel`, or any folder above it under `root`, is a symlink. The
 /// root itself may be a link; only the parts below it count. Blocking.
-pub(crate) fn symlinked(root: &Path, rel: &str) -> bool {
+pub fn symlinked(root: &Path, rel: &str) -> bool {
     let mut cur = root.to_path_buf();
     for c in Path::new(rel).components() {
         if let Component::Normal(part) = c {
@@ -936,7 +936,7 @@ async fn refresh_touched_once(pool: &PgPool, touched: &Touched) -> sqlx::Result<
 /// genres of the albums and their artists. Run after tracks go missing, come back or are purged
 /// (an album with no present track keeps none). Locks in the folder refresh's order (albums,
 /// then genres, ids sorted) and, like it, runs again once after a deadlock.
-async fn refresh_albums(pool: &PgPool, albums: HashSet<Uuid>) -> sqlx::Result<()> {
+pub(crate) async fn refresh_albums(pool: &PgPool, albums: HashSet<Uuid>) -> sqlx::Result<()> {
     if albums.is_empty() {
         return Ok(());
     }
@@ -1380,7 +1380,12 @@ async fn reconcile_with(
         .map(|t| (t.path.clone(), t))
         .collect();
     let recorded: HashSet<String> = index.keys().cloned().collect();
-    let walked = tokio::task::spawn_blocking(move || walk(&root, &recorded)).await??;
+    let mut walked = tokio::task::spawn_blocking(move || walk(&root, &recorded)).await??;
+    // Files deleted from the library but kept on disk (D-382) stay out.
+    let excluded = aether_db::exclusions::paths(&ctx.pool).await?;
+    if !excluded.is_empty() {
+        walked.files.retain(|f| !excluded.contains(&f.rel));
+    }
     let mut report = ScanReport {
         failed: walked.failed,
         skipped_links: walked.skipped_links,
@@ -1683,7 +1688,7 @@ pub async fn update_path(ctx: &LibraryCtx, rel: &str) -> Result<PathOutcome, Sca
     let Some(rel) = clean_rel(rel) else {
         return Ok(PathOutcome::Ignored);
     };
-    if !tags::is_audio(Path::new(&rel)) {
+    if !tags::is_audio(Path::new(&rel)) || aether_db::exclusions::contains(&ctx.pool, &rel).await? {
         return Ok(PathOutcome::Ignored);
     }
     let root = ctx.root.get();
@@ -1853,7 +1858,7 @@ pub async fn reread_paths(
 /// Prunes empty albums and artists, then (after the commit) deletes the cover cache of each
 /// deleted album and the stored image of each deleted artist. A file that cannot be removed is
 /// logged, not fatal: the rows are already gone.
-async fn prune_empty(ctx: &LibraryCtx) -> Result<(), ScanError> {
+pub(crate) async fn prune_empty(ctx: &LibraryCtx) -> Result<(), ScanError> {
     let pruned = library::prune_empty(&ctx.pool).await?;
     if pruned.albums.is_empty() && pruned.artists.is_empty() {
         return Ok(());
