@@ -91,6 +91,33 @@ catalogue! {
     StatsChapterOther => ("Other stats", "Inne statystyki"),
     StatsChapterRhythm => ("By hour", "Według godzin"),
     StatsOpen => ("Open stats", "Otwórz statystyki"),
+    StatsChapterCleanup => ("Play history cleanup", "Porządki w historii"),
+    FalseIntro => (
+        "Finds plays logged for tracks you skipped, recorded before version 1.10.1",
+        "Znajduje odtworzenia zapisane dla pominiętych utworów, sprzed wersji 1.10.1",
+    ),
+    FalseScan => ("Scan play history", "Przeszukaj historię"),
+    FalseScanning => ("Scanning", "Przeszukiwanie"),
+    FalseLoadFailed => ("Couldn't load play history", "Nie udało się wczytać historii"),
+    FalseActionFailed => ("Failed · nothing changed", "Nie udało się · nic nie zmieniono"),
+    FalseSkipped => ("Skipped (removable)", "Pominięte (do usunięcia)"),
+    FalseConfirmed => ("Confirmed", "Potwierdzone"),
+    FalseUnclear => ("Unclear (kept)", "Niejasne (zostają)"),
+    FalseTooShort => ("Track too short to count", "Utwór za krótki, by się liczył"),
+    FalseTotal => ("Total plays", "Wszystkie odtworzenia"),
+    FalseNothing => ("Nothing to review", "Nie ma nic do przejrzenia"),
+    FalseSelectNone => ("Select none", "Odznacz wszystko"),
+    FalseBackToResults => ("Back to results", "Wróć do wyników"),
+    FalsePrevPage => ("Previous page", "Poprzednia strona"),
+    FalseNextPage => ("Next page", "Następna strona"),
+    FalseRestore => ("Restore", "Przywróć"),
+    FalseRestored => ("Restored", "Przywrócono"),
+    FalseIgnore => ("Ignore", "Ignoruj"),
+    FalseWarnRemove => ("Remove deletes the skipped plays and can't be undone", "Usunięcie kasuje pominięte odtworzenia i nie da się go cofnąć"),
+    FalseWarnRest => (
+        " · ignore keeps all plays and stops flagging the track · music files are never touched",
+        " · ignorowanie zostawia wszystkie odtworzenia i przestaje oznaczać utwór · pliki muzyczne nie są ruszane",
+    ),
     StatsClockNote => ("Plays by day and hour · local time", "Odtworzenia według dnia i godziny · czas lokalny"),
     StatsClockGrid => ("Plays by day and hour. Arrow keys move, Enter opens an hour", "Odtworzenia według dnia i godziny. Strzałki przesuwają, Enter otwiera godzinę"),
     StatsBusiestHours => ("Busiest hours", "Najbardziej aktywne godziny"),
@@ -2843,6 +2870,189 @@ pub fn stats_nth_play(locale: Locale, n: i64) -> String {
             format!("{n}{suffix} play")
         }
         Locale::Pl => format!("{n}. odtworzenie"),
+    }
+}
+
+/// Play-history cleanup (upstream `FalseStarts`) phrases.
+pub fn false_records_line(
+    locale: Locale,
+    rows: usize,
+    listens: usize,
+    duplicates: usize,
+) -> String {
+    let (r, l, d) = (
+        grouped(locale, rows as i64),
+        stats_plays(locale, listens as i64),
+        grouped(locale, duplicates as i64),
+    );
+    match locale {
+        Locale::En => format!(
+            "{r} records for {l} · {d} {} written mid-track · merging changes no play counts",
+            if duplicates == 1 {
+                "is a duplicate"
+            } else {
+                "are duplicates"
+            }
+        ),
+        Locale::Pl => format!(
+            "{r} wpisów dla: {l} · duplikaty zapisane w trakcie utworu: {d} · scalenie nie zmienia liczby odtworzeń"
+        ),
+    }
+}
+
+pub fn false_merge(locale: Locale, n: usize) -> String {
+    let n = n as i64;
+    match locale {
+        Locale::En => format!(
+            "Merge {} {}",
+            grouped(locale, n),
+            if n == 1 { "duplicate" } else { "duplicates" }
+        ),
+        Locale::Pl => format!("Scal duplikaty ({})", grouped(locale, n)),
+    }
+}
+
+pub fn false_merged(locale: Locale, n: i64) -> String {
+    match locale {
+        Locale::En => format!(
+            "Merged {} {}",
+            grouped(locale, n),
+            if n == 1 { "duplicate" } else { "duplicates" }
+        ),
+        Locale::Pl => format!("Scalono duplikaty: {}", grouped(locale, n)),
+    }
+}
+
+pub fn false_removed(locale: Locale, records: i64, tracks: i64) -> String {
+    match locale {
+        Locale::En => format!(
+            "Removed {} {} from {}",
+            grouped(locale, records),
+            if records == 1 { "record" } else { "records" },
+            track_count(locale, tracks)
+        ),
+        Locale::Pl => format!(
+            "Usunięto wpisy: {} (utwory: {tracks})",
+            grouped(locale, records)
+        ),
+    }
+}
+
+pub fn false_ignored(locale: Locale, n: i64) -> String {
+    match locale {
+        Locale::En => format!("Ignored {}", track_count(locale, n)),
+        Locale::Pl => format!("Zignorowano utwory: {n}"),
+    }
+}
+
+pub fn false_show_ignored(locale: Locale, n: usize) -> String {
+    match locale {
+        Locale::En => format!("Show {n} ignored"),
+        Locale::Pl => format!("Pokaż zignorowane ({n})"),
+    }
+}
+
+pub fn false_ignored_count(locale: Locale, n: usize) -> String {
+    match locale {
+        Locale::En => format!("{n} ignored"),
+        Locale::Pl => format!("Zignorowane: {n}"),
+    }
+}
+
+pub fn false_select_all(locale: Locale, n: usize) -> String {
+    match locale {
+        Locale::En => format!("Select all {}", grouped(locale, n as i64)),
+        Locale::Pl => format!("Zaznacz wszystkie ({})", grouped(locale, n as i64)),
+    }
+}
+
+pub fn false_selection(locale: Locale, picked: usize, plays: usize) -> String {
+    match locale {
+        Locale::En => format!(
+            "{picked} selected · {} to remove",
+            stats_plays(locale, plays as i64)
+        ),
+        Locale::Pl => format!(
+            "Zaznaczone: {picked} · do usunięcia: {}",
+            stats_plays(locale, plays as i64)
+        ),
+    }
+}
+
+pub fn false_tracks_found(locale: Locale, n: usize) -> String {
+    match locale {
+        Locale::En => format!("{} with skipped plays", track_count(locale, n as i64)),
+        Locale::Pl => format!("Utwory z pominiętymi odtworzeniami: {n}"),
+    }
+}
+
+pub fn false_remove_button(locale: Locale, tracks: usize, armed_plays: Option<usize>) -> String {
+    match (locale, armed_plays) {
+        (Locale::En, Some(p)) => format!("Delete {}?", stats_plays(locale, p as i64)),
+        (Locale::En, None) => format!(
+            "Remove skipped plays ({})",
+            track_count(locale, tracks as i64)
+        ),
+        (Locale::Pl, Some(p)) => format!("Usunąć {}?", stats_plays(locale, p as i64)),
+        (Locale::Pl, None) => format!("Usuń pominięte odtworzenia (utwory: {tracks})"),
+    }
+}
+
+pub fn false_page(locale: Locale, from: usize, to: usize, of: usize) -> String {
+    match locale {
+        Locale::En => format!("{from}–{to} of {of}"),
+        Locale::Pl => format!("{from}–{to} z {of}"),
+    }
+}
+
+/// "3 skipped · 5 plays · 2 confirmed".
+pub fn false_counts(
+    locale: Locale,
+    skipped: usize,
+    listens: usize,
+    heard: usize,
+) -> (String, String) {
+    let first = match locale {
+        Locale::En => format!("{} skipped", grouped(locale, skipped as i64)),
+        Locale::Pl => format!("pominięte: {}", grouped(locale, skipped as i64)),
+    };
+    let mut rest = format!(" · {}", stats_plays(locale, listens as i64));
+    if heard > 0 {
+        rest.push_str(&match locale {
+            Locale::En => format!(" · {heard} confirmed"),
+            Locale::Pl => format!(" · potwierdzone: {heard}"),
+        });
+    }
+    (first, rest)
+}
+
+/// The track's counting rule: "3:12 long · too short to count", "shortest 0:04 · counts after 1:36".
+pub fn false_rule(
+    locale: Locale,
+    duration: i32,
+    required: Option<f64>,
+    shortest: Option<f64>,
+) -> String {
+    let clock = |s: f64| {
+        let t = s.round() as i64;
+        format!("{}:{:02}", t / 60, t % 60)
+    };
+    match (locale, required, shortest) {
+        (Locale::En, None, _) => {
+            format!("{} long · too short to count", clock(f64::from(duration)))
+        }
+        (Locale::En, Some(r), None) => format!("Counts after {}", clock(r)),
+        (Locale::En, Some(r), Some(s)) => {
+            format!("Shortest {} · counts after {}", clock(s), clock(r))
+        }
+        (Locale::Pl, None, _) => format!(
+            "Długość {} · za krótki, by się liczył",
+            clock(f64::from(duration))
+        ),
+        (Locale::Pl, Some(r), None) => format!("Liczy się po {}", clock(r)),
+        (Locale::Pl, Some(r), Some(s)) => {
+            format!("Najkrótsze {} · liczy się po {}", clock(s), clock(r))
+        }
     }
 }
 

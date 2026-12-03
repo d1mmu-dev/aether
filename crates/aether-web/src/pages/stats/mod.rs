@@ -6,6 +6,7 @@
 //! played) wait for M-STATS S2 and do not appear while the server sends nothing for them.
 
 mod clock;
+mod false_starts;
 mod figures;
 
 use std::cell::Cell;
@@ -64,6 +65,7 @@ pub enum Chapter {
     Rhythm,
     Unplayed,
     Other,
+    Cleanup,
 }
 
 impl Chapter {
@@ -74,6 +76,7 @@ impl Chapter {
             Chapter::Rhythm => "rhythm",
             Chapter::Unplayed => "unplayed",
             Chapter::Other => "also",
+            Chapter::Cleanup => "false-starts",
         }
     }
 
@@ -84,6 +87,7 @@ impl Chapter {
             Chapter::Rhythm => Msg::StatsChapterRhythm,
             Chapter::Unplayed => Msg::StatsChapterUnplayed,
             Chapter::Other => Msg::StatsChapterOther,
+            Chapter::Cleanup => Msg::StatsChapterCleanup,
         }
     }
 
@@ -97,7 +101,7 @@ impl Chapter {
                 all.push(Chapter::Rhythm);
             }
         }
-        all.extend([Chapter::Unplayed, Chapter::Other]);
+        all.extend([Chapter::Unplayed, Chapter::Other, Chapter::Cleanup]);
         all
     }
 
@@ -120,6 +124,7 @@ impl From<String> for Chapter {
             Chapter::Rhythm,
             Chapter::Unplayed,
             Chapter::Other,
+            Chapter::Cleanup,
         ]
         .into_iter()
         .find(|c| c.id() == hash)
@@ -339,6 +344,7 @@ fn chapters(
             Chapter::Rhythm => rhythm(&ctx, &stats),
             Chapter::Unplayed => figures::unplayed(&ctx, &stats),
             Chapter::Other => figures::other(&ctx, &stats),
+            Chapter::Cleanup => false_starts::false_starts(&ctx),
         };
         let _ = &page;
         dom! {
@@ -526,7 +532,12 @@ mod tests {
     fn chapters_follow_the_plays_and_the_hash() {
         assert_eq!(
             Chapter::shown(false, false),
-            [Chapter::Overview, Chapter::Unplayed, Chapter::Other]
+            [
+                Chapter::Overview,
+                Chapter::Unplayed,
+                Chapter::Other,
+                Chapter::Cleanup
+            ]
         );
         assert_eq!(
             Chapter::shown(true, true),
@@ -535,12 +546,14 @@ mod tests {
                 Chapter::Played,
                 Chapter::Rhythm,
                 Chapter::Unplayed,
-                Chapter::Other
+                Chapter::Other,
+                Chapter::Cleanup
             ]
         );
         assert!(!Chapter::shown(true, false).contains(&Chapter::Rhythm));
         assert_eq!(Chapter::from("#played".to_owned()), Chapter::Played);
         assert_eq!(Chapter::from("also".to_owned()), Chapter::Other);
+        assert_eq!(Chapter::from("#false-starts".to_owned()), Chapter::Cleanup);
         assert_eq!(Chapter::from("nonsense".to_owned()), Chapter::Overview);
         // A period without plays has no "most played": the page falls back to the overview.
         assert_eq!(
