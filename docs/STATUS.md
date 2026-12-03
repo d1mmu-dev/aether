@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+S16 (usuwanie): administrator usuwa utwór, album lub wykonawcę; pole „Usuń również pliki z dysku” decyduje o plikach. Pliki zostawione na dysku są pomijane przy skanowaniu, dopóki nie zostaną przywrócone w Ustawienia → Biblioteka.
+
 Statystyki (S12c–d): numer odtworzenia pod tytułem w odtwarzaczu („2. odtworzenie”) i rozdział „Porządki w historii” do usuwania fałszywych odtworzeń. S12 zamknięte; wykresy z analizy audio czekają na M-STATS S2.
 
 Statystyki (S12b): rozdział „Według godzin” z siatką tygodnia 7×24; kliknięcie godziny pokazuje, co wtedy grało.
