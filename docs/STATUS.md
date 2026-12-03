@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Decyzja właściciela 2026-12-02: tryb TV (nawigacja pilotem) przesunięty na sam koniec, po audiobookach (M6b). Ikona strony i pamięć podręczna okładek zostają w M10.
+
 Strona wykonawcy (S11c): radio wykonawcy, sortowanie dyskografii (rok / data dodania) i sekcja „Fani słuchają też” z podobnymi wykonawcami.
 
 Pierwsze skanowanie (S11b): po kroku integracji strona `/sync` uruchamia skanowanie biblioteki, pokazuje postęp i otwiera bibliotekę po zakończeniu; „Pomiń na razie” wychodzi od razu, a skanowanie trwa dalej na serwerze.
