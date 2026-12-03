@@ -313,7 +313,7 @@ pub(crate) fn station_card(
                     let tint = format!("background: {hue};");
                     dom! {
                         <div class="absolute inset-0">
-                            <img src={src} alt="" loading="eager" decoding="async" class="absolute inset-0 w-full h-full object-cover cover-zoom" />
+                            <img srcset={crate::ui::cover_srcset(&src)} src={src} alt="" loading="eager" decoding="async" class="absolute inset-0 w-full h-full object-cover cover-zoom" />
                             <div aria-hidden="true" class="absolute inset-0 mix-blend-color" style={tint}></div>
                         </div>
                     }

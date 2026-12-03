@@ -1682,7 +1682,7 @@ impl Player {
 
         let cover = current.render_value(bind!(me, |item: Option<QueueItem>| {
             let inner = match item.as_ref().and_then(|i| me.cover(i, 100)) {
-                Some(src) => dom! { <img alt="" decoding="async" class="absolute inset-0 w-full h-full object-cover" src={src} /> },
+                Some(src) => dom! { <img alt="" decoding="async" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> },
                 None => icon("music", "w-6 h-6 text-[var(--text-muted)]"),
             };
             // An episode's "album" is its show.
@@ -1960,7 +1960,7 @@ impl Player {
                 return dom! { <span /> };
             };
             let cover = match me.cover(&item, 100) {
-                Some(src) => dom! { <img alt="" decoding="async" class="absolute inset-0 w-full h-full object-cover" src={src} /> },
+                Some(src) => dom! { <img alt="" decoding="async" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> },
                 None => icon("music", "w-5 h-5 text-[var(--text-muted)] m-auto"),
             };
             let title = item.title.clone();

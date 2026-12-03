@@ -285,7 +285,7 @@ pub fn media_card_with_progress(
         1 => {
             let src = covers[0].clone();
             let alt = title.clone();
-            dom! { <img alt={alt} loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover cover-zoom" src={src} /> }
+            dom! { <img alt={alt} loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover cover-zoom" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
         }
         _ => {
             let tiles: Vec<DomNode> = covers
@@ -295,7 +295,7 @@ pub fn media_card_with_progress(
                     let src = src.clone();
                     dom! {
                         <div class="relative flex items-center justify-center">
-                            <img alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover" src={src} />
+                            <img alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} />
                         </div>
                     }
                 })

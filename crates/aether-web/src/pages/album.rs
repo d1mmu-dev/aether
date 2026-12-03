@@ -409,7 +409,7 @@ fn album_body(
     let art = match cover_url(&album.cover_art, 600, token.as_deref()) {
         Some(src) => {
             let alt = title.clone();
-            dom! { <img alt={alt} decoding="async" class="absolute inset-0 w-full h-full object-cover" src={src} /> }
+            dom! { <img alt={alt} decoding="async" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
         }
         None => icon("music", "w-14 h-14 text-[var(--text-muted)]"),
     };

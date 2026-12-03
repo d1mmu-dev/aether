@@ -68,7 +68,7 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
     let art = match image.clone() {
         Some(src) => {
             let alt = name.clone();
-            dom! { <img alt={alt} decoding="async" data-testid="artist-image" class="absolute inset-0 w-full h-full object-cover" src={src} /> }
+            dom! { <img alt={alt} decoding="async" data-testid="artist-image" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
         }
         None => icon("user", "w-14 h-14 text-[var(--text-muted)]"),
     };

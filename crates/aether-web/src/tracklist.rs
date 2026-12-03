@@ -246,7 +246,7 @@ fn cover_box(ctx: &Ctx, t: &Track, size: u32, class: &'static str) -> DomNode {
     let inner = match cover_url(&t.album.cover_art, size, token(ctx).as_deref()) {
         Some(src) => {
             let alt = t.title.clone();
-            dom! { <img alt={alt} loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover" src={src} /> }
+            dom! { <img alt={alt} loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
         }
         None => icon("music", "w-4 h-4 text-[var(--text-muted)]"),
     };

@@ -131,7 +131,7 @@ fn now_row(player: &Player, item: &QueueItem, locale: Locale) -> DomNode {
 fn cover(player: &Player, item: &QueueItem) -> DomNode {
     let inner = match player.cover(item, 64) {
         Some(src) => {
-            dom! { <img alt="" decoding="async" class="absolute inset-0 w-full h-full object-cover" src={src} /> }
+            dom! { <img alt="" decoding="async" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
         }
         None => icon("music", "w-3.5 h-3.5 text-white/25"),
     };

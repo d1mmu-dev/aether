@@ -150,14 +150,14 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
         }
         1 => {
             let src = covers[0].clone();
-            dom! { <img alt="" class="absolute inset-0 w-full h-full object-cover" src={src} /> }
+            dom! { <img alt="" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
         }
         _ => {
             let cells: Vec<DomNode> = covers
                 .iter()
                 .map(|src| {
                     let src = src.clone();
-                    dom! { <div class="relative bg-[var(--bg-primary)]"><img alt="" class="absolute inset-0 w-full h-full object-cover" src={src} /></div> }
+                    dom! { <div class="relative bg-[var(--bg-primary)]"><img alt="" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /></div> }
                 })
                 .collect();
             dom! { <div class="grid grid-cols-2 gap-0 w-full h-full">{..cells}</div> }
@@ -396,7 +396,7 @@ fn track_row(
         .and_then(|art| cover_url(art, 100, token))
     {
         Some(src) => {
-            dom! { <img alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover" src={src} /> }
+            dom! { <img alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
         }
         None => icon("music", "w-5 h-5 text-[var(--text-muted)]"),
     };

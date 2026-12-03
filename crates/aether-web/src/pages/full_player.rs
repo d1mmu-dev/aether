@@ -99,7 +99,7 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
         let heading = ctx.player.current().render_value(bind!(ctx, |item: Option<aether_api_types::playback_state::QueueItem>| {
             let Some(item) = item else { return dom! { <span /> }; };
             let art = match ctx.player.cover(&item, 600) {
-                Some(src) => dom! { <img src={src} alt="" class="w-full h-full object-cover" /> },
+                Some(src) => dom! { <img srcset={crate::ui::cover_srcset(&src)} src={src} alt="" class="w-full h-full object-cover" /> },
                 None => icon("music", "w-16 h-16 text-[var(--text-muted)]"),
             };
             let artist = item.artist.map(|a| a.name).unwrap_or_default();

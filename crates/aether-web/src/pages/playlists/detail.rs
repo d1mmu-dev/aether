@@ -327,7 +327,7 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
         Some(src) => dom! {
             <div class="absolute inset-0 overflow-hidden">
                 <div class="absolute inset-0 scale-110 blur-md opacity-20">
-                    <img alt="" class="absolute inset-0 w-full h-full object-cover" src={src} />
+                    <img alt="" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} />
                 </div>
                 <div class="absolute inset-0 bg-gradient-to-b from-transparent via-(--bg-primary)/80 to-(--bg-primary)"></div>
             </div>
@@ -340,14 +340,14 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
         }
         1 => {
             let src = covers[0].clone();
-            dom! { <img alt="" class="absolute inset-0 w-full h-full object-cover" src={src} /> }
+            dom! { <img alt="" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
         }
         _ => {
             let cells: Vec<DomNode> = covers
                 .iter()
                 .map(|src| {
                     let src = src.clone();
-                    dom! { <div class="relative bg-[var(--bg-primary)]"><img alt="" class="absolute inset-0 w-full h-full object-cover" src={src} /></div> }
+                    dom! { <div class="relative bg-[var(--bg-primary)]"><img alt="" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /></div> }
                 })
                 .collect();
             dom! { <div class="grid grid-cols-2 gap-0 w-full h-full">{..cells}</div> }

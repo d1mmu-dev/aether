@@ -412,7 +412,7 @@ fn top_result(ctx: &Ctx, artist: &Artist) -> DomNode {
         300,
         ctx.session.current_token().as_deref(),
     )
-    .map(|src| dom! { <img src={src} alt="" class="w-20 h-20 rounded-xl object-cover shrink-0" /> })
+    .map(|src| dom! { <img srcset={crate::ui::cover_srcset(&src)} src={src} alt="" class="w-20 h-20 rounded-xl object-cover shrink-0" /> })
     .unwrap_or_else(|| crate::icons::icon("music", "w-20 h-20 text-[var(--text-muted)] shrink-0"));
     let name = artist.name.clone();
     dom! {

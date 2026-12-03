@@ -1702,7 +1702,7 @@ fn now_playing_tab(ctx: &Ctx) -> DomNode {
             .and_then(|a| a.cover_art.as_deref())
             .and_then(|art| cover_url(art, 200, token.as_deref()));
         let art = match cover {
-            Some(src) => dom! { <img src={src} alt="" class="h-full w-full object-cover" /> },
+            Some(src) => dom! { <img srcset={crate::ui::cover_srcset(&src)} src={src} alt="" class="h-full w-full object-cover" /> },
             None => icon("music", "m-auto h-8 w-8 text-white/10"),
         };
         let artist = item.artist.as_ref().map(|a| a.name.clone()).unwrap_or_default();
@@ -1856,7 +1856,7 @@ fn head_view(
 ) -> DomNode {
     let cover = match cover {
         Some(src) => {
-            dom! { <img alt="" class="absolute inset-0 h-full w-full object-cover" src={src} /> }
+            dom! { <img alt="" class="absolute inset-0 h-full w-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
         }
         None => icon(
             "music",

@@ -227,6 +227,31 @@ pub fn cover_url(art_id: &str, size: u32, token: Option<&str>) -> Option<String>
     ))
 }
 
+/// Upstream `CachedImage`'s resized covers: a library cover asked for at a size is also offered at 2x and 3x
+/// (the server resizes up to 2048 px), so a high-density screen gets a sharp one. Anything else gets no
+/// `srcset` (empty, which browsers ignore).
+pub fn cover_srcset(src: &str) -> String {
+    const MAX: u32 = 2048;
+    if !src.starts_with("/api/library/cover-art/") {
+        return String::new();
+    }
+    let Some((head, tail)) = src.split_once("size=") else {
+        return String::new();
+    };
+    if !(head.ends_with('?') || head.ends_with('&')) {
+        return String::new();
+    }
+    let digits = tail
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(tail.len());
+    let Ok(size) = tail[..digits].parse::<u32>() else {
+        return String::new();
+    };
+    let rest = &tail[digits..];
+    let at = |n: u32| format!("{head}size={}{rest}", (size * n).min(MAX));
+    format!("{} 1x, {} 2x, {} 3x", at(1), at(2), at(3))
+}
+
 /// `m:ss` for a duration in seconds.
 pub fn format_time(secs: f64) -> String {
     let total = if secs.is_finite() && secs > 0.0 {
@@ -257,6 +282,23 @@ mod tests {
         assert_eq!(format_time(0.0), "0:00");
         assert_eq!(format_time(125.9), "2:05");
         assert_eq!(format_time(f64::NAN), "0:00");
+    }
+
+    #[test]
+    fn cover_srcset_offers_denser_sizes_up_to_the_server_limit() {
+        assert_eq!(
+            cover_srcset("/api/library/cover-art/abc?size=300&token=t"),
+            "/api/library/cover-art/abc?size=300&token=t 1x, /api/library/cover-art/abc?size=600&token=t 2x, \
+             /api/library/cover-art/abc?size=900&token=t 3x"
+        );
+        assert!(
+            cover_srcset("/api/library/cover-art/abc?size=1000&token=t")
+                .ends_with("size=2048&token=t 3x")
+        );
+        // Podcast images through the proxy and external URLs keep their one size.
+        assert_eq!(cover_srcset("/api/library/cover-art?url=x&size=300"), "");
+        assert_eq!(cover_srcset("https://example.org/a.jpg"), "");
+        assert_eq!(cover_srcset("/api/library/cover-art/abc?token=t"), "");
     }
 
     #[test]
