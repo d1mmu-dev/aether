@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Statystyki (S12c–d): numer odtworzenia pod tytułem w odtwarzaczu („2. odtworzenie”) i rozdział „Porządki w historii” do usuwania fałszywych odtworzeń. S12 zamknięte; wykresy z analizy audio czekają na M-STATS S2.
+
 Statystyki (S12b): rozdział „Według godzin” z siatką tygodnia 7×24; kliknięcie godziny pokazuje, co wtedy grało.
 
 Statystyki (S12a): strona w rozdziałach (Przegląd, Najczęściej grane, Niegrane, Inne statystyki), z odtwarzaniem utworów stojących za liczbami, pokryciem biblioteki i dekadami.
