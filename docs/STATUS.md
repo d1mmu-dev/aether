@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+S18 (odbiór M10): każda strona bez błędów konsoli i odpowiedzi 4xx/5xx (komputer i telefon, profil główny i dziecięcy), test e2e 102/102, porównanie wyglądu z kima-hub, `cargo clippy --all` czysty. Otwarte: hosted CI (wymaga push) i decyzje właściciela.
+
 S16 (porządki w bibliotece): w Ustawienia → Biblioteka można wyczyścić pamięć podręczną, ustawić liczbę wątków analizy (działa po restarcie) i zobaczyć pliki, których nie udało się odczytać. S16 zamknięte.
 
 S16 (usuwanie): administrator usuwa utwór, album lub wykonawcę; pole „Usuń również pliki z dysku” decyduje o plikach. Pliki zostawione na dysku są pomijane przy skanowaniu, dopóki nie zostaną przywrócone w Ustawienia → Biblioteka.
