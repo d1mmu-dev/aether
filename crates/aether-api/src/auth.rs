@@ -93,9 +93,9 @@ pub async fn authenticate(
         return Ok(None);
     };
     match claims.kind() {
-        TokenKind::Refresh => return Ok(None),
-        TokenKind::Stream if !is_media_path(path) => return Ok(None),
-        TokenKind::Access | TokenKind::Stream => {}
+        None | Some(TokenKind::Refresh) => return Ok(None),
+        Some(TokenKind::Stream) if !is_media_path(path) => return Ok(None),
+        Some(TokenKind::Access | TokenKind::Stream) => {}
     }
     let Some(session) =
         users::find_session(&state.pool, claims.account(), claims.profile()).await?

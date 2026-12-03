@@ -189,7 +189,7 @@ async fn stream_ticket_endpoint(pool: PgPool) {
         .await
         .json();
     let claims = state.jwt.decode(body["token"].as_str().unwrap()).unwrap();
-    assert_eq!(claims.kind(), aether_core::auth::TokenKind::Stream);
+    assert_eq!(claims.kind(), Some(aether_core::auth::TokenKind::Stream));
     assert_eq!(claims.user_id, user.id);
 }
 

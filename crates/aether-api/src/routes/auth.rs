@@ -175,7 +175,7 @@ async fn refresh(
         .jwt
         .decode(&token)
         .ok()
-        .filter(|c| c.kind() == TokenKind::Refresh)
+        .filter(|c| c.kind() == Some(TokenKind::Refresh))
         .ok_or(ApiError::Unauthorized("Invalid refresh token"))?;
     // The profile must still belong to the account (deleted, or a `profileId` of another
     // account, is refused); a refresh keeps the token's profile.
