@@ -6,10 +6,11 @@
 
 use std::rc::Rc;
 
-use vertigo::{Computed, DomNode, Value, bind, dom, get_driver};
+use vertigo::{Computed, DomElement, DomNode, Value, bind, dom, get_driver};
 
 use super::album::{
-    Loader, SMALL_BUTTON, hero, loading_view, page_message, play_buttons, retry_button,
+    Hero, Loader, SMALL_BUTTON, edited_mark, hero, loading_view, page_message, play_buttons,
+    retry_button, tint_scope,
 };
 use crate::api::library::{self, ArtistDetail, SimilarArtist};
 use crate::components::{Card, Kind, media_card, media_grid, section_header};
@@ -64,7 +65,7 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
         .cover_art
         .as_deref()
         .and_then(|art| cover_url(art, 600, token.as_deref()));
-    let art = match image {
+    let art = match image.clone() {
         Some(src) => {
             let alt = name.clone();
             dom! { <img alt={alt} decoding="async" data-testid="artist-image" class="absolute inset-0 w-full h-full object-cover" src={src} /> }
@@ -114,7 +115,6 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
             <div class="flex items-center gap-4">
                 {play_buttons(&ctx, &name, &queue, "artist-play", crate::player::QueueSource::Artist(detail.artist.id.to_string()))}
                 {radio_button(&ctx, &detail)}
-                {artist_editor(&ctx, &detail, reload.clone())}
             </div>
         }
     }));
@@ -124,9 +124,30 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
     } else {
         dom! { <span class="hidden" /> }
     };
-    dom! {
-        <div data-state="ready">
-            {hero(art, Msg::ArtistEyebrow, "bg-type-artist", ctx, name.clone(), meta)}
+    let title_extra = dom! {
+        <div class="flex items-center gap-2 shrink-0">
+            {edited_mark(ctx, detail.has_user_overrides)}
+            {artist_editor(ctx, detail, reload)}
+        </div>
+    };
+    let root = tint_scope(
+        DomElement::new("div").attr_static("data-state", "ready"),
+        image.as_deref(),
+    );
+    root.child(hero(
+            ctx,
+            Hero {
+                art,
+                eyebrow: Msg::ArtistEyebrow,
+                eyebrow_dot: "bg-type-artist",
+                title: name.clone(),
+                meta,
+                backdrop: image.clone(),
+                title_extra,
+            },
+        ))
+        .child(dom! {
+        <div>
             <div class="page-shell py-4">{actions}</div>
             <div class="page-shell page-end space-y-10">
                 {about}
@@ -140,7 +161,8 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
                 {similar_artists(ctx, &detail.similar_artists, token.as_deref())}
             </div>
         </div>
-    }
+        })
+        .into()
 }
 
 /// Upstream `Discography`'s sort select: year (newest) or date added (recent).

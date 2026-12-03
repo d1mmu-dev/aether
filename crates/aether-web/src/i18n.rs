@@ -215,6 +215,7 @@ catalogue! {
     MetaMbid => ("MusicBrainz ID", "Identyfikator MusicBrainz"),
     MetaRgMbid => ("MusicBrainz release group ID", "Identyfikator grupy wydań MusicBrainz"),
     MetaSave => ("Save changes", "Zapisz zmiany"),
+    MetaEdited => ("Edited", "Edytowano"),
     MetaRestore => ("Restore original", "Przywróć oryginał"),
     MetaConfirmRestore => ("Confirm: restore original", "Potwierdź przywrócenie oryginału"),
     MetaSaved => ("Details saved", "Zapisano dane"),

@@ -192,29 +192,90 @@ fn album_editor(
 }
 
 /// The hero both pages share: art, eyebrow, title, a meta line.
-pub(super) fn hero(
-    art: DomNode,
-    eyebrow: Msg,
-    eyebrow_dot: &'static str,
-    ctx: &Ctx,
-    title: String,
-    meta: DomNode,
-) -> DomNode {
+///
+/// `backdrop`: the image blurred behind the hero (upstream `HeroBackdrop`); its palette tint comes from the
+/// page's `data-tint-src` scope ([`tint_scope`]). Without an image the backdrop is upstream's fixed fallback
+/// gradient. `title_extra` sits beside the title (upstream `titleExtra`: the "Edited" mark and the pencil).
+pub(super) struct Hero {
+    pub art: DomNode,
+    pub eyebrow: Msg,
+    pub eyebrow_dot: &'static str,
+    pub title: String,
+    pub meta: DomNode,
+    pub backdrop: Option<String>,
+    pub title_extra: DomNode,
+}
+
+pub(super) fn hero(ctx: &Ctx, hero: Hero) -> DomNode {
+    let Hero {
+        art,
+        eyebrow,
+        eyebrow_dot,
+        title,
+        meta,
+        backdrop,
+        title_extra,
+    } = hero;
     let dot = format!("w-1.5 h-1.5 rounded-full {eyebrow_dot}");
+    let backdrop = match backdrop {
+        Some(src) => dom! {
+            <div aria-hidden="true" data-testid="hero-backdrop" class="absolute inset-0 overflow-hidden [mask-image:linear-gradient(to_bottom,black_50%,transparent_100%)]">
+                <div class="absolute inset-0 scale-110 blur-2xl">
+                    <img alt="" decoding="async" class="absolute inset-0 w-full h-full object-cover" src={src} />
+                </div>
+                <div class="absolute inset-0 bg-black/50"></div>
+                <div data-testid="hero-tint" class="absolute inset-0 [background:var(--hero-tint,linear-gradient(to_bottom,rgba(0,0,0,0.5)_0%,rgba(0,0,0,0.7)_40%,var(--bg-primary)_100%))]"></div>
+            </div>
+        },
+        None => dom! {
+            <div aria-hidden="true" data-testid="hero-backdrop" class="absolute inset-0 [mask-image:linear-gradient(to_bottom,black_50%,transparent_100%)] [background:linear-gradient(to_bottom,#3d2a1e_0%,#1a1a1a_50%,var(--bg-primary)_100%)]"></div>
+        },
+    };
     dom! {
-        <div class="relative pt-10 md:pt-16 pb-6 page-shell bg-gradient-to-b from-(--bg-hover)/60 to-transparent">
-            <div class="flex flex-col sm:flex-row sm:items-end gap-5 md:gap-6">
-                {art}
-                <div class="flex-1 min-w-0 pb-1">
-                    <p class="t-eyebrow mb-2 flex items-center gap-2">
-                        <span aria-hidden="true" class={dot}></span>
-                        {ctx.prefs.text(eyebrow)}
-                    </p>
-                    <h1 class="text-2xl md:text-4xl lg:text-5xl font-bold text-white leading-tight line-clamp-2 mb-2 break-words">{title}</h1>
-                    {meta}
+        <div class="relative">
+            {backdrop}
+            <div class="relative pt-10 md:pt-16 pb-6 page-shell">
+                <div class="flex flex-col sm:flex-row sm:items-end gap-5 md:gap-6">
+                    {art}
+                    <div class="flex-1 min-w-0 pb-1">
+                        <p class="t-eyebrow mb-2 flex items-center gap-2">
+                            <span aria-hidden="true" class={dot}></span>
+                            {ctx.prefs.text(eyebrow)}
+                        </p>
+                        <div class="flex items-center gap-2 mb-2">
+                            <h1 class="min-w-0 text-2xl md:text-4xl lg:text-5xl font-bold text-white leading-tight line-clamp-2 break-words">{title}</h1>
+                            {title_extra}
+                        </div>
+                        {meta}
+                    </div>
                 </div>
             </div>
         </div>
+    }
+}
+
+/// The page element carrying the cover palette (upstream `useImageColor`): `tint.js` reads `data-tint-src` and
+/// sets `--hero-tint` / `--page-tint` on it. Installs the script once in the browser.
+pub(super) fn tint_scope(root: vertigo::DomElement, src: Option<&str>) -> vertigo::DomElement {
+    if get_driver().is_browser() {
+        vertigo::js! { window.eval(TINT_JS) };
+    }
+    match src {
+        Some(src) => root
+            .attr("data-tint-src", src.to_owned())
+            .attr_static("data-tint-kind", "music"),
+        None => root,
+    }
+}
+
+const TINT_JS: &str = include_str!("tint.js");
+
+/// Upstream `MetadataEditControls`' "Edited" mark beside a title with user overrides.
+pub(super) fn edited_mark(ctx: &Ctx, edited: bool) -> DomNode {
+    if edited {
+        dom! { <span data-testid="metadata-edited" class="px-2 py-0.5 text-xs bg-white/10 text-[var(--text-secondary)] rounded-full border border-white/10 shrink-0">{ctx.prefs.text(Msg::MetaEdited)}</span> }
+    } else {
+        dom! { <span class="hidden" /> }
     }
 }
 
@@ -414,17 +475,38 @@ fn album_body(
     } else {
         add_album_button(ctx, &detail.tracks, alive)
     };
-    dom! {
-        <div data-state="ready">
-            {hero(art, Msg::AlbumEyebrow, "bg-type-album", ctx, title.clone(), meta)}
-            <div class="page-shell py-4 flex items-center gap-4">
+    let cover = cover_url(&album.cover_art, 600, token.as_deref());
+    let title_extra = dom! {
+        <div class="flex items-center gap-2 shrink-0">
+            {edited_mark(ctx, album.has_user_overrides)}
+            {album_editor(ctx, album, reload)}
+        </div>
+    };
+    let root = tint_scope(DomElement::new("div").attr_static("data-state", "ready"), cover.as_deref())
+        .child(hero(
+            ctx,
+            Hero {
+                art,
+                eyebrow: Msg::AlbumEyebrow,
+                eyebrow_dot: "bg-type-album",
+                title: title.clone(),
+                meta,
+                backdrop: cover,
+                title_extra,
+            },
+        ))
+        .child(dom! {
+        // Upstream's faint palette wash under the hero.
+        <div class="relative flex-1">
+            <div aria-hidden="true" data-testid="page-tint" class="absolute inset-0 pointer-events-none [background:var(--page-tint,none)]"></div>
+            <div class="relative page-shell py-4 flex items-center gap-4">
                 {play_buttons(ctx, &title, &detail.tracks, "album-play", crate::player::QueueSource::Album(album.id.to_string()))}
                 {actions}
-                {album_editor(ctx, album, reload)}
             </div>
-            <div class="page-shell page-end" data-testid="album-tracks">{list}</div>
+            <div class="relative page-shell page-end" data-testid="album-tracks">{list}</div>
         </div>
-    }
+        });
+    root.into()
 }
 
 #[cfg(test)]
