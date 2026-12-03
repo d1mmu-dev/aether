@@ -183,6 +183,9 @@ console.log('audio events:', JSON.stringify(await ev('window.__log')));
 let a1 = await audio(); await sleep(1500); let a2 = await audio();
 // The quality the server resolved is pinned before the token (D-316).
 check('stream URL is the existing endpoint with ?token=', a1 && /\/api\/library\/tracks\/[0-9a-f-]+\/stream\?(quality=[a-z0-9]+&)?token=/.test(a1.src), a1 && a1.src);
+// D-389: media URLs carry a stream token, never the session's access token.
+const urlTokens = await ev(`(()=>{const scope=u=>{const t=new URL(u,location.href).searchParams.get('token');if(!t)return 'none';const p=JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));return t===JSON.parse(localStorage.getItem('aether-web.session')).token?'access':(p.scope||'other')};const covers=[...document.querySelectorAll('img[src*="/api/library/cover-art"]')];return {audio:scope(document.querySelector('audio').currentSrc),covers:[...new Set(covers.map(i=>scope(i.src)))],loaded:covers.filter(i=>i.complete&&i.naturalWidth>0).length}})()`);
+check('media URLs carry a stream token, not the access token', urlTokens.audio === 'stream' && urlTokens.covers.every((s) => s === 'stream'), JSON.stringify(urlTokens));
 check('audio is really playing (readyState>=3, not paused, currentTime advancing)', a1 && !a1.paused && a1.rs >= 3 && a2.t > a1.t, JSON.stringify([a1, a2]));
 check('player shows the title and elapsed time', /Song 1-2/.test(await text()) && !/0:00 \/ 0:00/.test(await text()));
 
