@@ -416,7 +416,7 @@ catalogue! {
     TwoFactorQrAlt => ("QR code for an authenticator app", "Kod QR dla aplikacji uwierzytelniającej"),
     TwoFactorSecretText => ("Or type this key into the app", "Albo wpisz ten klucz w aplikacji"),
     TwoFactorSaveCodes => ("Save these recovery codes now. Each one signs in once if you lose the app. They are not shown again.", "Zapisz teraz te kody odzyskiwania. Każdy pozwala zalogować się raz, gdy stracisz aplikację. Nie zostaną pokazane ponownie."),
-    TwoFactorCodesSaved => ("I saved them", "Zapisałem je"),
+    TwoFactorCodesSaved => ("I saved them", "Zapisane"),
     TwoFactorProveHint => ("Type your password and a code from the app (or a recovery code).", "Wpisz hasło i kod z aplikacji (albo kod odzyskiwania)."),
     TwoFactorFieldsRequired => ("Type the password and the code", "Wpisz hasło i kod"),
     TwoFactorTurnedOff => ("Two-factor sign-in is off", "Logowanie dwuetapowe wyłączone"),
