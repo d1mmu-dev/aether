@@ -2478,6 +2478,27 @@ pub fn stats_when(locale: Locale, weekday: i32, hour: i32) -> String {
     }
 }
 
+/// [`stats_when`] inside a sentence: Polish weekday names are not capitalised there ("…: poniedziałek 8:00").
+pub fn stats_when_inline(locale: Locale, weekday: i32, hour: i32) -> String {
+    const PL: [&str; 7] = [
+        "niedziela",
+        "poniedziałek",
+        "wtorek",
+        "środa",
+        "czwartek",
+        "piątek",
+        "sobota",
+    ];
+    match locale {
+        Locale::En => stats_when(locale, weekday, hour),
+        Locale::Pl => format!(
+            "{} {}",
+            PL[weekday.rem_euclid(7) as usize],
+            stats_hour(locale, hour)
+        ),
+    }
+}
+
 /// Upstream `hourLabel`: "9pm"; Polish uses the 24-hour clock ("21:00").
 pub fn stats_hour(locale: Locale, hour: i32) -> String {
     let hour = hour.rem_euclid(24);
@@ -2733,7 +2754,7 @@ pub fn stats_audiobook_lines(
 
 /// The listening clock's claim: "Busiest hour: Monday 8am".
 pub fn stats_busiest(locale: Locale, weekday: i32, hour: i32) -> String {
-    let when = stats_when(locale, weekday, hour);
+    let when = stats_when_inline(locale, weekday, hour);
     match locale {
         Locale::En => format!("Busiest hour: {when}"),
         Locale::Pl => format!("Najwięcej słuchasz: {when}"),
@@ -2763,7 +2784,7 @@ pub fn stats_plays(locale: Locale, n: i64) -> String {
 
 /// A clock cell's label: "Monday 8am: 3 plays" / "Monday 8am: no plays".
 pub fn stats_cell_label(locale: Locale, weekday: i32, hour: i32, n: i64) -> String {
-    let when = stats_when(locale, weekday, hour);
+    let when = stats_when_inline(locale, weekday, hour);
     if n == 0 {
         match locale {
             Locale::En => format!("{when}: no plays"),
@@ -3763,6 +3784,19 @@ mod tests {
         assert_eq!(stats_when(Locale::En, 1, 8), "Monday 8am");
         assert_eq!(stats_when(Locale::En, 4, 21), "Thursday 9pm");
         assert_eq!(stats_when(Locale::Pl, 0, 0), "Niedziela 0:00");
+        assert_eq!(
+            stats_busiest(Locale::Pl, 1, 8),
+            "Najwięcej słuchasz: poniedziałek 8:00"
+        );
+        assert_eq!(stats_busiest(Locale::En, 1, 8), "Busiest hour: Monday 8am");
+        assert_eq!(
+            stats_cell_label(Locale::En, 1, 8, 0),
+            "Monday 8am: no plays"
+        );
+        assert_eq!(
+            stats_clock_caption(Locale::En, 11, 19, true, false),
+            "11 plays · 57.9% of all plays · busiest · click for tracks"
+        );
         assert_eq!(stats_hour(Locale::En, 0), "12am");
         assert_eq!(stats_hour(Locale::En, 12), "12pm");
         assert_eq!(stats_play_core(Locale::En, 10), "Play these 10");

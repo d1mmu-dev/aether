@@ -209,7 +209,7 @@ pub fn clock(ctx: &Ctx, listening: &ListeningStats, period: &str) -> DomNode {
                         <button type="button" data-cell={format!("{dow}-{hour}")} data-plays={n.to_string()} tabindex={tab}
                             aria-label={label} aria-pressed={pressed} aria-disabled={disabled} style={style}
                             on_mouse_enter={enter} on_focus={focus} on_click={click} on_key_down={keys}
-                            class={format!("relative h-6 sm:h-7 rounded-[2px] transition-[box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70 {pointer}")}></button>
+                            class={format!("touch-exempt relative h-6 sm:h-7 rounded-[2px] transition-[box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/70 {pointer}")}></button>
                     }
                 })
                 .collect();
