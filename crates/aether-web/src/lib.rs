@@ -17,6 +17,7 @@ mod metadata_editor;
 #[cfg(test)]
 mod original_case;
 mod pages;
+mod play_count;
 mod player;
 mod position;
 mod prefs;

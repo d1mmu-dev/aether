@@ -108,6 +108,7 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
                     <div class="aspect-square w-full max-w-sm mx-auto rounded-2xl bg-[var(--bg-secondary)] overflow-hidden flex items-center justify-center shadow-xl">{art}</div>
                     <h2 data-testid="full-player-title" class="text-xl font-semibold break-words">{item.title}</h2>
                     <p class="text-sm text-[var(--text-secondary)] break-words">{artist}</p>
+                    {crate::play_count::play_count_line(&ctx, "full-player-play-count", "mt-1")}
                 </div>
             }
         }));

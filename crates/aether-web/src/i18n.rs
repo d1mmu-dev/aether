@@ -90,6 +90,7 @@ catalogue! {
     StatsChapterUnplayed => ("Unplayed", "Niegrane"),
     StatsChapterOther => ("Other stats", "Inne statystyki"),
     StatsChapterRhythm => ("By hour", "Według godzin"),
+    StatsOpen => ("Open stats", "Otwórz statystyki"),
     StatsClockNote => ("Plays by day and hour · local time", "Odtworzenia według dnia i godziny · czas lokalny"),
     StatsClockGrid => ("Plays by day and hour. Arrow keys move, Enter opens an hour", "Odtworzenia według dnia i godziny. Strzałki przesuwają, Enter otwiera godzinę"),
     StatsBusiestHours => ("Busiest hours", "Najbardziej aktywne godziny"),
@@ -2828,6 +2829,23 @@ pub fn stats_clock_caption(locale: Locale, n: i64, total: i64, peak: bool, opene
     parts.join(" · ")
 }
 
+/// Upstream `PlayCountLine`: "45th play" / "45. odtworzenie".
+pub fn stats_nth_play(locale: Locale, n: i64) -> String {
+    match locale {
+        Locale::En => {
+            let suffix = match (n % 100, n % 10) {
+                (11..=13, _) => "th",
+                (_, 1) => "st",
+                (_, 2) => "nd",
+                (_, 3) => "rd",
+                _ => "th",
+            };
+            format!("{n}{suffix} play")
+        }
+        Locale::Pl => format!("{n}. odtworzenie"),
+    }
+}
+
 /// "100% complete".
 pub fn percent_complete(locale: Locale, n: u32) -> String {
     match locale {
@@ -3797,6 +3815,16 @@ mod tests {
             stats_clock_caption(Locale::En, 11, 19, true, false),
             "11 plays · 57.9% of all plays · busiest · click for tracks"
         );
+        for (n, s) in [
+            (2, "2nd play"),
+            (11, "11th play"),
+            (21, "21st play"),
+            (112, "112th play"),
+            (45, "45th play"),
+        ] {
+            assert_eq!(stats_nth_play(Locale::En, n), s);
+        }
+        assert_eq!(stats_nth_play(Locale::Pl, 45), "45. odtworzenie");
         assert_eq!(stats_hour(Locale::En, 0), "12am");
         assert_eq!(stats_hour(Locale::En, 12), "12pm");
         assert_eq!(stats_play_core(Locale::En, 10), "Play these 10");

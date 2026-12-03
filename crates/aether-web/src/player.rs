@@ -1671,7 +1671,14 @@ impl Player {
     /// The desktop player bar (`UniversalPlayer` at its widest: cover + title, transport, seek, volume).
     /// The desktop player bar. `vibe` is the "match this vibe" control the shell builds (it needs the
     /// router and the server's features); it sits after repeat, as upstream's `VibeToggleButton`.
-    pub fn desktop_bar(&self, vibe: DomNode, expand: DomNode, locale: Computed<Locale>) -> DomNode {
+    /// `play_count`: the "Nth play" line under the artist ([`crate::play_count`]).
+    pub fn desktop_bar(
+        &self,
+        vibe: DomNode,
+        expand: DomNode,
+        play_count: DomNode,
+        locale: Computed<Locale>,
+    ) -> DomNode {
         let me = self.clone();
         let t = |m: Msg| locale.map(move |l| m.text(l).to_owned());
         let current = self.current();
@@ -1840,6 +1847,7 @@ impl Player {
                                 <h4 class="text-white font-semibold truncate text-sm" data-testid="player-title">{title}</h4>
                                 <p class="text-xs text-[var(--text-secondary)] truncate">{artist}</p>
                                 {stream_quality}
+                                {play_count}
                             </div>
                             {sleep}
                         </div>
