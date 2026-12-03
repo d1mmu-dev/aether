@@ -6,8 +6,9 @@ use aether_api_types::library::{AlbumsResponse, TracksResponse};
 use vertigo::{DomNode, Resource, Value, bind, computed_tuple, dom, get_driver};
 
 use crate::api::client::load;
-use crate::components::{Card, Kind, Tab, library_page, media_card, media_grid};
+use crate::components::{Card, Kind, Tab, library_page, media_card_with_mood, media_grid};
 use crate::i18n::{Msg, album_count};
+use crate::library_moods::{Owner, mood_of};
 use crate::player::queue_item;
 use crate::route::Route;
 use crate::ui::{Ctx, Refine, cover_url, empty_state, error_row, fixed_text, loading_row, pager};
@@ -90,7 +91,8 @@ fn page(ctx: &Ctx, artist: Option<String>, refine: Refine) -> DomNode {
                                     let (ctx, id) = (ctx.clone(), id.clone());
                                     Rc::new(move || play_album(&ctx, id.clone()))
                                 };
-                                media_card(locale.clone(), Card {
+                                let mood = mood_of(&ctx, Owner::Album, id.clone());
+                                media_card_with_mood(locale.clone(), Card {
                                     href: Route::Album { id }.to_string(),
                                     covers: cover_url(a.cover_art.as_deref().unwrap_or_default(), 300, token.as_deref())
                                         .into_iter()
@@ -100,7 +102,7 @@ fn page(ctx: &Ctx, artist: Option<String>, refine: Refine) -> DomNode {
                                     kind: Kind::Album,
                                     on_play: Some(play),
                                     index: i,
-                                })
+                                }, mood)
                             })
                             .collect();
                         dom! {

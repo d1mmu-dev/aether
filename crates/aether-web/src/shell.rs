@@ -1235,6 +1235,7 @@ mod side_panel_tests {
             toast: Value::new(None),
             vibe: Default::default(),
             home: Default::default(),
+            moods: Default::default(),
             prefs: Prefs::new(Rc::new(MemoryStorage::default()), None),
         }
     }

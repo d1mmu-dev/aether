@@ -1252,6 +1252,12 @@ catalogue! {
     MoodEnergetic => ("Energetic", "Energiczny"),
     MoodUnanalyzed => ("Not analysed yet", "Jeszcze nieprzeanalizowany"),
     MoodNone => ("No single mood", "Bez jednego nastroju"),
+    MoodBlend => ("A mix of moods", "Mieszanka nastrojów"),
+    MoodBandLabel => ("Moods", "Nastroje"),
+    MoodBandHint => (
+        "A song counts as a mood when it scores 1.25 standard deviations or more above your library's average for that mood. Songs that don't stand out on any one of the five are the blend.",
+        "Utwór ma dany nastrój, gdy jego wynik jest co najmniej o 1,25 odchylenia standardowego wyższy od średniej Twojej biblioteki. Utwory, które nie wyróżniają się żadnym z pięciu nastrojów, tworzą mieszankę.",
+    ),
     // shell: skip link, queue panel, phone drawer
     SkipToContent => ("Skip to main content", "Przejdź do głównej treści"),
     QueueEyebrow => ("Up next", "Następne"),

@@ -12,6 +12,7 @@ mod icons;
 #[rustfmt::skip]
 mod icons_data;
 mod library_delete;
+mod library_moods;
 mod lyrics;
 mod media_session;
 mod metadata_editor;

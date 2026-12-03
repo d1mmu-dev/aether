@@ -180,9 +180,7 @@ pub fn library_page(
                 <div class="relative page-shell pt-8 pb-6">
                     <h1 class="text-4xl md:text-5xl font-bold tracking-tight text-white leading-none">{prefs.text(Msg::NavCollection)}</h1>
                     <p class="mt-3 text-sm tabular-nums text-[var(--text-secondary)] truncate transition-opacity duration-500">{count}</p>
-                    <div class="mt-3 h-1 w-full overflow-hidden rounded-full" style="background: rgba(255, 240, 214, 0.06);">
-                        <div class="flex h-full w-full"></div>
-                    </div>
+                    {crate::library_moods::band(ctx)}
                 </div>
             </header>
             <div class="relative page-shell pb-24">
@@ -267,6 +265,24 @@ pub fn media_card_with_progress(
     card: Card,
     progress: Option<f64>,
 ) -> DomNode {
+    card_node(locale, card, progress, None)
+}
+
+/// [`media_card`] with upstream's mood dot before the subtitle: the mood the album or artist shares with its tracks.
+pub fn media_card_with_mood(
+    locale: Computed<Locale>,
+    card: Card,
+    mood: Computed<Option<String>>,
+) -> DomNode {
+    card_node(locale, card, None, Some(mood))
+}
+
+fn card_node(
+    locale: Computed<Locale>,
+    card: Card,
+    progress: Option<f64>,
+    mood: Option<Computed<Option<String>>>,
+) -> DomNode {
     let Card {
         href,
         covers,
@@ -329,6 +345,10 @@ pub fn media_card_with_progress(
         },
         None => dom! { <span class="hidden" /> },
     };
+    let dot = match mood {
+        Some(mood) => crate::library_moods::dot(locale.clone(), mood),
+        None => dom! { <span class="hidden" /> },
+    };
     let hover_title = title.clone();
     let style = format!("--i: {};", index.min(20));
     let body = dom! {
@@ -343,6 +363,7 @@ pub fn media_card_with_progress(
                 <div class="pt-1.5 px-0.5">
                     <h3 class="text-sm font-bold text-white truncate tracking-tight" title={hover_title}>{title}</h3>
                     <p class="flex items-center gap-1.5 text-xs tabular-nums text-[var(--text-muted)] mt-0.5">
+                        {dot}
                         <span class="truncate">{subtitle}</span>
                     </p>
                 </div>

@@ -61,6 +61,8 @@ pub struct Ctx {
     pub vibe: crate::pages::vibe::Shared,
     /// Home's sections as they last answered, kept across visits (upstream's query cache).
     pub home: crate::pages::home_cache::Shared,
+    /// The library's mood summary for the collection band and card dots, kept across visits.
+    pub moods: crate::library_moods::Shared,
     /// Interface language and theme (device-level in this slice).
     pub prefs: crate::prefs::Prefs,
 }

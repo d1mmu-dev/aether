@@ -6,8 +6,9 @@ use aether_api_types::library::ArtistsResponse;
 use vertigo::{DomNode, Resource, Value, bind, computed_tuple, dom};
 
 use crate::api::client::load;
-use crate::components::{Card, Kind, Tab, library_page, media_card, media_grid};
+use crate::components::{Card, Kind, Tab, library_page, media_card_with_mood, media_grid};
 use crate::i18n::{Msg, album_count, artist_count};
+use crate::library_moods::{Owner, mood_of};
 use crate::route::Route;
 use crate::ui::{Ctx, Refine, cover_url, empty_state, error_row, loading_row, pager};
 
@@ -63,7 +64,8 @@ fn page(ctx: &Ctx, refine: Refine) -> DomNode {
                             .enumerate()
                             .map(|(i, a)| {
                                 let albums = a.album_count;
-                                media_card(locale.clone(), Card {
+                                let mood = mood_of(&ctx, Owner::Artist, a.id.to_string());
+                                media_card_with_mood(locale.clone(), Card {
                                     href: Route::Artist {
                                         id: a.id.to_string(),
                                     }
@@ -79,7 +81,7 @@ fn page(ctx: &Ctx, refine: Refine) -> DomNode {
                                     kind: Kind::Artist,
                                     on_play: None,
                                     index: i,
-                                })
+                                }, mood)
                             })
                             .collect();
                         dom! {
