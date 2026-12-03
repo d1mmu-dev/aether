@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Statystyki (S12b): rozdział „Według godzin” z siatką tygodnia 7×24; kliknięcie godziny pokazuje, co wtedy grało.
+
 Statystyki (S12a): strona w rozdziałach (Przegląd, Najczęściej grane, Niegrane, Inne statystyki), z odtwarzaniem utworów stojących za liczbami, pokryciem biblioteki i dekadami.
 
 Okładki w gęstości ekranu (S14b): na ekranach 2×/3× okładki ładują się w większym rozmiarze. S14 bez trybu TV zamknięte.
