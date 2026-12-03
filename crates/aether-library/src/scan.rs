@@ -932,6 +932,33 @@ async fn refresh_touched_once(pool: &PgPool, touched: &Touched) -> sqlx::Result<
     tx.commit().await
 }
 
+/// Looks for a picture of their own in albums that have no stored image and none found yet
+/// (D-385), so lists leave out a cover address the cover route would answer 404 for. An album
+/// whose picture was found is not looked at again: the cover route records it if the picture
+/// goes.
+async fn check_album_art(ctx: &LibraryCtx) -> Result<(), ScanError> {
+    let unchecked = aether_db::album_art::unchecked(&ctx.pool).await?;
+    if unchecked.is_empty() {
+        return Ok(());
+    }
+    let root = ctx.root.get();
+    let found = tokio::task::spawn_blocking(move || {
+        unchecked
+            .into_iter()
+            .map(|a| {
+                let found = a
+                    .paths
+                    .iter()
+                    .any(|p| crate::artwork::has_cover(&root.join(p)));
+                (a.album, found)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await?;
+    aether_db::album_art::record_all(&ctx.pool, &found).await?;
+    Ok(())
+}
+
 /// Re-derives what albums take from their present tracks: the tag MBIDs (R2) and the file
 /// genres of the albums and their artists. Run after tracks go missing, come back or are purged
 /// (an album with no present track keeps none). Locks in the folder refresh's order (albums,
@@ -1587,6 +1614,7 @@ async fn reconcile_with(
     if !report.root_empty_guard {
         // What could not be read this time is the list (D-383).
         aether_db::unreadable::replace(&ctx.pool, &report.failed).await?;
+        check_album_art(ctx).await?;
     }
     prune_empty(ctx).await?;
     progress.finish();

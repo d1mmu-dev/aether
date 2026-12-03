@@ -66,7 +66,7 @@ pub fn queue_item(t: &Track) -> QueueItem {
         album: Some(QueueAlbum {
             id: t.album.id.to_string(),
             title: t.album.title.clone(),
-            cover_art: Some(t.album.cover_art.clone()),
+            cover_art: t.album.cover_art.clone(),
         }),
     }
 }

@@ -55,6 +55,12 @@ pub async fn cover(
     }
     if let Some(root) = state.library_root() {
         let library = library_cover(state, data_dir.clone(), root, id, size).await?;
+        // Lists send this album's cover address only while a picture is there (D-385).
+        if image_source.is_none()
+            && let Err(e) = aether_db::album_art::record(&state.pool, id, library.is_some()).await
+        {
+            tracing::warn!(album = %id, error = %e, "could not record whether the album has a picture");
+        }
         if library.is_some() {
             return Ok(jpeg(library));
         }

@@ -519,7 +519,7 @@ fn queue_item(t: &PlayableTrack) -> QueueItem {
         album: Some(QueueAlbum {
             id: t.album.id.clone(),
             title: t.album.title.clone(),
-            cover_art: Some(t.album.cover_art.clone()).filter(|c| !c.is_empty()),
+            cover_art: t.album.cover_art.clone().filter(|c| !c.is_empty()),
         }),
     }
 }

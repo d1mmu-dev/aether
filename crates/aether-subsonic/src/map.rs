@@ -245,6 +245,7 @@ mod tests {
             album_artist_name: "The Beatles".into(),
             recording_mbid: None,
             isrc: None,
+            album_has_cover: true,
         }
     }
 

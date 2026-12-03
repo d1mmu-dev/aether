@@ -1147,6 +1147,44 @@ fn picard_audio(root: &Path, rel: &str, t: Tags, p: &Picard<'_>) {
     bump_mtime(&path);
 }
 
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn reconcile_records_which_albums_have_a_picture(pool: PgPool) {
+    if !require_ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    make_audio(
+        dir.path(),
+        "A/B/01.flac",
+        tags("A", "B", "one", "2000", "1"),
+    );
+    make_audio(
+        dir.path(),
+        "C/D/01.flac",
+        tags("C", "D", "one", "2000", "1"),
+    );
+    std::fs::write(dir.path().join("C/D/Cover.JPG"), b"picture").unwrap();
+    let found = |path: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let album = album_of(&pool, path).await;
+            sqlx::query_scalar::<_, Option<bool>>("SELECT art_found FROM albums WHERE id = $1")
+                .bind(album)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    rescan(&pool, dir.path()).await;
+    assert_eq!(found("A/B/01.flac").await, Some(false));
+    assert_eq!(found("C/D/01.flac").await, Some(true));
+
+    // A picture put next to unchanged files later is found by the next scan.
+    std::fs::write(dir.path().join("A/B/folder.png"), b"picture").unwrap();
+    rescan(&pool, dir.path()).await;
+    assert_eq!(found("A/B/01.flac").await, Some(true));
+}
+
 async fn rescan(pool: &PgPool, root: &Path) {
     let r = scan::reconcile(&ctx(pool, root)).await.unwrap();
     assert!(r.failed.is_empty(), "{:?}", r.failed);

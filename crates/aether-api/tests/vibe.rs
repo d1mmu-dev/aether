@@ -757,6 +757,11 @@ async fn map_shape_one_scale_sorted_rows_and_readings(pool: PgPool) {
     let b = mapped(&pool, "B", [4.0, 6.0, 10.0]).await;
     sqlx::query("INSERT INTO track_clap_readings (track_id,embedded_at,instrumentalness,acousticness,valence_raw,arousal_raw) SELECT track_id,created_at,0.3,0.4,0.75,0.6 FROM track_embeddings WHERE track_id=$1")
         .bind(a.track).execute(&pool).await.unwrap();
+    // The scan found no picture for these albums (D-385).
+    sqlx::query("UPDATE albums SET art_found = false")
+        .execute(&pool)
+        .await
+        .unwrap();
     // Spec §4.4: the map needs the feel probe; without it stale layouts are hidden.
     let state = with_assets(common::state(pool), true, false);
     let (_, token) = common::user_with_token(&state, "listener").await;

@@ -650,7 +650,7 @@ async fn warm_job_picks_for_profiles_seen_within_7_days(pool: PgPool) {
     );
 
     // A library with no cover at all is tried again next cycle: the day is not marked.
-    sqlx::query("UPDATE albums SET image_path = NULL")
+    sqlx::query("UPDATE albums SET image_path = NULL, art_found = false")
         .execute(&e.pool)
         .await
         .unwrap();

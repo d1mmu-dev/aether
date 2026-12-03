@@ -13,6 +13,8 @@ pub struct PlayableRow {
     pub artist_name: String,
     pub album_id: Uuid,
     pub album_title: String,
+    /// Whether the album may have a cover to show (D-385).
+    pub album_has_cover: bool,
 }
 
 pub async fn playable_slice(
@@ -23,7 +25,7 @@ pub async fn playable_slice(
     limit: i64,
     period: Period,
 ) -> sqlx::Result<Vec<PlayableRow>> {
-    let select = "SELECT t.id, coalesce(t.display_title,t.title) title, t.duration_secs duration, ar.id artist_id, coalesce(ar.display_name,ar.name) artist_name, al.id album_id, coalesce(al.display_title,al.title) album_title";
+    let select = "SELECT t.id, coalesce(t.display_title,t.title) title, t.duration_secs duration, ar.id artist_id, coalesce(ar.display_name,ar.name) artist_name, al.id album_id, coalesce(al.display_title,al.title) album_title, (al.image_path IS NOT NULL OR al.art_found IS NOT FALSE) album_has_cover";
     let joins = "JOIN albums al ON al.id=t.album_id JOIN artists ar ON ar.id=al.artist_id";
     match slice {
         "top" | "core" => {

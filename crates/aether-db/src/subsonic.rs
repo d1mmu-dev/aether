@@ -92,7 +92,7 @@ const SONG_SELECT: &str = "SELECT t.id, COALESCE(NULLIF(t.display_title, ''), t.
              ELSE t.artist_name END AS artist_name, t.duration_secs, t.disc, t.track_no,
         t.codec, t.bitrate, t.year, al.id AS album_id, COALESCE(NULLIF(al.display_title, ''), al.title) AS album_title, al.year AS album_year,
         ar.id AS album_artist_id, COALESCE(NULLIF(ar.display_name, ''), ar.name) AS album_artist_name, t.recording_mbid, t.isrc,
-        t.path, t.size, t.created_at, s.starred_at, r.rating,
+        (al.image_path IS NOT NULL OR al.art_found IS NOT FALSE) AS album_has_cover, t.path, t.size, t.created_at, s.starred_at, r.rating,
         COALESCE(
             (SELECT g.name FROM track_genres_effective e JOIN genres g ON g.id = e.genre_id
              WHERE e.track_id = t.id ORDER BY e.rank, g.name, g.id LIMIT 1),

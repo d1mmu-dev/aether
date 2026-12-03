@@ -406,7 +406,11 @@ fn album_body(
     let album = &detail.album;
     let token = ctx.session.current_token();
     let title = album_title(album).to_owned();
-    let art = match cover_url(&album.cover_art, 600, token.as_deref()) {
+    let art = match cover_url(
+        album.cover_art.as_deref().unwrap_or_default(),
+        600,
+        token.as_deref(),
+    ) {
         Some(src) => {
             let alt = title.clone();
             dom! { <img alt={alt} decoding="async" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
@@ -476,7 +480,11 @@ fn album_body(
     } else {
         add_album_button(ctx, &detail.tracks, alive)
     };
-    let cover = cover_url(&album.cover_art, 600, token.as_deref());
+    let cover = cover_url(
+        album.cover_art.as_deref().unwrap_or_default(),
+        600,
+        token.as_deref(),
+    );
     let title_extra = dom! {
         <div class="flex items-center gap-2 shrink-0">
             {edited_mark(ctx, album.has_user_overrides)}

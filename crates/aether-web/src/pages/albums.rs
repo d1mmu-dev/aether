@@ -92,7 +92,7 @@ fn page(ctx: &Ctx, artist: Option<String>, refine: Refine) -> DomNode {
                                 };
                                 media_card(locale.clone(), Card {
                                     href: Route::Album { id }.to_string(),
-                                    covers: cover_url(&a.cover_art, 300, token.as_deref())
+                                    covers: cover_url(a.cover_art.as_deref().unwrap_or_default(), 300, token.as_deref())
                                         .into_iter()
                                         .collect(),
                                     title: a.title.clone(),

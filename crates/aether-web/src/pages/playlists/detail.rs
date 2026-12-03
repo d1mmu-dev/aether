@@ -314,7 +314,11 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
 
     // Cover mosaic and the blurred hero backdrop of the leading cover.
     let token = ctx.session.current_token();
-    let ranked = mosaic_covers(tracks.iter().map(|t| t.album.cover_art.clone()));
+    let ranked = mosaic_covers(
+        tracks
+            .iter()
+            .map(|t| t.album.cover_art.clone().unwrap_or_default()),
+    );
     let cover_size = if ranked.len() == 1 { 400 } else { 200 };
     let covers: Vec<String> = ranked
         .iter()

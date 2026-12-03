@@ -63,7 +63,7 @@ pub async fn read_map(pool: &PgPool) -> sqlx::Result<MapRead> {
     let rows = sqlx::query_as(&format!(
         "WITH eligible AS (SELECT te.track_id, te.created_at FROM {})
          SELECT t.id, m.x, m.y, m.z, m.colour, t.title, ar.name AS artist,
-                ar.id AS artist_id, a.id AS album_id, a.image_path IS NOT NULL AS has_cover,
+                ar.id AS artist_id, a.id AS album_id, (a.image_path IS NOT NULL OR a.art_found IS NOT FALSE) AS has_cover,
                 r.valence_raw::float8 AS valence
          FROM eligible e JOIN matching_map m ON m.track_id=e.track_id AND m.embedded_at=e.created_at
          JOIN tracks t ON t.id=e.track_id JOIN albums a ON a.id=t.album_id

@@ -88,13 +88,14 @@ pub(super) fn parse_int(s: &str) -> Option<i64> {
 }
 
 /// The value the frontend hands to `api.getCoverArtUrl(id)`, which builds
-/// `/api/library/cover-art/<id>` from a bare id. The album id is that id.
-pub(super) fn cover(album: Uuid) -> String {
-    album.to_string()
+/// `/api/library/cover-art/<id>` from a bare id. The album id is that id; `None` (null, as
+/// upstream's `coverUrl`) when the album has no picture (D-385).
+pub(super) fn cover(album: Uuid, has_cover: bool) -> Option<String> {
+    has_cover.then(|| album.to_string())
 }
 
 pub(super) fn track_json(t: &TrackRow) -> Value {
-    let cover = cover(t.album_id);
+    let cover = cover(t.album_id, t.album_has_cover);
     json!({
         "id": t.id,
         "title": t.display_title.as_deref().filter(|s| !s.is_empty()).unwrap_or(&t.title),
@@ -132,7 +133,7 @@ pub(super) fn track_json(t: &TrackRow) -> Value {
 }
 
 pub(super) fn album_json(a: &AlbumRow) -> Value {
-    let cover = cover(a.id);
+    let cover = cover(a.id, a.has_cover);
     json!({
         "id": a.id,
         "title": a.title,

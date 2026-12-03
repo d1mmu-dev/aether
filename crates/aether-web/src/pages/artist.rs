@@ -265,9 +265,13 @@ fn discography(ctx: &Ctx, detail: &ArtistDetail, sort: AlbumSort, token: Option<
                             id: a.album.id.to_string(),
                         }
                         .to_string(),
-                        covers: cover_url(&a.album.cover_art, 300, token)
-                            .into_iter()
-                            .collect(),
+                        covers: cover_url(
+                            a.album.cover_art.as_deref().unwrap_or_default(),
+                            300,
+                            token,
+                        )
+                        .into_iter()
+                        .collect(),
                         title: album_title(&a.album).to_owned(),
                         subtitle: ctx
                             .prefs

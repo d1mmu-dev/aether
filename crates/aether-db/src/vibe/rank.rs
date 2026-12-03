@@ -123,7 +123,8 @@ pub struct LibraryTrack {
     pub duration_secs: i32,
     pub album_id: Uuid,
     pub album_title: String,
-    /// A stored cover exists (`image_path` set); the bytes are served by album id.
+    /// The album may have a cover to show: a stored image or its own picture (D-385); the
+    /// bytes are served by album id.
     pub album_has_cover: bool,
     pub artist_id: Uuid,
     pub artist_name: String,
@@ -375,7 +376,7 @@ fn standardised_feel<'a>(qb: &mut QueryBuilder<'a, Postgres>, state: &MatchingSt
 
 const TRACK_COLUMNS: &str =
     "e.track_id AS id, e.title, e.duration_secs, al.id AS album_id, al.title AS album_title,
-    (al.image_path IS NOT NULL) AS album_has_cover, ar.id AS artist_id, ar.name AS artist_name";
+    (al.image_path IS NOT NULL OR al.art_found IS NOT FALSE) AS album_has_cover, ar.id AS artist_id, ar.name AS artist_name";
 
 fn tally(keys: impl IntoIterator<Item = Uuid>) -> (Vec<Uuid>, Vec<i32>) {
     let mut counts: Vec<(Uuid, i32)> = vec![];
@@ -526,7 +527,7 @@ pub async fn score_library(
 pub async fn library_tracks(pool: &PgPool, ids: &[Uuid]) -> sqlx::Result<Vec<LibraryTrack>> {
     sqlx::query_as(
         "SELECT t.id, t.title, t.duration_secs, al.id AS album_id, al.title AS album_title,
-                (al.image_path IS NOT NULL) AS album_has_cover, ar.id AS artist_id, ar.name AS artist_name
+                (al.image_path IS NOT NULL OR al.art_found IS NOT FALSE) AS album_has_cover, ar.id AS artist_id, ar.name AS artist_name
          FROM tracks t JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id
          WHERE t.id = ANY($1)",
     )

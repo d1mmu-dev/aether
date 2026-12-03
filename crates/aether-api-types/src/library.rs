@@ -54,9 +54,10 @@ pub struct Album {
     pub id: Uuid,
     pub title: String,
     pub year: Option<i32>,
-    /// Bare album id; the cover is `/api/library/cover-art/<coverArt>`.
-    pub cover_url: String,
-    pub cover_art: String,
+    /// Bare album id; the cover is `/api/library/cover-art/<coverArt>`. `None` when the album
+    /// has no picture (D-385).
+    pub cover_url: Option<String>,
+    pub cover_art: Option<String>,
     pub artist_id: Uuid,
     pub artist: AlbumArtistRef,
     pub is_compilation: bool,
@@ -97,8 +98,8 @@ pub struct TrackAlbumRef {
     pub id: Uuid,
     pub title: String,
     pub year: Option<i32>,
-    pub cover_url: String,
-    pub cover_art: String,
+    pub cover_url: Option<String>,
+    pub cover_art: Option<String>,
     pub artist_id: Uuid,
     pub artist: AlbumArtistRef,
 }

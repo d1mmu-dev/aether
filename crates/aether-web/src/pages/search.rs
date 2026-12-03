@@ -507,9 +507,13 @@ fn groups(ctx: &Ctx, found: &SearchResponse, selected: Group) -> DomNode {
                             id: a.id.to_string(),
                         }
                         .to_string(),
-                        covers: cover_url(&a.cover_art, 300, token.as_deref())
-                            .into_iter()
-                            .collect(),
+                        covers: cover_url(
+                            a.cover_art.as_deref().unwrap_or_default(),
+                            300,
+                            token.as_deref(),
+                        )
+                        .into_iter()
+                        .collect(),
                         title: a.title.clone(),
                         subtitle: fixed_text(a.artist.name.clone()),
                         kind: Kind::Album,

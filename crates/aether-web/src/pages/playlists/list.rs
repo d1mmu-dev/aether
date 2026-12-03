@@ -22,7 +22,7 @@ fn covers_of(entry: &PlaylistListEntry, token: Option<&str>) -> Vec<String> {
         entry
             .items
             .iter()
-            .map(|item| item.track.album.cover_art.clone()),
+            .map(|item| item.track.album.cover_art.clone().unwrap_or_default()),
     );
     let size = if ranked.len() == 1 { 300 } else { 200 };
     ranked

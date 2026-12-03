@@ -348,7 +348,7 @@ pub async fn radio_rows(pool: &PgPool, ids: &[Uuid]) -> sqlx::Result<Vec<RadioRo
     sqlx::query_as(&format!(
         "SELECT t.id, t.title, t.display_title, t.duration_secs, t.track_no, t.disc, t.path,
                 ar.id AS artist_id, ar.name AS artist_name, {} AS artist_key,
-                a.id AS album_id, a.title AS album_title, (a.image_path IS NOT NULL) AS album_has_image
+                a.id AS album_id, a.title AS album_title, (a.image_path IS NOT NULL OR a.art_found IS NOT FALSE) AS album_has_image
          FROM tracks t JOIN albums a ON a.id = t.album_id JOIN artists ar ON ar.id = a.artist_id
          WHERE t.id = ANY($1) AND t.missing_since IS NULL",
         crate::mixes::recipe::artist_sql()
@@ -391,7 +391,7 @@ pub async fn first_cover(pool: &PgPool, ids: &[Uuid]) -> sqlx::Result<Option<Str
     let cover: Option<Uuid> = sqlx::query_scalar(
         "SELECT a.id FROM unnest($1::uuid[]) WITH ORDINALITY u(id, ord)
          JOIN tracks t ON t.id = u.id JOIN albums a ON a.id = t.album_id
-         WHERE a.image_path IS NOT NULL
+         WHERE (a.image_path IS NOT NULL OR a.art_found IS NOT FALSE)
          ORDER BY u.ord LIMIT 1",
     )
     .bind(ids)

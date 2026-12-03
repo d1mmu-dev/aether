@@ -103,7 +103,7 @@ async fn detail(
         "album": {
             "id": t.album_id,
             "title": t.album_title,
-            "coverArt": cover(t.album_id),
+            "coverArt": cover(t.album_id, t.album_has_cover),
         },
         "duration": t.duration_secs,
         "audioFeatures": null,

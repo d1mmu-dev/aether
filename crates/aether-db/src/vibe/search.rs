@@ -27,7 +27,7 @@ fn searchable() -> String {
     format!(
         "SELECT t.id,t.title,t.duration_secs AS duration,t.track_no,
         t.embedding <=> $1::real[]::vector AS distance,
-        al.id AS album_id,al.title AS album_title,(al.image_path IS NOT NULL) AS album_has_cover,
+        al.id AS album_id,al.title AS album_title,(al.image_path IS NOT NULL OR al.art_found IS NOT FALSE) AS album_has_cover,
         ar.id AS artist_id,ar.name AS artist_name
         FROM (SELECT t.*,te.embedding FROM {}) t
         JOIN albums al ON al.id=t.album_id JOIN artists ar ON ar.id=al.artist_id",
