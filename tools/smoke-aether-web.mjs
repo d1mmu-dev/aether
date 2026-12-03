@@ -61,6 +61,9 @@ const visit = async (who, pages) => {
       await wait("document.readyState==='complete'");
       await sleep(1500);
       if (await ev('document.documentElement.scrollWidth>innerWidth+1')) issues.push({ page: current, kind: 'layout', text: 'horizontal scroll' });
+      // D-389: a media URL carries a stream token, never the session's access token.
+      const leaked = await ev(`(()=>{const s=JSON.parse(localStorage.getItem('aether-web.session')||'null')?.token;const urls=[...document.querySelectorAll('img[src],audio[src],source[src]')].map(e=>e.src);return s?urls.filter(u=>u.includes(encodeURIComponent(s))||u.includes(s)).length:0})()`);
+      if (leaked) issues.push({ page: current, kind: 'token', text: `${leaked} media URL(s) carry the access token` });
       if (await ev("/\\b404\\b|not found|nie znaleziono/i.test((document.querySelector('main')?.innerText||'').slice(0,300))")) issues.push({ page: current, kind: 'notfound', text: 'page says not found' });
       visited.push(current);
     }
