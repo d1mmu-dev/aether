@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Statystyki (S12a): strona w rozdziałach (Przegląd, Najczęściej grane, Niegrane, Inne statystyki), z odtwarzaniem utworów stojących za liczbami, pokryciem biblioteki i dekadami.
+
 Okładki w gęstości ekranu (S14b): na ekranach 2×/3× okładki ładują się w większym rozmiarze. S14 bez trybu TV zamknięte.
 
 Aplikacja do zainstalowania (S14a): ikona strony, manifest, ikony ekranu głównego, service worker trzymający okładki w pamięci i strona „You're offline” bez sieci.
