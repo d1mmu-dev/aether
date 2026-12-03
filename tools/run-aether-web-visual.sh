@@ -129,7 +129,7 @@ up() {
   restored="$(sed -n 's/^AETHER_REFERENCE_COPY_RESTORED=//p' <<<"$prov")"
   { [ -n "$sha" ] && [ -n "$frontend" ] && [ -n "$manifest" ] && [ -n "$restored" ]; } \
     || { echo "prepare-kima-hub-reference.sh printed incomplete provenance" >&2; exit 1; }
-  grep -E '^AETHER_(HUB_REFERENCE|REFERENCE)_[A-Z_]+=' <<<"$prov" >"$dir/reference.env"
+  grep -E '^AETHER_(UPSTREAM_REFERENCE|REFERENCE)_[A-Z_]+=' <<<"$prov" >"$dir/reference.env"
   next="$(reference_next_bin "$frontend")" || exit 1
   if alive "${LEGACY_PID:-}"; then
     reason="$(reference_restart_reason "${REF_SHA:-}" "${REF_FRONTEND:-}" "${REF_MANIFEST:-}" "$sha" "$frontend" "$manifest" "$restored")"

@@ -304,7 +304,7 @@ async function main() {
   const QUERY = 'blues'; // matches a track of the seeded library on both frontends
 
   // Each page: how to reach it on each side, plus an optional `act` run after load (identical user action).
-  const typeWeb = `(async()=>{const i=document.querySelector('input');i.focus();i.value=${JSON.stringify(QUERY)};i.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,1500))})()`;
+  const typeWeb = `(async()=>{const i=document.querySelector('header input[type=text]');i.focus();i.value=${JSON.stringify(QUERY)};i.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,1500))})()`;
   const typeLegacy = `(async()=>{await new Promise(r=>setTimeout(r,1500))})()`;
   // The same user action on both sides: press the first row's Play button, let it load, pause at 0:00.
   const playFirst = `(async()=>{const b=document.querySelector('main button[aria-label=Play]');if(b)b.click();await new Promise(r=>setTimeout(r,2000));const a=document.querySelector('audio');if(a){a.pause();a.currentTime=0}await new Promise(r=>setTimeout(r,500))})()`;
@@ -330,9 +330,13 @@ async function main() {
     // The first station section (the gaps between sections are D-282's accepted `.section-stack` spacing).
     { name: 'radio', legacy: '/radio', web: '/radio', auth: true,
       crop: { name: 'quick-start', legacy: 'div.min-h-screen section', web: '[data-testid="radio-page"] section' } },
+    { name: 'album', legacy: `/album/${album.id}`, web: `/album?id=${album.id}`, auth: true },
+    { name: 'artist', legacy: `/artist/${album.artistId ?? album.artist?.id}`, web: `/artist?id=${album.artistId ?? album.artist?.id}`, auth: true },
+    { name: 'stats', legacy: '/stats', web: '/stats', auth: true },
+    { name: 'podcasts', legacy: '/podcasts', web: '/podcasts', auth: true },
+    { name: 'vibe', legacy: '/vibe', web: '/vibe', auth: true },
     { name: 'player', legacy: '/collection?tab=tracks', web: '/collection/tracks', auth: true, actWeb: playFirst, actLegacy: playFirst, note: 'player bar with a track loaded' },
   ].filter((p) => !ONLY || ONLY.includes(p.name));
-  void album;
 
   const rows = [];
   for (const [w, h] of VIEWPORTS) {
