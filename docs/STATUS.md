@@ -1,5 +1,7 @@
 # Aether — stan prac
 
+Okładki w gęstości ekranu (S14b): na ekranach 2×/3× okładki ładują się w większym rozmiarze. S14 bez trybu TV zamknięte.
+
 Aplikacja do zainstalowania (S14a): ikona strony, manifest, ikony ekranu głównego, service worker trzymający okładki w pamięci i strona „You're offline” bez sieci.
 
 Nagłówki albumu i wykonawcy (S11d): rozmyta okładka w tle i odcień z jej kolorów, znacznik „Edytowano” i ołówek przy tytule. S11 zamknięte.
