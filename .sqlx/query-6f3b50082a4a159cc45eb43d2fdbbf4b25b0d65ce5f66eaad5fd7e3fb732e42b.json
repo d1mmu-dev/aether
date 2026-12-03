@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM http_cache",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "6f3b50082a4a159cc45eb43d2fdbbf4b25b0d65ce5f66eaad5fd7e3fb732e42b"
+}

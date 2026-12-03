@@ -1584,6 +1584,10 @@ async fn reconcile_with(
         }
         refresh_albums(&ctx.pool, retired.albums.into_iter().collect()).await?;
     }
+    if !report.root_empty_guard {
+        // What could not be read this time is the list (D-383).
+        aether_db::unreadable::replace(&ctx.pool, &report.failed).await?;
+    }
     prune_empty(ctx).await?;
     progress.finish();
     if !report.failed.is_empty() {

@@ -228,6 +228,16 @@ pub async fn run_attempt(
                 }
                 outcome => tracing::debug!(%path, ?outcome, "library file updated"),
             }
+            let reason = match &outcome {
+                PathOutcome::Failed(reason) => Some(Some(reason.as_str())),
+                PathOutcome::RootUnavailable | PathOutcome::Ignored => None,
+                _ => Some(None),
+            };
+            if let Some(reason) = reason {
+                aether_db::unreadable::set(&ctx.pool, &path, reason)
+                    .await
+                    .map_err(|e| JobError::Retry(e.to_string()))?;
+            }
             Ok(matches!(
                 outcome,
                 PathOutcome::Added

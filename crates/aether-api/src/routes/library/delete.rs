@@ -38,34 +38,34 @@ pub struct DeleteQuery {
 
 pub async fn track(
     state: State<AppState>,
-    admin: AdminUser,
+    _admin: AdminUser,
     id: Path<String>,
     q: Query<DeleteQuery>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    delete(state, admin, DeleteKind::Track, id, q).await
+    delete(state, DeleteKind::Track, id, q).await
 }
 
 pub async fn album(
     state: State<AppState>,
-    admin: AdminUser,
+    _admin: AdminUser,
     id: Path<String>,
     q: Query<DeleteQuery>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    delete(state, admin, DeleteKind::Album, id, q).await
+    delete(state, DeleteKind::Album, id, q).await
 }
 
 pub async fn artist(
     state: State<AppState>,
-    admin: AdminUser,
+    _admin: AdminUser,
     id: Path<String>,
     q: Query<DeleteQuery>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    delete(state, admin, DeleteKind::Artist, id, q).await
+    delete(state, DeleteKind::Artist, id, q).await
 }
 
+/// The three routes' work, after their admin check.
 async fn delete(
     State(state): State<AppState>,
-    _admin: AdminUser,
     kind: DeleteKind,
     Path(id): Path<String>,
     Query(q): Query<DeleteQuery>,

@@ -70,6 +70,7 @@ async fn show(State(state): State<AppState>, _admin: AdminUser) -> Result<Json<V
         "autoEnrichMetadata": state.identify.enabled(),
         "autoEnrichMetadataLocked": state.identify.locked(),
         "enrichmentConcurrency": kv.enrichment_concurrency,
+        "audioAnalyzerWorkers": kv.analysis_workers.unwrap_or(aether_ident::DEFAULT_ANALYSIS_WORKERS),
         "autotagAutoApply": kv.autotag_auto_apply.as_str(),
         "podcastChartCountry": kv.podcast_chart_country,
         // Upstream's switch for the daily update check (M5b Task 17, D-270).
@@ -172,6 +173,18 @@ fn changes(
                 }
                 out.push(Change::Plain(key, value.clone()));
             }
+            Key::AnalysisWorkers => match value.as_u64() {
+                Some(n)
+                    if (1..=aether_db::settings_kv::MAX_ANALYSIS_WORKERS as u64).contains(&n) =>
+                {
+                    out.push(Change::Plain(key, value.clone()))
+                }
+                _ => {
+                    return Err(invalid(
+                        "audioAnalyzerWorkers must be a whole number from 1 to 20".into(),
+                    ));
+                }
+            },
             Key::EnrichmentConcurrency => match value.as_i64() {
                 Some(1..=5) => out.push(Change::Plain(key, value.clone())),
                 _ => {

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO unreadable_files (path, reason) VALUES ($1, $2)\n                 ON CONFLICT (path) DO UPDATE SET reason = EXCLUDED.reason, seen_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "09b8ac7f77fc592c03bea6d421660c34ea7cf12e76dff9f83baf9588d93b73ff"
+}

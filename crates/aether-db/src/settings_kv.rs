@@ -26,10 +26,12 @@ pub enum Key {
     SlskdUrl,
     /// M7: the slskd API key (secret).
     SlskdApiKey,
+    /// M10 S16: audio analysis workers (1..=20, D-253); read at startup, the environment wins.
+    AnalysisWorkers,
 }
 
 impl Key {
-    pub const ALL: [Key; 10] = [
+    pub const ALL: [Key; 11] = [
         Key::AcoustidApiKey,
         Key::FanartApiKey,
         Key::FanartEnabled,
@@ -40,6 +42,7 @@ impl Key {
         Key::SoulseekEnabled,
         Key::SlskdUrl,
         Key::SlskdApiKey,
+        Key::AnalysisWorkers,
     ];
 
     /// The camelCase key of spec §15.1, used as the row key and the JSON field.
@@ -55,6 +58,7 @@ impl Key {
             Key::SoulseekEnabled => "soulseekEnabled",
             Key::SlskdUrl => "slskdUrl",
             Key::SlskdApiKey => "slskdApiKey",
+            Key::AnalysisWorkers => "audioAnalyzerWorkers",
         }
     }
 
@@ -105,7 +109,12 @@ pub struct KvSettings {
     pub soulseek_enabled: bool,
     pub slskd_url: Option<String>,
     pub slskd_api_key: Option<String>,
+    /// The stored analysis worker count, if any (1..=[`MAX_ANALYSIS_WORKERS`]).
+    pub analysis_workers: Option<usize>,
 }
+
+/// The largest analysis worker count (one claim batch; `aether_core::config::MAX_ANALYSIS_WORKERS`).
+pub const MAX_ANALYSIS_WORKERS: usize = 20;
 
 impl Default for KvSettings {
     fn default() -> Self {
@@ -120,6 +129,7 @@ impl Default for KvSettings {
             soulseek_enabled: false,
             slskd_url: None,
             slskd_api_key: None,
+            analysis_workers: None,
         }
     }
 }
@@ -143,6 +153,7 @@ impl std::fmt::Debug for KvSettings {
             .field("podcast_chart_country", &self.podcast_chart_country)
             .field("soulseek_enabled", &self.soulseek_enabled)
             .field("slskd_url", &self.slskd_url)
+            .field("analysis_workers", &self.analysis_workers)
             .field("slskd_api_key", &self.slskd_api_key.as_ref().map(|_| ".."))
             .finish()
     }
@@ -212,6 +223,12 @@ pub async fn load(pool: &PgPool, cipher: &Cipher) -> sqlx::Result<KvSettings> {
             }
             Key::SoulseekEnabled => out.soulseek_enabled = value.as_bool().unwrap_or(false),
             Key::SlskdUrl => out.slskd_url = value.as_str().map(str::to_string),
+            Key::AnalysisWorkers => {
+                out.analysis_workers = value
+                    .as_u64()
+                    .map(|n| n as usize)
+                    .filter(|n| (1..=MAX_ANALYSIS_WORKERS).contains(n));
+            }
             _ => {}
         }
     }

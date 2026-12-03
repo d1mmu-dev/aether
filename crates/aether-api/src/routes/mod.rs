@@ -12,6 +12,7 @@ mod events;
 mod health;
 mod library;
 mod library_watch;
+mod maintenance;
 mod mixes;
 mod onboarding;
 mod playback_state;
@@ -46,6 +47,7 @@ pub fn router(state: AppState) -> Router {
         .merge(system::routes())
         .merge(stubs::routes())
         .merge(system_settings::routes())
+        .merge(maintenance::routes())
         .merge(soulseek::routes())
         .merge(soulseek_downloads::routes())
         .merge(soulseek_network::routes())

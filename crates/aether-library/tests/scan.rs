@@ -4320,3 +4320,31 @@ async fn deleted_albums_stay_out_or_lose_their_files(pool: PgPool) {
     );
     assert_eq!(count(&pool, "tracks").await, 2);
 }
+
+/// D-383: a full scan lists the files it could not read; a later good read of the path drops it.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn unreadable_files_are_listed_until_read(pool: PgPool) {
+    if !require_ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    make_audio(root, "A/X/01.flac", tags("A", "X", "One", "2001", "1"));
+    std::fs::write(root.join("A/X/02.flac"), b"not audio at all").unwrap();
+    let c = ctx(&pool, root);
+    scan::reconcile(&c).await.unwrap();
+    let list = aether_db::unreadable::list(&pool).await.unwrap();
+    assert_eq!(
+        list.iter().map(|u| u.path.as_str()).collect::<Vec<_>>(),
+        vec!["A/X/02.flac"]
+    );
+    assert!(!list[0].reason.is_empty());
+
+    make_audio(root, "A/X/02.flac", tags("A", "X", "Two", "2001", "2"));
+    let payload = serde_json::json!({"kind": "path", "path": "A/X/02.flac"});
+    aether_library::jobs::run(&c, &payload, &Default::default())
+        .await
+        .unwrap();
+    assert!(aether_db::unreadable::list(&pool).await.unwrap().is_empty());
+    assert_eq!(count(&pool, "tracks").await, 2);
+}

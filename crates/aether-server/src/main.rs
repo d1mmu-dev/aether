@@ -101,6 +101,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("reading the source pauses")?;
     net.set_concurrency(kv.enrichment_concurrency);
+    let stored_analysis_workers = kv.analysis_workers;
     // Fingerprinting needs ffmpeg; AcoustID can be switched off by env (spec §9.4).
     let ffmpeg = aether_ident::chromaprint::ffmpeg_available().await;
     if !ffmpeg {
@@ -165,7 +166,11 @@ async fn main() -> anyhow::Result<()> {
     let analysis = aether_ident::AnalysisConfig {
         model_dir: config.musicnn_model_dir.clone(),
         disabled: config.disable_musicnn,
-        workers: aether_ident::AnalysisConfig::resolve_workers(config.analysis_workers, cores),
+        // The environment wins over the stored setting (Settings → Library, D-253).
+        workers: aether_ident::AnalysisConfig::resolve_workers(
+            config.analysis_workers.or(stored_analysis_workers),
+            cores,
+        ),
         ..Default::default()
     };
     if config
