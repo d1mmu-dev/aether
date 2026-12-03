@@ -1,6 +1,7 @@
 //! Existing enrichment progress and reversible operator controls.
 mod hidden;
 mod maintenance;
+mod upkeep;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -344,6 +345,7 @@ pub fn render(ctx: &Ctx, me: Computed<Resource<Rc<MeResponse>>>) -> DomNode {
                 .child(content)
                 .child(maintenance)
                 .child(hidden::render(&ctx))
+                .child(upkeep::render(&ctx))
                 .into()
         }),
     )

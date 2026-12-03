@@ -102,6 +102,31 @@ catalogue! {
     DeleteFilesWarning => ("The files are deleted for good. This can't be undone.", "Pliki zostaną usunięte na zawsze. Tego nie da się cofnąć."),
     Deleting => ("Deleting", "Usuwanie"),
     DeleteFailed => ("Could not delete. Try again.", "Nie udało się usunąć. Spróbuj ponownie."),
+    CachesTitle => ("Caches", "Pamięć podręczna"),
+    CachesHint => (
+        "Saved answers from MusicBrainz, AcoustID, fanart.tv and the other sources, and converted audio. Everything is fetched or converted again when needed.",
+        "Zapisane odpowiedzi z MusicBrainz, AcoustID, fanart.tv i innych źródeł oraz przekonwertowany dźwięk. Wszystko zostanie pobrane lub przekonwertowane ponownie, gdy będzie potrzebne.",
+    ),
+    CachesClear => ("Clear caches", "Wyczyść pamięć podręczną"),
+    WorkersTitle => ("Audio analysis workers", "Wątki analizy dźwięku"),
+    WorkersHint => (
+        "How many songs are analysed at once. More is faster and uses more processor and memory.",
+        "Ile utworów jest analizowanych naraz. Więcej to szybciej, ale większe użycie procesora i pamięci.",
+    ),
+    WorkersLabel => ("Workers", "Wątki"),
+    WorkersAfterRestart => ("Applies after the server restarts.", "Zadziała po ponownym uruchomieniu serwera."),
+    WorkersFromEnv => (
+        "Set by AETHER_ANALYSIS_WORKERS on the server.",
+        "Ustawione na serwerze przez AETHER_ANALYSIS_WORKERS.",
+    ),
+    UnreadableTitle => ("Files that could not be read", "Pliki, których nie udało się odczytać"),
+    UnreadableHint => (
+        "Found in the last library scan; they may be damaged or incomplete.",
+        "Znalezione przy ostatnim skanowaniu biblioteki; mogą być uszkodzone lub niepełne.",
+    ),
+    UnreadableNone => ("None", "Brak"),
+    UnreadableRetry => ("Try again", "Spróbuj ponownie"),
+    UnreadableQueued => ("Reading the file again", "Ponowny odczyt pliku"),
     HiddenTitle => ("Kept on disk, hidden from the library", "Zostawione na dysku, ukryte w bibliotece"),
     HiddenHint => (
         "Songs deleted from the library without their files. Bring one back to read it in the next scan.",
@@ -3072,6 +3097,29 @@ pub fn false_rule(
         (Locale::Pl, Some(r), Some(s)) => {
             format!("Najkrótsze {} · liczy się po {}", clock(s), clock(r))
         }
+    }
+}
+
+pub fn caches_cleared(locale: Locale, n: u64) -> String {
+    match (locale, n) {
+        (Locale::En, 0) => "No cache entries to clear".to_owned(),
+        (Locale::En, n) => format!(
+            "Cleared {} cache {}",
+            grouped(locale, n as i64),
+            if n == 1 { "entry" } else { "entries" }
+        ),
+        (Locale::Pl, 0) => "Pamięć podręczna była pusta".to_owned(),
+        (Locale::Pl, n) => format!(
+            "Wyczyszczono wpisy pamięci podręcznej: {}",
+            grouped(locale, n as i64)
+        ),
+    }
+}
+
+pub fn unreadable_count(locale: Locale, n: usize) -> String {
+    match locale {
+        Locale::En => format!("{n} {}", if n == 1 { "file" } else { "files" }),
+        Locale::Pl => format!("Pliki: {n}"),
     }
 }
 
