@@ -1,6 +1,7 @@
 // Drives a real headless Chromium through aether-web over raw CDP (no Playwright; that suite is deferred).
 // Needs the dev stack running (tools/run-aether-web-dev.sh) with an admin account ALREADY created and a
-// scanned library containing the "Disc Band / Double Album" tracks of tools/make-fixture-library.sh.
+// scanned library containing the "Disc Band / Double Album" tracks of tools/make-fixture-library.sh, generated
+// with DUR=40 (the seek and listening checks need tracks over 30 s: shorter ones never count as a play).
 //   CHROME=/path/to/chrome ADMIN_USER=admin ADMIN_PASS=... [BASE=http://127.0.0.1:4444]
 //   --ssr (or SSR=1)  target the aether-server origin that serves aether-web through the embedded SSR
 //                     (tools/run-aether-web-dev.sh --ssr): BASE defaults to http://127.0.0.1:$AETHER_PORT (3030), and
@@ -25,7 +26,7 @@ import os from 'node:os';
 const SSR = process.argv.includes('--ssr') || process.env.SSR === '1';
 const BASE = process.env.BASE || (SSR ? 'http://127.0.0.1:' + (process.env.AETHER_PORT || '3030') : 'http://127.0.0.1:4444');
 const MUSIC = process.env.MUSIC;
-const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=' + PORT,
+const chrome = spawn(CHROME, ['--headless=new', '--no-sandbox', '--disable-extensions', '--disable-gpu', '--remote-debugging-port=' + PORT,
   ...(process.argv.includes('--standard-autoplay') ? [] : ['--autoplay-policy=no-user-gesture-required']), '--mute-audio', '--window-size=1100,800',
   '--user-data-dir=' + fs.mkdtempSync(os.tmpdir() + '/aether-web-e2e-'), 'about:blank'], { stdio: 'ignore' });
 process.on('exit', () => chrome.kill());
@@ -162,9 +163,9 @@ check('legacy storage key untouched', (await ev(`localStorage.getItem('auth_toke
 check('artists listed', (await text()).includes('Disc Band'));
 
 await clickText('a', 'Disc Band'); await sleep(1500);
-check('artist -> albums route', (await ev('location.pathname + location.search')).startsWith('/collection/albums?artist='));
+check('artist -> artist page', (await ev('location.pathname + location.search')).startsWith('/artist?id='));
 await ev(`document.querySelector('main .grid-media a').click()`); await sleep(1500);
-check('album -> tracks route', (await ev('location.pathname + location.search')).startsWith('/collection/tracks?album='));
+check('album card -> album page', (await ev('location.pathname + location.search')).startsWith('/album?id='));
 const tracksText = await text();
 check('tracks listed', tracksText.includes('Song 1-1') && tracksText.includes('Song 2-3'));
 
@@ -180,7 +181,8 @@ if (process.argv.includes('--standard-autoplay')) {
 await sleep(3500);
 console.log('audio events:', JSON.stringify(await ev('window.__log')));
 let a1 = await audio(); await sleep(1500); let a2 = await audio();
-check('stream URL is the existing endpoint with ?token=', a1 && /\/api\/library\/tracks\/[0-9a-f-]+\/stream\?token=/.test(a1.src), a1 && a1.src);
+// The quality the server resolved is pinned before the token (D-316).
+check('stream URL is the existing endpoint with ?token=', a1 && /\/api\/library\/tracks\/[0-9a-f-]+\/stream\?(quality=[a-z0-9]+&)?token=/.test(a1.src), a1 && a1.src);
 check('audio is really playing (readyState>=3, not paused, currentTime advancing)', a1 && !a1.paused && a1.rs >= 3 && a2.t > a1.t, JSON.stringify([a1, a2]));
 check('player shows the title and elapsed time', /Song 1-2/.test(await text()) && !/0:00 \/ 0:00/.test(await text()));
 
