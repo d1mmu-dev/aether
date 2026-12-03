@@ -33,6 +33,7 @@ mod stats;
 mod stubs;
 mod system;
 mod system_settings;
+mod two_factor;
 mod vibe;
 mod vibe_encoding;
 mod vibe_matching;
@@ -43,6 +44,7 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health::health))
         .merge(onboarding::routes())
         .merge(auth::routes())
+        .merge(two_factor::routes())
         .merge(api_keys::routes())
         .merge(system::routes())
         .merge(stubs::routes())

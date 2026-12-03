@@ -39,6 +39,9 @@ hmac = "0.13"
 md-5 = "0.11"
 percent-encoding = "2"
 form_urlencoded = "1"
+data-encoding = "2"
+subtle = "2"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 quick-xml = "0.37"
 notify-debouncer-full = "0.7"
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }

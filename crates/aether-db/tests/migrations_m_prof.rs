@@ -36,13 +36,19 @@ const UNTOUCHED: [(&str, &str); 3] = [("playlist_items", "id"), ("jobs", "id"), 
 /// `playlists.mix_id` (0063, M5b) on every playlist that is not a saved mix, and
 /// `user_settings.ui_locale`/`ui_theme` (0066, D-287) and `podcast_chart_country` (0069, D-319)
 /// because no profile has chosen yet, and `users.username_key` (0073, D-390), which the server
-/// fills at start, not the migration.
-const LATER_COLUMNS: [(&str, &str); 5] = [
+/// fills at start, not the migration, and the 2FA columns (0074, D-391), empty until someone turns
+/// it on.
+const LATER_COLUMNS: [(&str, &str); 10] = [
     ("playlists", "mix_id"),
     ("user_settings", "ui_locale"),
     ("user_settings", "ui_theme"),
     ("user_settings", "podcast_chart_country"),
     ("users", "username_key"),
+    ("users", "two_factor_secret"),
+    ("users", "two_factor_recovery"),
+    ("users", "two_factor_pending"),
+    ("users", "two_factor_pending_at"),
+    ("users", "two_factor_last_step"),
 ];
 
 /// After the complete migration set every `LATER_COLUMNS` column exists and stays null on
@@ -60,7 +66,8 @@ async fn assert_later_columns_null(pool: &PgPool) {
         .unwrap();
         assert!(exists, "{table}.{column} missing");
         let (rows, set): (i64, i64) =
-            sqlx::query_as(&format!("SELECT count(*), count({column}) FROM {table}"))
+            // Empty is null, or 0 for `two_factor_last_step`.
+            sqlx::query_as(&format!("SELECT count(*), count(NULLIF({column}::text, '0')) FROM {table}"))
                 .fetch_one(pool)
                 .await
                 .unwrap();
@@ -125,7 +132,8 @@ async fn snapshot(pool: &PgPool, owner: &str) -> Vec<(String, Value)> {
                                 if t == *table
                                     && let Some(v) = map.remove(column)
                                 {
-                                    assert!(v.is_null(), "{table}.{column} = {v}");
+                                    // Empty: null, or 0 for `two_factor_last_step`.
+                                    assert!(v.is_null() || v == 0, "{table}.{column} = {v}");
                                 }
                             }
                         }

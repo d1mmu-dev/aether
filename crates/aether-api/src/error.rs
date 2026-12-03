@@ -29,6 +29,12 @@ pub enum ApiError {
     Unprocessable(&'static str),
     #[error("{0}")]
     Unauthorized(&'static str),
+    /// 401 `{"error": message, "code": code}`: a sign-in step a client answers by code (2FA, D-391).
+    #[error("{message}")]
+    UnauthorizedCode {
+        message: &'static str,
+        code: &'static str,
+    },
     #[error("{0}")]
     Forbidden(&'static str),
     #[error("{0}")]
@@ -104,7 +110,7 @@ impl ApiError {
             | Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
             Self::BadFeed(_) | Self::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::Unauthorized(_) => StatusCode::UNAUTHORIZED,
+            Self::Unauthorized(_) | Self::UnauthorizedCode { .. } => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) | Self::ConflictMessage(_) | Self::ConflictWith { .. } => {
@@ -130,6 +136,7 @@ impl ApiError {
             Self::BadFeed(detail) => {
                 json!({"error": "Podcast feed could not be read", "detail": detail})
             }
+            Self::UnauthorizedCode { message, code } => json!({ "error": message, "code": code }),
             Self::ConflictWith { message, extra } => {
                 let mut body = extra.as_object().cloned().unwrap_or_default();
                 body.insert("error".into(), json!(message));

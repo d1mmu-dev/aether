@@ -47,6 +47,8 @@ struct UserRow {
     username: String,
     role: Role,
     created_at: String,
+    #[serde(default)]
+    two_factor_enabled: bool,
 }
 
 pub fn render(ctx: &Ctx, me: Computed<Resource<Rc<MeResponse>>>) -> DomNode {
@@ -162,6 +164,23 @@ fn body(
             }
         });
         let disabled = busy.map(move |b| b || id == current);
+        // For a person who lost their authenticator and recovery codes (D-391); their sessions end.
+        let reset_2fa = if user.two_factor_enabled {
+            let reset = bind!(ctx, busy, error, revision, |_| {
+                if vertigo::transaction(|c| busy.get(c)) { return; }
+                busy.set(true); error.set(None);
+                get_driver().spawn(bind!(ctx, busy, error, revision, async move {
+                    match ctx.client.post::<_, aether_api_types::playlists::MessageResponse>(&format!("/api/auth/users/{id}/reset-2fa"), &()).await {
+                        Ok(_) => { ctx.notify(ctx.prefs.now(Msg::UsersReset2faDone)); revision.change(|n| *n += 1); }
+                        Err(e) => error.set(Some(UiError::Server(e.message))),
+                    }
+                    busy.set(false);
+                }));
+            });
+            dom! { <button type="button" name="reset-user-2fa" class={super::BUTTON} disabled={flag(busy.to_computed())} on_click={reset}>{ctx.prefs.text(Msg::UsersReset2fa)}</button> }
+        } else {
+            dom! { <span class="hidden" /> }
+        };
         let dialog = confirming.render_value(bind!(ctx, confirming, confirmation, name, busy, error, revision, |chosen| {
             if chosen != Some(id) { return dom! { <span class="hidden" /> }; }
             let disabled = Computed::from(bind!(confirmation, name, busy, |c| { busy.get(c) || confirmation.get(c) != name }));
@@ -193,7 +212,10 @@ fn body(
             <div data-user-id={id.to_string()} data-user-name={name.clone()} class="rounded-lg border border-white/10 p-3">
                 <div class="flex items-center justify-between gap-3">
                     <div class="min-w-0"><p class="font-semibold break-all">{name}</p><p class="t-meta">{label}<span class="ml-2">{date}</span></p></div>
-                    <button type="button" name="delete-user" class={super::BUTTON} title={ctx.prefs.text(Msg::UsersDeleteAction)} aria-label={ctx.prefs.text(Msg::UsersDeleteAction)} disabled={flag(disabled)} on_click={ask}>{ctx.prefs.text(Msg::Delete)}</button>
+                    <div class="flex flex-wrap gap-2 justify-end">
+                        {reset_2fa}
+                        <button type="button" name="delete-user" class={super::BUTTON} title={ctx.prefs.text(Msg::UsersDeleteAction)} aria-label={ctx.prefs.text(Msg::UsersDeleteAction)} disabled={flag(disabled)} on_click={ask}>{ctx.prefs.text(Msg::Delete)}</button>
+                    </div>
                 </div>
                 {dialog}
             </div>

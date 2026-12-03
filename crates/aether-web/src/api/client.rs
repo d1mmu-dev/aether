@@ -289,6 +289,7 @@ mod tests {
         let creds = Credentials {
             username: "a".into(),
             password: "b".into(),
+            token: None,
         };
         let signed_in = build_request(
             FetchMethod::POST,

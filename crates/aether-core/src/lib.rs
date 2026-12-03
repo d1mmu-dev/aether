@@ -9,3 +9,4 @@ pub mod events;
 pub mod identify;
 pub mod profile;
 pub mod secrets;
+pub mod totp;

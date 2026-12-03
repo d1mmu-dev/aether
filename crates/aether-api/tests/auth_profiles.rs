@@ -159,6 +159,10 @@ async fn token_naming_foreign_profile_is_401(pool: PgPool) {
 const ADMIN_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/auth/users"),
     ("POST", "/api/auth/create-user"),
+    (
+        "POST",
+        "/api/auth/users/00000000-0000-7000-8000-000000000001/reset-2fa",
+    ),
     ("DELETE", "/api/auth/users/{id}"),
     ("PUT", "/api/enrichment/albums/{id}/metadata"),
     ("POST", "/api/enrichment/albums/{id}/reset"),

@@ -182,12 +182,18 @@ async fn upgrade_from_0066_keeps_rows_and_serves_existing_profiles(pool: PgPool)
         ["users", "profiles", "jobs", "settings_kv"].map(|t| rows(&pool, t)),
     )
     .await;
-    // 0073 adds `users.username_key`, left empty until the server fills it (D-390).
+    // Later migrations add `users` columns that start empty: 0073 `username_key`, filled by the
+    // server at start (D-390), and 0074 the 2FA columns (D-391).
     for user in after[0].as_array_mut().unwrap() {
-        assert_eq!(
-            user.as_object_mut().unwrap().remove("username_key"),
-            Some(Value::Null)
-        );
+        let user = user.as_object_mut().unwrap();
+        assert_eq!(user.remove("username_key"), Some(Value::Null));
+        assert_eq!(user.remove("two_factor_last_step"), Some(Value::from(0)));
+        for column in ["secret", "recovery", "pending", "pending_at"] {
+            assert_eq!(
+                user.remove(&format!("two_factor_{column}")),
+                Some(Value::Null)
+            );
+        }
     }
     assert_eq!(after, before, "0067 changes no existing row");
     let id = created(&pool, &request(a, "Music/A/B/01.flac", "A/B/01.flac")).await;

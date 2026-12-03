@@ -10,6 +10,7 @@ mod server;
 pub(crate) mod soulseek;
 mod soulseek_account;
 mod soulseek_network;
+mod two_factor;
 mod users;
 
 const FIELD: &str = "w-full bg-white/5 text-white text-sm px-3 py-2 rounded-lg border border-white/10 outline-none focus:ring-2 focus:ring-brand/30 disabled:opacity-50";
@@ -191,7 +192,7 @@ fn personal(ctx: &Ctx) -> DomNode {
     );
     let password_row = resource_view(
         &ctx.prefs,
-        me,
+        me.clone(),
         bind!(ctx, show_form, |me: std::rc::Rc<MeResponse>| {
             if !me
                 .profile
@@ -228,6 +229,21 @@ fn personal(ctx: &Ctx) -> DomNode {
         }))
         }),
     );
+    let two_factor_row = resource_view(
+        &ctx.prefs,
+        me,
+        bind!(ctx, |me: std::rc::Rc<MeResponse>| {
+            if me
+                .profile
+                .as_ref()
+                .is_some_and(|p| p.is_main && profiles::can_manage(p.kind))
+            {
+                two_factor::render(&ctx)
+            } else {
+                dom! { <span /> }
+            }
+        }),
+    );
     let ai_row = podcast_ai_row(ctx);
     let profile_section = profiles::render(ctx);
     let apps_section = apps::render(ctx);
@@ -249,6 +265,7 @@ fn personal(ctx: &Ctx) -> DomNode {
                             <div class="space-y-1">
                                 {signed_in}
                                 {password_row}
+                                {two_factor_row}
                                 {ai_row}
                             </div>
                             <div class="border-t border-white/5 mt-8 mb-8"></div>
@@ -399,7 +416,11 @@ fn podcast_ai_row(ctx: &Ctx) -> DomNode {
 }
 
 /// `SettingsRow`: label and description on the left, the control on the right (stacked on phones).
-fn row(label: vertigo::Computed<String>, description: DomNode, control: DomNode) -> DomNode {
+pub(super) fn row(
+    label: vertigo::Computed<String>,
+    description: DomNode,
+    control: DomNode,
+) -> DomNode {
     dom! {
         <div class="flex flex-col gap-1.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:min-h-[56px]">
             <div class="sm:flex-1">

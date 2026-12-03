@@ -186,6 +186,29 @@ async fn p_password_ok(pool: PgPool) {
     assert_ok(&ping(&server, &[("u", "alice"), ("p", &enc)]).await);
 }
 
+/// D-391: Subsonic cannot ask for a second factor, so with 2FA on the password never signs in
+/// here; an app token still does.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn two_factor_account_needs_an_app_token(pool: PgPool) {
+    let (server, state) = server(pool);
+    let alice = user(&state, "alice", "pw-alice", ROLE_USER).await;
+    let (_, token) = app_token(&state, &alice, "phone").await;
+    sqlx::query("UPDATE users SET two_factor_secret = '\\x01' WHERE id = $1")
+        .bind(alice.id)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let res = ping(&server, &[("u", "alice"), ("p", "pw-alice")]).await;
+    assert_eq!(res["error"]["code"], 40, "{res}");
+    assert!(
+        res["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("2FA is on")
+    );
+    assert_ok(&ping(&server, &[("u", "alice"), ("p", &token)]).await);
+}
+
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn p_neither_40(pool: PgPool) {
     let (server, state) = server(pool);
@@ -270,26 +293,21 @@ async fn username_case_insensitive(pool: PgPool) {
     }
 }
 
-/// Five failures as `noisy`, then one ping with a **wrong** password as the database's own
-/// fold of `noisy`, against a fresh limiter. The whole `subsonic-response` is what a client sees.
+/// Five failures as `noisy`, then one ping with a **wrong** password as the username key
+/// (D-390) of `noisy`, against a fresh limiter. The whole `subsonic-response` is what a client sees.
 async fn fold_probe(pool: &PgPool, noisy: &str) -> Value {
     let (server, _state) = server(pool.clone());
     for _ in 0..5 {
         let res = ping(&server, &[("u", noisy), ("p", "wrong")]).await;
         assert_eq!(res["error"]["code"], 40, "{res}");
     }
-    let fold: String = sqlx::query_scalar("SELECT lower($1)")
-        .bind(noisy)
-        .fetch_one(pool)
-        .await
-        .unwrap();
+    let fold = aether_db::users::username_key(noisy);
     ping(&server, &[("u", &fold), ("p", "wrong")]).await
 }
 
-/// Spec §5.7: the limiter reveals nothing about whether an account exists. Rust lowercases `İ`
-/// to `i` + U+0307, Postgres under `en_US` to plain `i` (under `C` it stays `İ`). Failures as
-/// `İvy` must answer the database's fold of that name the same way whether or not `ivy` exists
-/// (M2 final review I2).
+/// Spec §5.7: the limiter reveals nothing about whether an account exists. `İvy` has the
+/// username key `ivy` (D-390); failures as `İvy` must answer that key the same way whether or not
+/// `ivy` exists (M2 final review I2).
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn fold_variant_failures_answer_the_same_for_known_and_unknown_names(pool: PgPool) {
     let unknown = fold_probe(&pool, "\u{130}vy").await;

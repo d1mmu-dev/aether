@@ -33,6 +33,7 @@ pub fn validate(username: &str, password: &str, confirm: &str) -> Result<Credent
     Ok(Credentials {
         username: username.to_owned(),
         password: password.to_owned(),
+        token: None,
     })
 }
 
