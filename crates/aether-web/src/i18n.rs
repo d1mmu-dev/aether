@@ -1303,11 +1303,6 @@ catalogue! {
     NoSubscribedPodcasts => ("No subscribed podcasts", "Nie obserwujesz żadnych podcastów"),
     ContinueListening => ("Continue listening", "Słuchaj dalej"),
     NewFromYourShows => ("New from your shows", "Nowe w Twoich audycjach"),
-    NoShowsYet => ("No shows yet", "Nie masz jeszcze audycji"),
-    NoShowsYetHint => (
-        "Find shows by category below, sample an episode, follow the ones you like.",
-        "Znajdź audycje według kategorii poniżej, posłuchaj odcinka i obserwuj te, które lubisz.",
-    ),
     YourShows => ("Your shows", "Twoje audycje"),
     BrowseByCategory => ("Browse by category", "Przeglądaj według kategorii"),
     TopShows => ("Top shows", "Najpopularniejsze audycje"),

@@ -23,7 +23,7 @@ use crate::i18n::{self, Locale, Msg, UiError};
 use crate::icons::icon;
 use crate::prefs::Prefs;
 use crate::route::Route;
-use crate::ui::{Ctx, empty_state, fixed_text, flag, resource_view};
+use crate::ui::{Ctx, fixed_text, flag, resource_view};
 
 const BUTTON: &str = "inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-all bg-white/5 border border-white/10 text-white hover:bg-white/10 disabled:opacity-50";
 const INPUT: &str = "flex-1 min-w-[180px] px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm text-white placeholder:text-[var(--text-muted)] focus:outline-none focus:border-brand/50 focus:ring-1 focus:ring-brand/30";
@@ -179,12 +179,9 @@ fn followed_view(
 ) -> DomNode {
     let (shows, hidden) = visible(&all, show_ai, |s| s.ai_label);
     let shows: Vec<FollowedShow> = shows.into_iter().cloned().collect();
+    // Upstream draws nothing here until a show is followed, so the charts come first.
     if shows.is_empty() && hidden == 0 {
-        return empty_state(
-            "mic-vocal",
-            ctx.prefs.text(Msg::NoShowsYet),
-            ctx.prefs.text(Msg::NoShowsYetHint),
-        );
+        return dom! { <span class="hidden" /> };
     }
     let token = ctx.session.current_token();
     let cards = by_title(&shows)
