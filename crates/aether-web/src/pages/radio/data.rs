@@ -29,8 +29,10 @@ pub const DEFAULT_STYLE: Style = style("hover:border-[#6b7280]/40", "#6b7280");
 pub enum Label {
     /// A quick station's name or line.
     Fixed(Msg),
-    /// A server-named mood station or genre: as received.
+    /// A genre: as received.
     Server(String),
+    /// A mood station's name or line, which the server sends in English (translated when known).
+    Named(String),
     /// A genre's or decade's song count.
     Tracks(i64),
     /// A decade station's name.
@@ -42,6 +44,7 @@ impl Label {
         match self {
             Label::Fixed(msg) => msg.text(locale).to_owned(),
             Label::Server(text) => text.clone(),
+            Label::Named(text) => crate::server_names::server_text(locale, text),
             Label::Tracks(n) => i18n::track_total(locale, *n),
             Label::Decade(decade) => i18n::decade_name(locale, *decade),
         }
@@ -202,8 +205,8 @@ pub fn mood_stations(stations: &[(String, String, String)]) -> Vec<RadioStation>
         .iter()
         .map(|(value, name, description)| RadioStation {
             id: format!("mood-{value}"),
-            name: Label::Server(name.clone()),
-            description: Label::Server(description.clone()),
+            name: Label::Named(name.clone()),
+            description: Label::Named(description.clone()),
             style: MOOD_STATION_STYLES
                 .iter()
                 .find(|(mood, _)| mood == value)
@@ -516,11 +519,11 @@ mod tests {
         assert_eq!(
             shown,
             [
-                // The server's names, shown as received in every language.
-                ("mood-calm", "Calm".to_owned(), "mood", Some("calm")),
+                // The server's English names, in Polish when known; a new one as received.
+                ("mood-calm", "Spokój".to_owned(), "mood", Some("calm")),
                 (
                     "mood-wildcard",
-                    "Wildcard".to_owned(),
+                    "Niespodzianka".to_owned(),
                     "mood",
                     Some("wildcard")
                 ),
@@ -609,14 +612,14 @@ mod tests {
         };
         // Quick stations in upstream's order, only the listed ones (Workout is not listed: no mood statistics).
         assert_eq!(names(&row.quick), ["Shuffle All", "Discovery", "Favorites"]);
-        // The page's own station names follow the language; the server's mood/genre names do not.
+        // The page's own station names and the known mood stations follow the language; genres do not.
         let pl = |list: &[RadioStation]| {
             list.iter()
                 .map(|s| s.name.text(Locale::Pl))
                 .collect::<Vec<_>>()
         };
         assert_eq!(pl(&row.quick), ["Wszystko losowo", "Odkrycia", "Ulubione"]);
-        assert_eq!(pl(&row.moods), ["Calm"]);
+        assert_eq!(pl(&row.moods), ["Spokój"]);
         assert_eq!(pl(&row.genres), ["rock"]);
         assert_eq!(names(&row.moods), ["Calm"]);
         assert_eq!(names(&row.genres), ["rock"]);

@@ -166,14 +166,17 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
     let description = if mix.description.is_empty() {
         dom! { <span class="hidden" /> }
     } else {
-        let text = mix.description.clone();
+        let raw = mix.description.clone();
+        let text = ctx
+            .prefs
+            .format(move |l| crate::server_names::server_text(l, &raw));
         dom! { <p class="text-sm text-[var(--text-secondary)] mb-2 line-clamp-2">{text}</p> }
     };
 
     let play = if queue.is_empty() {
         dom! { <span class="hidden" /> }
     } else {
-        let name = mix.name.clone();
+        let name = crate::server_names::server_text(ctx.prefs.current(), &mix.name);
         let label = ctx.player.source_label(&ctx.prefs, source.clone(), name);
         let glyph = ctx.player.source_icon(source.clone());
         let click = bind!(ctx, queue, source, |_| ctx
@@ -187,7 +190,7 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
         }
     };
     let shuffle = if queue.len() > 1 {
-        let name = mix.name.clone();
+        let name = crate::server_names::server_text(ctx.prefs.current(), &mix.name);
         let label = ctx.prefs.format(move |l| i18n::play_mix(l, &name, true));
         let click = bind!(ctx, queue, source, |_| ctx
             .player
@@ -265,7 +268,11 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
     };
 
     let background = hero_background(mix.color.as_deref());
-    let name = mix.name.clone();
+    let name = {
+        let raw = mix.name.clone();
+        ctx.prefs
+            .format(move |l| crate::server_names::server_text(l, &raw))
+    };
     let line = {
         let detail = detail.clone();
         ctx.prefs

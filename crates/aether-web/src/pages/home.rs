@@ -635,7 +635,7 @@ fn mix_cards(ctx: &Ctx, list: &[Mix]) -> Vec<DomNode> {
                 Card {
                     href: Route::Mix { id: mix.id.clone() }.to_string(),
                     covers: mix_covers(mix, token.as_deref()),
-                    title: mix.name.clone(),
+                    title: crate::server_names::server_text(ctx.prefs.current(), &mix.name),
                     subtitle: ctx.prefs.format(move |l| i18n::track_total(l, n)),
                     kind: Kind::Playlist,
                     on_play: None,

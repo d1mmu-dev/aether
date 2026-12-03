@@ -26,6 +26,7 @@ mod quality;
 mod queue_edit;
 mod queue_panel;
 mod route;
+mod server_names;
 mod shell;
 mod shortcuts;
 mod station;
