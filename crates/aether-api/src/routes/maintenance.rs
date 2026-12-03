@@ -74,11 +74,18 @@ async fn get_workers(
 }
 
 fn workers_json(state: &AppState, stored: Option<usize>) -> Value {
-    let ident = state.ident.as_ref();
+    let running = state.ident.as_ref().map(|i| i.config.analysis.workers);
+    let from_environment =
+        std::env::var("AETHER_ANALYSIS_WORKERS").is_ok_and(|v| !v.trim().is_empty());
+    // With the environment deciding, the count shown is the one running, not a stored one it overrides.
+    let shown = match (from_environment, running) {
+        (true, Some(n)) => n,
+        _ => stored.unwrap_or(aether_ident::DEFAULT_ANALYSIS_WORKERS),
+    };
     json!({
-        "workers": stored.unwrap_or(aether_ident::DEFAULT_ANALYSIS_WORKERS),
-        "running": ident.map(|i| i.config.analysis.workers),
-        "fromEnvironment": std::env::var("AETHER_ANALYSIS_WORKERS").is_ok_and(|v| !v.trim().is_empty()),
+        "workers": shown,
+        "running": running,
+        "fromEnvironment": from_environment,
         "maxWorkers": cores().min(MAX_ANALYSIS_WORKERS),
     })
 }
