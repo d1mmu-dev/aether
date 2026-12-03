@@ -14,6 +14,7 @@ mod icons_data;
 mod library_delete;
 mod library_moods;
 mod lyrics;
+mod media_token;
 mod media_session;
 mod metadata_editor;
 #[cfg(test)]

@@ -1686,7 +1686,7 @@ fn now_playing_tab(ctx: &Ctx) -> DomNode {
         let (queue, locale) = (ctx.player.queue_state(), ctx.prefs.locale.to_computed());
         Computed::from(move |c| (queue.get(c), locale.get(c)))
     };
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     state.render_value(move |((items, index), locale): ((Vec<QueueItem>, usize), i18n::Locale)| {
         let Some(item) = items.get(index) else {
             return dom! {
@@ -1786,7 +1786,7 @@ fn panel(s: &Scene) -> DomNode {
 /// Cover, title, artist link and album link: from the map when the track is on it, otherwise from
 /// the track's detail (a sound-search result or `?track=` that is not on the map yet).
 fn panel_head(s: &Scene, id: &str) -> DomNode {
-    let token = s.ctx.session.current_token();
+    let token = s.ctx.session.media_token();
     let prefs = s.ctx.prefs.clone();
     if let Some(t) = s.track(id) {
         let cover = t

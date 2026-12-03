@@ -58,7 +58,7 @@ pub fn render(ctx: &Ctx, id: String) -> DomNode {
 }
 
 fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> DomNode {
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let name = artist_name(detail).to_owned();
     let image = detail
         .artist

@@ -195,7 +195,7 @@ fn discovery_results(
                     covers: image_url(
                         hit.cover_url.as_deref(),
                         300,
-                        ctx.session.current_token().as_deref(),
+                        ctx.session.media_token().as_deref(),
                     )
                     .into_iter()
                     .collect(),
@@ -410,7 +410,7 @@ fn top_result(ctx: &Ctx, artist: &Artist) -> DomNode {
     let art = cover_url(
         artist.cover_art.as_deref().unwrap_or_default(),
         300,
-        ctx.session.current_token().as_deref(),
+        ctx.session.media_token().as_deref(),
     )
     .map(|src| dom! { <img srcset={crate::ui::cover_srcset(&src)} src={src} alt="" class="w-20 h-20 rounded-xl object-cover shrink-0" /> })
     .unwrap_or_else(|| crate::icons::icon("music", "w-20 h-20 text-[var(--text-muted)] shrink-0"));
@@ -445,7 +445,7 @@ fn groups(ctx: &Ctx, found: &SearchResponse, selected: Group) -> DomNode {
     } else {
         dom! { <span class="hidden" /> }
     };
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let locale = ctx.prefs.locale.to_computed();
     let artists = if !selected.shows(Group::Artists) || found.artists.is_empty() {
         dom! { <span /> }

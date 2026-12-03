@@ -303,7 +303,7 @@ pub(crate) fn station_card(
     let shade = format!(
         "background: linear-gradient(to top, rgb(13 20 32 / 0.9), rgb(13 20 32 / 0.4) 70%), linear-gradient(135deg, {hue}40, transparent 60%);"
     );
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let tile = station.id.clone();
     let cover = covers
         .map(move |covers| covers.get(&tile).cloned().flatten())

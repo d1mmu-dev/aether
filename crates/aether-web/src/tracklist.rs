@@ -21,7 +21,7 @@ use crate::ui::{Ctx, cover_url, format_time, resource_view, rows_box};
 pub type RowExtra = Rc<dyn Fn(usize, &Track) -> DomNode>;
 
 fn token(ctx: &Ctx) -> Option<String> {
-    ctx.session.current_token()
+    ctx.session.media_token()
 }
 
 #[derive(Default)]

@@ -176,7 +176,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
                     ctx.prefs.text(Msg::NoPlaylistsHelp),
                 );
             }
-            let token = ctx.session.current_token();
+            let token = ctx.session.media_token();
             let locale = ctx.prefs.locale.to_computed();
             let cards: Vec<DomNode> = lists
                 .iter()

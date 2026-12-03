@@ -32,7 +32,8 @@ pub fn render() -> DomNode {
         bind!(session, || {
             session.clear();
         }),
-    );
+    )
+    .with_media(session.clone());
     let player = Player::new(client.clone(), session.clone());
     let ctx = Ctx {
         client,
@@ -57,6 +58,17 @@ pub fn render() -> DomNode {
     // without one, or an insecure origin, simply go on without it.
     if get_driver().is_browser() {
         vertigo::js! { window.eval(REGISTER_WORKER) };
+    }
+
+    // Media URLs carry a stream token (D-389): every request makes sure of it, and this keeps it
+    // renewed while the page sits idle (playing, say).
+    if get_driver().is_browser() {
+        get_driver().spawn(bind!(session, async move {
+            loop {
+                session.ensure_media().await;
+                get_driver().sleep(60_000).await;
+            }
+        }));
     }
 
     // Profile interface preferences follow the session (D-287): each token change starts a new

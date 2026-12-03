@@ -44,7 +44,7 @@ fn results(ctx: &Ctx, answer: Answer, show_ai: bool, locale: Locale) -> DomNode 
         }
         Answer::Done(found) => found,
     };
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let (shows, episodes) = &*found;
     let mut rows: Vec<DomNode> = Vec::new();
     let mut hidden = 0;

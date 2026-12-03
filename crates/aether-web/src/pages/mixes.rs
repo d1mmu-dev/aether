@@ -138,7 +138,7 @@ pub(crate) fn shuffled(
 
 fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
     let mix = &detail.mix;
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let queue: Vec<_> = detail.tracks.iter().map(mix_item).collect();
     let source = crate::player::QueueSource::Mix(id.to_owned());
     let saving = Value::new(false);
@@ -328,7 +328,7 @@ fn row_state(ctx: &Ctx, id: String) -> Computed<(bool, bool)> {
 
 /// Upstream's `TrackRow` list: `# | cover, title, artist | album | duration`, add to the queue on hover.
 fn track_rows(ctx: &Ctx, detail: &Rc<MixDetail>) -> DomNode {
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let rows: Vec<DomNode> = detail
         .tracks
         .iter()

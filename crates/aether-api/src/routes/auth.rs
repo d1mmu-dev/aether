@@ -231,7 +231,7 @@ async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<Json<MeResp
     }))
 }
 
-/// A 4 h stream-scoped token for `<audio src>` URLs. `ticket` is upstream's key; `token` is what
+/// A 6 h stream-scoped token for `<audio src>` URLs. `ticket` is upstream's key; `token` is what
 /// the aether frontend client reads.
 async fn stream_ticket(
     State(state): State<AppState>,

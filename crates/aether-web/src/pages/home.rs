@@ -383,7 +383,7 @@ fn tile_cards<T>(
     list: &[T],
     tiles: fn(&T, Option<&str>) -> Option<Tile>,
 ) -> Vec<DomNode> {
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     list.iter()
         .filter_map(|item| tiles(item, token.as_deref()))
         .enumerate()
@@ -625,7 +625,7 @@ fn library_radio(ctx: &Ctx, alive: &Rc<Cell<bool>>) -> DomNode {
 
 /// Upstream `MixesGrid`: a card per mix, four covers, `N tracks`.
 fn mix_cards(ctx: &Ctx, list: &[Mix]) -> Vec<DomNode> {
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     list.iter()
         .enumerate()
         .map(|(index, mix)| {

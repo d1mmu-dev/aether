@@ -165,13 +165,14 @@ async fn query_token_rejected_off_stream_paths(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
-async fn access_token_in_query_works_on_stream_paths(pool: PgPool) {
+async fn access_token_in_query_is_refused_on_stream_paths(pool: PgPool) {
+    // A URL leaks; only a stream token is taken from `?token=` (D-389).
     let state = common::state(pool);
     let (_, access) = common::user_with_token(&state, "ana").await;
     probe(state)
         .get(&format!("/media/stream?token={access}"))
         .await
-        .assert_status_ok();
+        .assert_status(StatusCode::UNAUTHORIZED);
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]

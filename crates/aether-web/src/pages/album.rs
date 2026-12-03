@@ -404,7 +404,7 @@ fn album_body(
     reload: Rc<dyn Fn()>,
 ) -> DomNode {
     let album = &detail.album;
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let title = album_title(album).to_owned();
     let art = match cover_url(
         album.cover_art.as_deref().unwrap_or_default(),

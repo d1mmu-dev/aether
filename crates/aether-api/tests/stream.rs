@@ -129,12 +129,15 @@ async fn query_token_auth_works(pool: PgPool) {
         .jwt
         .issue_stream(user.account(), user.main_profile(), user.token_version);
     let server = axum_test::TestServer::new(aether_api::router(state)).unwrap();
-    for t in [&token, &stream] {
-        server
-            .get(&format!("/api/library/tracks/{id}/stream?token={t}"))
-            .await
-            .assert_status_ok();
-    }
+    server
+        .get(&format!("/api/library/tracks/{id}/stream?token={stream}"))
+        .await
+        .assert_status_ok();
+    // An access token is never taken from a URL (D-389).
+    server
+        .get(&format!("/api/library/tracks/{id}/stream?token={token}"))
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
     server
         .get(&format!("/api/library/tracks/{id}/stream"))
         .await

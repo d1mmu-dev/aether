@@ -14,7 +14,9 @@ use crate::profile::{AccountId, ProfileId};
 
 pub const ACCESS_TTL_SECS: i64 = 24 * 3600;
 pub const REFRESH_TTL_SECS: i64 = 30 * 24 * 3600;
-pub const STREAM_TTL_SECS: i64 = 4 * 3600;
+/// Media URLs carry a stream token; a client renews it once less than half is left, so a URL it
+/// hands to `<audio>` stays valid for at least 3 h of seeking.
+pub const STREAM_TTL_SECS: i64 = 6 * 3600;
 
 pub fn hash_password(password: &str) -> String {
     let salt = SaltString::generate(&mut OsRng);

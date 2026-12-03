@@ -79,7 +79,7 @@ fn page(ctx: &Ctx, artist: Option<String>, refine: Refine) -> DomNode {
                     let body = if page.albums.is_empty() {
                         empty_state("music", ctx.prefs.text(Msg::NoAlbums), ctx.prefs.text(Msg::NothingHereYet))
                     } else {
-                        let token = ctx.session.current_token();
+                        let token = ctx.session.media_token();
                         let locale = ctx.prefs.locale.to_computed();
                         let cards: Vec<DomNode> = page
                             .albums

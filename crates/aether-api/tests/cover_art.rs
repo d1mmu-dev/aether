@@ -93,9 +93,10 @@ async fn cover_art_serves_resized_folder_image(pool: PgPool) {
     let (_, token) = common::user_with_token(&state, "ana").await;
     let server = axum_test::TestServer::new(aether_api::router(state)).unwrap();
 
+    let media = common::media_token(&server, &token).await;
     let res = server
         .get(&format!(
-            "/api/library/cover-art/{album}?size=100&token={token}"
+            "/api/library/cover-art/{album}?size=100&token={media}"
         ))
         .await;
     res.assert_status_ok();
@@ -1039,13 +1040,11 @@ mod remote_proxy {
         )
         .await;
         let url = e.url("/cover.jpg");
-        // No Authorization header: the session comes from `?token=`.
+        // No Authorization header: the session comes from a stream token in `?token=`.
+        let media = crate::common::media_token(&e.server, &e.token).await;
         let res = e
             .server
-            .get(&format!(
-                "/api/library/cover-art?url={url}&token={}",
-                e.token
-            ))
+            .get(&format!("/api/library/cover-art?url={url}&token={media}"))
             .await;
         res.assert_status_ok();
     }

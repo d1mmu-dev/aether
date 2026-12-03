@@ -56,7 +56,7 @@ fn page(ctx: &Ctx, refine: Refine) -> DomNode {
                             ctx.prefs.text(Msg::NoArtistsHelp),
                         )
                     } else {
-                        let token = ctx.session.current_token();
+                        let token = ctx.session.media_token();
                         let locale = ctx.prefs.locale.to_computed();
                         let cards: Vec<DomNode> = page
                             .artists

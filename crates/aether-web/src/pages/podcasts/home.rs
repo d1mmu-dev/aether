@@ -87,7 +87,7 @@ fn show_href(id: impl ToString) -> String {
 /// Continue listening and new episodes, as the server filtered them for the pill (it picks each
 /// show's newest visible episode, so they are not filtered again here; D-207).
 fn listening_view(ctx: &Ctx, data: Rc<Listening>) -> DomNode {
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let mut sections = Vec::new();
     let hidden = data.ai_hidden.max(0) as usize;
     if hidden > 0 {
@@ -183,7 +183,7 @@ fn followed_view(
     if shows.is_empty() && hidden == 0 {
         return dom! { <span class="hidden" /> };
     }
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let cards = by_title(&shows)
         .into_iter()
         .enumerate()

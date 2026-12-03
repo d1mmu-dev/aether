@@ -43,3 +43,16 @@ pub async fn user_with_token(state: &AppState, name: &str) -> (User, String) {
 
 #[allow(unused_imports)]
 pub use aether_test_support::require_ffmpeg;
+
+/// A stream token from `POST /api/auth/stream-ticket`: the only kind a media URL's `?token=` takes (D-389).
+pub async fn media_token(server: &axum_test::TestServer, access: &str) -> String {
+    let res = server
+        .post("/api/auth/stream-ticket")
+        .authorization_bearer(access)
+        .await;
+    res.assert_status_ok();
+    res.json::<serde_json::Value>()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}

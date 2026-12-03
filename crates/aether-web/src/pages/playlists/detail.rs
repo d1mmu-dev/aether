@@ -313,7 +313,7 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
     }));
 
     // Cover mosaic and the blurred hero backdrop of the leading cover.
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let ranked = mosaic_covers(
         tracks
             .iter()

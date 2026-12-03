@@ -299,7 +299,7 @@ fn similar(ctx: &Ctx, id: String, show_ai: &ShowAi) -> DomNode {
 }
 
 fn show_page(ctx: &Ctx, detail: Rc<ShowDetail>, show_ai: &ShowAi, reload: &Value<u32>) -> DomNode {
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let following = Value::new(detail.is_subscribed);
     let busy = Value::new(false);
     let id = detail.id.to_string();
@@ -427,7 +427,7 @@ fn preview_page(ctx: &Ctx, p: Rc<Preview>) -> DomNode {
         let url = Route::PodcastShow { id: id.to_string() }.to_string();
         get_driver().spawn(async move { get_driver().history_replace(&url) });
     }
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let busy = Value::new(false);
     let itunes = p.itunes_id.clone();
     let follow = bind!(ctx, busy, itunes, |_| {

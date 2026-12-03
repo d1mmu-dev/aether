@@ -404,7 +404,7 @@ impl Player {
         if self.0.audio_generation.get() != generation {
             return None;
         }
-        let token = self.0.session.current_token()?;
+        let token = self.0.session.media_token()?;
         let (src, lookup) = quality::audio_source(item_id, &token, info);
         self.0.quality.change(|q| {
             q.resolve(generation, lookup);
@@ -1329,7 +1329,8 @@ impl Player {
                     dom! { <span /> }
                 }
                 Some(item) => {
-                    let token = me.0.session.current_token().unwrap_or_default();
+                    let token = me.0.session.media_token().unwrap_or_default();
+                    let session_token = me.0.session.current_token();
                     // A library track gets its `src` only once its quality is resolved, pinned to
                     // it (D316); an episode streams right away.
                     let library = quality::info_path(&item.id).is_some();
@@ -1365,7 +1366,7 @@ impl Player {
                         get_driver().sleep(50).await;
                         if mounted.0.audio_generation.get() != generation
                             || mounted.0.audio.borrow().as_ref() != Some(&audio)
-                            || mounted.0.session.current_token().as_deref() != Some(&token)
+                            || mounted.0.session.current_token() != session_token
                         {
                             return;
                         }
@@ -1544,7 +1545,7 @@ impl Player {
 
     pub fn cover(&self, item: &QueueItem, size: u32) -> Option<String> {
         let art = item.album.as_ref()?.cover_art.clone()?;
-        let token = self.0.session.current_token();
+        let token = self.0.session.media_token();
         if art.starts_with("http") {
             // An episode's or show's image: through the external-image proxy.
             return crate::pages::podcasts::image_url(Some(&art), size, token.as_deref());
@@ -2163,6 +2164,7 @@ mod tests {
     ) -> Player {
         let p = player();
         p.0.session.sign_in("tok");
+        p.0.session.hold_media_token("tok");
         *p.0.stream_info.borrow_mut() = gated_info(gate.clone(), paths.clone());
         p
     }

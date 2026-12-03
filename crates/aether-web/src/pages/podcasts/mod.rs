@@ -53,7 +53,7 @@ pub fn discovery_href(item: &DiscoveryItem) -> String {
 }
 
 pub fn discovery_card(ctx: &Ctx, item: &DiscoveryItem, index: usize) -> DomNode {
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     media_card(
         ctx.prefs.locale.to_computed(),
         Card {
