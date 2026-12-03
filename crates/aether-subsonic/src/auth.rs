@@ -393,9 +393,8 @@ async fn password_auth(
     let state = &ctx.app;
     // A blocked typed name is refused before any database work or hashing (no charge here).
     state.login_limit.check(ip, u, now).map_err(blocked)?;
-    // The database folds case its own way, Rust another: also count the attempt on the key of
-    // the database's fold of the typed name, so no spelling gets a separate budget (as
-    // `POST /api/auth/login`). Charged whether or not the account exists (spec §5.7). Counted
+    // Also count the attempt on the typed name's username key (D-390), so no spelling gets a
+    // separate budget (as `POST /api/auth/login`). Charged whether or not the account exists (spec §5.7). Counted
     // as failures now, cleared on success; if any key is blocked, none is charged.
     let lookup = users::sign_in_lookup(&state.pool, u).await?;
     let attempts = state
@@ -435,6 +434,14 @@ async fn password_auth(
     let Some(user) = found.filter(|_| valid) else {
         return Err(SubsonicError::wrong_credentials());
     };
+    // Subsonic cannot ask for a second factor: with 2FA on, the password alone never signs in
+    // here; an app token does (D-391). The attempt stays counted, like a wrong password.
+    if aether_db::two_factor::is_on(&state.pool, user.id).await? {
+        return Err(SubsonicError::new(
+            40,
+            "2FA is on. Create an app token in Aether Settings and use it here instead of your password.",
+        ));
+    }
     for attempt in attempts {
         attempt.success();
     }

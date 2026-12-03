@@ -201,7 +201,7 @@ async fn tracks(
                     album: PlayableAlbum {
                         id: album_id.clone(),
                         title: row.album_title,
-                        cover_art: album_id,
+                        cover_art: row.album_has_cover.then_some(album_id),
                     },
                 }
             })

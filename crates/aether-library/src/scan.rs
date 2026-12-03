@@ -315,7 +315,7 @@ fn is_hidden(name: &str) -> bool {
 
 /// The file at `rel`, or any folder above it under `root`, is a symlink. The
 /// root itself may be a link; only the parts below it count. Blocking.
-pub(crate) fn symlinked(root: &Path, rel: &str) -> bool {
+pub fn symlinked(root: &Path, rel: &str) -> bool {
     let mut cur = root.to_path_buf();
     for c in Path::new(rel).components() {
         if let Component::Normal(part) = c {
@@ -727,14 +727,13 @@ struct StoreResult {
 }
 
 /// The track agrees with its album's applied identity (spec §19.7): the same artist and title
-/// keys, and its own year equal to the applied one or missing.
+/// keys. The year is not part of an album's identity (owner decision 2026-11-26): a track whose
+/// own year differs stays on the row, flagged `yearConflict` against the applied year.
 ///
 /// The artist agrees when it is the one the album elected or the one the file names itself: a
 /// guest song sitting on an album a person applied stays there (D-164).
 fn agrees(id: &library::AppliedIdentity, t: &ResolvedTrack, own_key: &str) -> bool {
-    (id.artist_key == t.album_artist_key || id.artist_key == own_key)
-        && id.title_key == t.album_key
-        && (t.track_year.is_none() || t.track_year == id.year)
+    (id.artist_key == t.album_artist_key || id.artist_key == own_key) && id.title_key == t.album_key
 }
 
 /// Stores one file in its own transaction: the row with its tag ids, the file's genres, its
@@ -904,6 +903,9 @@ async fn refresh_touched_once(pool: &PgPool, touched: &Touched) -> sqlx::Result<
     let mut tx = pool.begin().await?;
     let mut albums: Vec<Uuid> = touched.albums.iter().copied().collect();
     albums.sort_unstable();
+    // Tracks first (the scanner's track-then-album order): the album's year may have moved
+    // with this folder, so its tracks in other folders get their conflict flag again.
+    library::refresh_year_conflicts(&mut tx, &albums).await?;
     for &album in &albums {
         library::refresh_album_mbids(&mut tx, album).await?;
     }
@@ -930,11 +932,38 @@ async fn refresh_touched_once(pool: &PgPool, touched: &Touched) -> sqlx::Result<
     tx.commit().await
 }
 
+/// Looks for a picture of their own in albums that have no stored image and none found yet
+/// (D-385), so lists leave out a cover address the cover route would answer 404 for. An album
+/// whose picture was found is not looked at again: the cover route records it if the picture
+/// goes.
+async fn check_album_art(ctx: &LibraryCtx) -> Result<(), ScanError> {
+    let unchecked = aether_db::album_art::unchecked(&ctx.pool).await?;
+    if unchecked.is_empty() {
+        return Ok(());
+    }
+    let root = ctx.root.get();
+    let found = tokio::task::spawn_blocking(move || {
+        unchecked
+            .into_iter()
+            .map(|a| {
+                let found = a
+                    .paths
+                    .iter()
+                    .any(|p| crate::artwork::has_cover(&root.join(p)));
+                (a.album, found)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await?;
+    aether_db::album_art::record_all(&ctx.pool, &found).await?;
+    Ok(())
+}
+
 /// Re-derives what albums take from their present tracks: the tag MBIDs (R2) and the file
 /// genres of the albums and their artists. Run after tracks go missing, come back or are purged
 /// (an album with no present track keeps none). Locks in the folder refresh's order (albums,
 /// then genres, ids sorted) and, like it, runs again once after a deadlock.
-async fn refresh_albums(pool: &PgPool, albums: HashSet<Uuid>) -> sqlx::Result<()> {
+pub(crate) async fn refresh_albums(pool: &PgPool, albums: HashSet<Uuid>) -> sqlx::Result<()> {
     if albums.is_empty() {
         return Ok(());
     }
@@ -1092,9 +1121,9 @@ async fn merge_moved_overrides(
 }
 
 /// Reads and stores the changed files of one folder. `siblings` are the folder's other
-/// present rows, unchanged on disk; they count towards the album year, and any whose album
-/// year or conflict flag changes is re-read and stored too (unless it sits on an autotagged
-/// album whose applied year it agrees with: that year stands, spec §19.7). `known` holds every
+/// present rows, unchanged on disk; they count towards the album year (with the album's present
+/// tracks in other folders), and any whose album year or conflict flag changes is re-read and
+/// stored too (unless it sits on an autotagged album: the applied year stands, spec §19.7). `known` holds every
 /// row at a path of `changed`. `cause` applies to `changed`; a sibling is always a `Scan` read.
 async fn process_folder(
     ctx: &LibraryCtx,
@@ -1209,6 +1238,19 @@ async fn process_folder(
             .or_default()
             .push(s.track_year);
     }
+    // The album's present tracks in other folders vote too: one album has one year whatever
+    // folder each download landed in, and the election does not depend on the import order.
+    let keys: Vec<GroupKey> = groups.keys().cloned().collect();
+    let here: Vec<String> = prepared
+        .iter()
+        .map(|p| p.disk.rel.clone())
+        .chain(siblings.iter().map(|s| s.path.clone()))
+        .collect();
+    for (artist, title, year) in library::album_years_elsewhere(&ctx.pool, &keys, &here).await? {
+        if let Some(ys) = groups.get_mut(&(artist, title)) {
+            ys.push(year);
+        }
+    }
     let years: HashMap<GroupKey, Option<i32>> = groups
         .into_iter()
         .map(|(k, ys)| (k, mode_year(ys)))
@@ -1253,10 +1295,10 @@ async fn process_folder(
         if s.album_year == year && s.year_conflict == conflicts(s.track_year, year) {
             continue;
         }
-        // On an autotagged album whose applied identity is the row's own (`album_autotag`),
-        // with its own year agreeing: the store would pin it there and keep the applied year,
-        // so a re-read would change nothing.
-        if s.album_autotag && !s.year_conflict && !conflicts(s.track_year, s.album_year) {
+        // On an autotagged album whose applied identity is the row's own (`album_autotag`): the
+        // store would pin it there and keep the applied year (the row's), whatever the track's
+        // own year, so a re-read changes nothing while its flag already matches that year.
+        if s.album_autotag && s.year_conflict == conflicts(s.track_year, s.album_year) {
             continue;
         }
         let full = ctx.root.get().join(&s.path);
@@ -1365,7 +1407,12 @@ async fn reconcile_with(
         .map(|t| (t.path.clone(), t))
         .collect();
     let recorded: HashSet<String> = index.keys().cloned().collect();
-    let walked = tokio::task::spawn_blocking(move || walk(&root, &recorded)).await??;
+    let mut walked = tokio::task::spawn_blocking(move || walk(&root, &recorded)).await??;
+    // Files deleted from the library but kept on disk (D-382) stay out.
+    let excluded = aether_db::exclusions::paths(&ctx.pool).await?;
+    if !excluded.is_empty() {
+        walked.files.retain(|f| !excluded.contains(&f.rel));
+    }
     let mut report = ScanReport {
         failed: walked.failed,
         skipped_links: walked.skipped_links,
@@ -1564,6 +1611,11 @@ async fn reconcile_with(
         }
         refresh_albums(&ctx.pool, retired.albums.into_iter().collect()).await?;
     }
+    if !report.root_empty_guard {
+        // What could not be read this time is the list (D-383).
+        aether_db::unreadable::replace(&ctx.pool, &report.failed).await?;
+        check_album_art(ctx).await?;
+    }
     prune_empty(ctx).await?;
     progress.finish();
     if !report.failed.is_empty() {
@@ -1668,7 +1720,7 @@ pub async fn update_path(ctx: &LibraryCtx, rel: &str) -> Result<PathOutcome, Sca
     let Some(rel) = clean_rel(rel) else {
         return Ok(PathOutcome::Ignored);
     };
-    if !tags::is_audio(Path::new(&rel)) {
+    if !tags::is_audio(Path::new(&rel)) || aether_db::exclusions::contains(&ctx.pool, &rel).await? {
         return Ok(PathOutcome::Ignored);
     }
     let root = ctx.root.get();
@@ -1838,7 +1890,7 @@ pub async fn reread_paths(
 /// Prunes empty albums and artists, then (after the commit) deletes the cover cache of each
 /// deleted album and the stored image of each deleted artist. A file that cannot be removed is
 /// logged, not fatal: the rows are already gone.
-async fn prune_empty(ctx: &LibraryCtx) -> Result<(), ScanError> {
+pub(crate) async fn prune_empty(ctx: &LibraryCtx) -> Result<(), ScanError> {
     let pruned = library::prune_empty(&ctx.pool).await?;
     if pruned.albums.is_empty() && pruned.artists.is_empty() {
         return Ok(());

@@ -1147,6 +1147,44 @@ fn picard_audio(root: &Path, rel: &str, t: Tags, p: &Picard<'_>) {
     bump_mtime(&path);
 }
 
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn reconcile_records_which_albums_have_a_picture(pool: PgPool) {
+    if !require_ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    make_audio(
+        dir.path(),
+        "A/B/01.flac",
+        tags("A", "B", "one", "2000", "1"),
+    );
+    make_audio(
+        dir.path(),
+        "C/D/01.flac",
+        tags("C", "D", "one", "2000", "1"),
+    );
+    std::fs::write(dir.path().join("C/D/Cover.JPG"), b"picture").unwrap();
+    let found = |path: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let album = album_of(&pool, path).await;
+            sqlx::query_scalar::<_, Option<bool>>("SELECT art_found FROM albums WHERE id = $1")
+                .bind(album)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    rescan(&pool, dir.path()).await;
+    assert_eq!(found("A/B/01.flac").await, Some(false));
+    assert_eq!(found("C/D/01.flac").await, Some(true));
+
+    // A picture put next to unchanged files later is found by the next scan.
+    std::fs::write(dir.path().join("A/B/folder.png"), b"picture").unwrap();
+    rescan(&pool, dir.path()).await;
+    assert_eq!(found("A/B/01.flac").await, Some(true));
+}
+
 async fn rescan(pool: &PgPool, root: &Path) {
     let r = scan::reconcile(&ctx(pool, root)).await.unwrap();
     assert!(r.failed.is_empty(), "{:?}", r.failed);
@@ -3376,7 +3414,8 @@ async fn pinned_year_not_recomputed(pool: PgPool) {
     let album = album_of(&pool, a).await;
     set_applied(&pool, album, "Album", "artist", 2001).await;
 
-    // Two more files of the same album, saying 1999: the folder mode is now 1999.
+    // Two more files of the same album, saying 1999: the folder mode is now 1999. The year is
+    // not part of the identity, so they join the applied row, flagged against its year.
     make_audio(
         root,
         "Artist/Album/02.flac",
@@ -3394,9 +3433,10 @@ async fn pinned_year_not_recomputed(pool: PgPool) {
     assert_eq!(album_year(&pool, album).await, Some(2001));
     assert!(!guessed(&pool, a).await.year_conflict);
     assert_eq!(identity(&pool, album).await.0, "autotag");
-    let other = album_of(&pool, "Artist/Album/02.flac").await;
-    assert_ne!(other, album);
-    assert_eq!(album_year(&pool, other).await, Some(1999));
+    assert_eq!(album_of(&pool, "Artist/Album/02.flac").await, album);
+    assert_eq!(album_of(&pool, "Artist/Album/03.flac").await, album);
+    assert_eq!(count(&pool, "albums").await, 1);
+    assert!(guessed(&pool, "Artist/Album/02.flac").await.year_conflict);
 
     // Nothing changed: the pinned track is not re-read for the folder's year.
     let r = scan::reconcile(&ctx(&pool, root)).await.unwrap();
@@ -3428,13 +3468,19 @@ async fn disagreeing_track_leaves_row(pool: PgPool) {
     let album = album_of(&pool, a).await;
     set_applied(&pool, album, "Album", "artist", 2001).await;
 
-    // Re-tagged outside aether: a gets another album title, c another year.
+    // Re-tagged outside aether: a gets another album title, c another year. Only the title
+    // takes it off the row; the year is not part of the identity (c is flagged instead).
     retag(&root.join(a), Some("Other"), None, None);
     retag(&root.join(c), None, None, Some("1998"));
     rescan(&pool, root).await;
 
     assert_ne!(album_of(&pool, a).await, album, "title disagrees");
-    assert_ne!(album_of(&pool, c).await, album, "year disagrees");
+    assert_eq!(
+        album_of(&pool, c).await,
+        album,
+        "a year alone does not disagree"
+    );
+    assert!(guessed(&pool, c).await.year_conflict);
     assert_eq!(album_of(&pool, b).await, album);
     assert_eq!(album_year(&pool, album).await, Some(2001));
     assert_eq!(identity(&pool, album).await.0, "autotag");
@@ -3627,17 +3673,18 @@ async fn db_target_overrides_stay_pinned(pool: PgPool) {
     let (a, b) = ("Artist/Disc/01.flac", "Artist/Disc/02.flac");
     make_audio(root, a, tags("Artist", "Old", "one", "1999", "1"));
     make_audio(root, b, tags("Artist", "Old", "two", "1999", "2"));
-    // Another album in the same folder already named New, from 1999: it drags the folder's year
-    // mode for Artist/New to 1999, so the key lookup would land on its row.
+    // Another album in the same folder, an edition of New from 1999. (A plain "New" by the same
+    // artist would now be the same identity, which an apply refuses as a collision, whatever
+    // the years: `aether-db` `collision_ignores_the_year`.)
     make_audio(
         root,
         "Artist/Disc/03.flac",
-        tags("Artist", "New", "x", "1999", "3"),
+        tags("Artist", "New (Live)", "x", "1999", "3"),
     );
     make_audio(
         root,
         "Artist/Disc/04.flac",
-        tags("Artist", "New", "y", "1999", "4"),
+        tags("Artist", "New (Live)", "y", "1999", "4"),
     );
     rescan(&pool, root).await;
     let album = album_of(&pool, a).await;
@@ -3665,6 +3712,7 @@ async fn db_target_overrides_stay_pinned(pool: PgPool) {
     assert_eq!(album_of(&pool, b).await, album);
     assert_eq!(album_year(&pool, album).await, Some(2001));
     assert_eq!(rows_with(&pool, "New", 2001).await, 1);
+    assert_eq!(album_of(&pool, "Artist/Disc/03.flac").await, other);
     for id in [ta, tb] {
         assert_eq!(stage_statuses(&pool, id).await, vec!["done", "done"]);
         assert_eq!(acoustid_rows(&pool, id).await, 1);
@@ -4066,4 +4114,275 @@ async fn locked_plain_track_is_waited_for_not_skipped(pool: PgPool) {
     assert_eq!(album_title_at(&pool, f1).await, "Dup");
     assert_eq!(track_id(&pool, f2).await, y);
     assert_eq!(album_title_at(&pool, f2).await, "AY");
+}
+
+// ---- Album identity is (album artist, title key), never the year (owner decision 2026-11-26) ----
+
+/// Albums filed under the artist with this name key: (id, title, year).
+async fn albums_of_artist(pool: &PgPool, name_key: &str) -> Vec<(Uuid, String, Option<i32>)> {
+    sqlx::query_as(
+        "SELECT b.id, b.title, b.year FROM albums b JOIN artists a ON a.id = b.artist_id
+         WHERE a.name_key = $1 ORDER BY b.title, b.id",
+    )
+    .bind(name_key)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn own_year(pool: &PgPool, path: &str) -> Option<i32> {
+    sqlx::query_scalar("SELECT year FROM tracks WHERE path = $1")
+        .bind(path)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Two downloads of one album, published one after the other into separate folders, whose
+/// files disagree on the year (2013 remaster tags, 1999 original tags). `first_2013` picks the
+/// order. Both land on one album whatever the order; the files and their own years are kept.
+async fn sequential_year_split(pool: &PgPool, root: &Path, artist: &str, first_2013: bool) {
+    let album = "Liquid Tension Experiment 2";
+    let a = format!("{artist}/Acid Rain/01 Acid Rain.flac");
+    let b = format!("{artist}/{album} (1999)/03 914.flac");
+    let c = ctx(pool, root);
+    let write_a = || {
+        make_audio(
+            root,
+            &a,
+            tags(artist, album, "Acid Rain", "2013-04-20", "1"),
+        )
+    };
+    let write_b = || make_audio(root, &b, tags(artist, album, "914", "1999", "3"));
+    if first_2013 {
+        write_a();
+        assert_eq!(scan::update_path(&c, &a).await.unwrap(), PathOutcome::Added);
+        write_b();
+        assert_eq!(scan::update_path(&c, &b).await.unwrap(), PathOutcome::Added);
+    } else {
+        write_b();
+        assert_eq!(scan::update_path(&c, &b).await.unwrap(), PathOutcome::Added);
+        write_a();
+        assert_eq!(scan::update_path(&c, &a).await.unwrap(), PathOutcome::Added);
+    }
+    let bytes = (
+        std::fs::read(root.join(&a)).unwrap(),
+        std::fs::read(root.join(&b)).unwrap(),
+    );
+    let key = artist.to_lowercase();
+    let check = |albums: Vec<(Uuid, String, Option<i32>)>| {
+        assert_eq!(albums.len(), 1, "one album whatever the year: {albums:?}");
+        // One track each way: the tie goes to the earliest year, in both orders.
+        assert_eq!(albums[0].2, Some(1999), "{albums:?}");
+        albums[0].0
+    };
+    let id = check(albums_of_artist(pool, &key).await);
+    assert_eq!(album_of(pool, &a).await, id);
+    assert_eq!(album_of(pool, &b).await, id);
+    assert_eq!(own_year(pool, &a).await, Some(2013));
+    assert_eq!(own_year(pool, &b).await, Some(1999));
+    assert!(guessed(pool, &a).await.year_conflict);
+    assert!(!guessed(pool, &b).await.year_conflict);
+
+    // A full rescan, then a forced re-read of both files: still one row, the same id.
+    rescan(pool, root).await;
+    bump_mtime(&root.join(&a));
+    bump_mtime(&root.join(&b));
+    rescan(pool, root).await;
+    assert_eq!(check(albums_of_artist(pool, &key).await), id);
+    assert_eq!(album_of(pool, &a).await, id);
+    assert_eq!(album_of(pool, &b).await, id);
+    assert!(guessed(pool, &a).await.year_conflict);
+    assert!(!guessed(pool, &b).await.year_conflict);
+    assert_eq!(
+        (
+            std::fs::read(root.join(&a)).unwrap(),
+            std::fs::read(root.join(&b)).unwrap()
+        ),
+        bytes,
+        "the files are never rewritten"
+    );
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn sequential_imports_with_different_years_share_one_album(pool: PgPool) {
+    if !require_ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    sequential_year_split(&pool, dir.path(), "Liquid Tension Experiment", true).await;
+    let dir = tempfile::tempdir().unwrap();
+    sequential_year_split(&pool, dir.path(), "Reverse Tension Experiment", false).await;
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn other_artist_and_edition_title_stay_separate_albums(pool: PgPool) {
+    if !require_ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    make_audio(
+        root,
+        "A/Record/01.flac",
+        tags("A", "Record", "one", "1999", "1"),
+    );
+    make_audio(
+        root,
+        "B/Record/01.flac",
+        tags("B", "Record", "one", "1999", "1"),
+    );
+    make_audio(
+        root,
+        "A/Record (Deluxe)/01.flac",
+        tags("A", "Record (Deluxe)", "one", "2013", "1"),
+    );
+    rescan(&pool, root).await;
+    let a: Vec<(String, Option<i32>)> = albums_of_artist(&pool, "a")
+        .await
+        .into_iter()
+        .map(|(_, t, y)| (t, y))
+        .collect();
+    assert_eq!(
+        a,
+        vec![
+            ("Record".to_string(), Some(1999)),
+            ("Record (Deluxe)".to_string(), Some(2013))
+        ]
+    );
+    assert_eq!(albums_of_artist(&pool, "b").await.len(), 1);
+    assert_eq!(count(&pool, "albums").await, 3);
+}
+
+/// A year that disagrees with an autotagged album's applied year no longer moves the track
+/// off the row: the identity is artist and title; the track is flagged instead.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn pinned_album_keeps_a_track_whose_year_disagrees(pool: PgPool) {
+    if !require_ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (a, b) = ("Artist/Album/01.flac", "Artist/Album/02.flac");
+    make_audio(root, a, tags("Artist", "Album", "one", "2001", "1"));
+    make_audio(root, b, tags("Artist", "Album", "two", "2001", "2"));
+    rescan(&pool, root).await;
+    let album = album_of(&pool, a).await;
+    set_applied(&pool, album, "Album", "artist", 2001).await;
+    retag(&root.join(b), None, None, Some("1998"));
+    rescan(&pool, root).await;
+    assert_eq!(album_of(&pool, b).await, album);
+    assert_eq!(count(&pool, "albums").await, 1);
+    assert_eq!(album_year(&pool, album).await, Some(2001));
+    assert!(guessed(&pool, b).await.year_conflict);
+    assert_eq!(identity(&pool, album).await.0, "autotag");
+}
+
+async fn album_of_path(pool: &PgPool, path: &str) -> Uuid {
+    sqlx::query_scalar("SELECT album_id FROM tracks WHERE path = $1")
+        .bind(path)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// D-382: deleting an album while keeping its files keeps them out of every later scan and file
+/// event until brought back; deleting with files unlinks them and their emptied folder.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn deleted_albums_stay_out_or_lose_their_files(pool: PgPool) {
+    if !require_ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    make_audio(
+        root,
+        "A/Kept/01.flac",
+        tags("A", "Kept", "One", "2001", "1"),
+    );
+    make_audio(
+        root,
+        "A/Gone/01.flac",
+        tags("A", "Gone", "Two", "2002", "1"),
+    );
+    make_audio(
+        root,
+        "B/Stay/01.flac",
+        tags("B", "Stay", "Three", "2003", "1"),
+    );
+    let c = ctx(&pool, root);
+    scan::reconcile(&c).await.unwrap();
+    assert_eq!(count(&pool, "tracks").await, 3);
+
+    let kept = album_of_path(&pool, "A/Kept/01.flac").await;
+    let done = aether_library::delete::run(&c, aether_db::library::Target::Album(kept), true)
+        .await
+        .unwrap();
+    assert_eq!((done.tracks, done.files), (1, 0));
+    assert!(root.join("A/Kept/01.flac").exists());
+    scan::reconcile(&c).await.unwrap();
+    assert_eq!(
+        count(&pool, "tracks").await,
+        2,
+        "an excluded file is not read again"
+    );
+    bump_mtime(&root.join("A/Kept/01.flac"));
+    assert_eq!(
+        scan::update_path(&c, "A/Kept/01.flac").await.unwrap(),
+        PathOutcome::Ignored
+    );
+
+    let gone = album_of_path(&pool, "A/Gone/01.flac").await;
+    let done = aether_library::delete::run(&c, aether_db::library::Target::Album(gone), false)
+        .await
+        .unwrap();
+    assert_eq!((done.tracks, done.files), (1, 1));
+    assert!(
+        !root.join("A/Gone").exists(),
+        "the emptied album folder goes"
+    );
+    assert!(
+        root.join("A/Kept/01.flac").exists(),
+        "so the artist folder stays"
+    );
+    assert_eq!(count(&pool, "albums").await, 1);
+
+    assert!(
+        aether_db::exclusions::remove(&pool, "A/Kept/01.flac")
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        scan::update_path(&c, "A/Kept/01.flac").await.unwrap(),
+        PathOutcome::Added
+    );
+    assert_eq!(count(&pool, "tracks").await, 2);
+}
+
+/// D-383: a full scan lists the files it could not read; a later good read of the path drops it.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn unreadable_files_are_listed_until_read(pool: PgPool) {
+    if !require_ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    make_audio(root, "A/X/01.flac", tags("A", "X", "One", "2001", "1"));
+    std::fs::write(root.join("A/X/02.flac"), b"not audio at all").unwrap();
+    let c = ctx(&pool, root);
+    scan::reconcile(&c).await.unwrap();
+    let list = aether_db::unreadable::list(&pool).await.unwrap();
+    assert_eq!(
+        list.iter().map(|u| u.path.as_str()).collect::<Vec<_>>(),
+        vec!["A/X/02.flac"]
+    );
+    assert!(!list[0].reason.is_empty());
+
+    make_audio(root, "A/X/02.flac", tags("A", "X", "Two", "2001", "2"));
+    let payload = serde_json::json!({"kind": "path", "path": "A/X/02.flac"});
+    aether_library::jobs::run(&c, &payload, &Default::default())
+        .await
+        .unwrap();
+    assert!(aether_db::unreadable::list(&pool).await.unwrap().is_empty());
+    assert_eq!(count(&pool, "tracks").await, 2);
 }

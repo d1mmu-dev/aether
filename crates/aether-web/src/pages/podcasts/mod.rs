@@ -4,13 +4,14 @@
 
 pub mod ai;
 pub mod category;
+pub mod country;
 pub mod home;
 pub mod search;
 pub mod show;
 
 use aether_api_types::playback_state::{QueueAlbum, QueueArtist, QueueItem};
 use aether_api_types::podcasts::{Category, DiscoveryItem, Progress};
-use vertigo::{DomNode, dom};
+use vertigo::{Computed, DomNode, dom};
 
 use crate::components::{Card, Kind, media_card};
 use crate::pages::search::encode_query;
@@ -52,18 +53,25 @@ pub fn discovery_href(item: &DiscoveryItem) -> String {
 }
 
 pub fn discovery_card(ctx: &Ctx, item: &DiscoveryItem, index: usize) -> DomNode {
-    let token = ctx.session.current_token();
-    media_card(Card {
-        href: discovery_href(item),
-        covers: image_url(item.cover_url.as_deref(), 300, token.as_deref())
-            .into_iter()
-            .collect(),
-        title: item.title.clone(),
-        subtitle: ai::with_label(item.author.as_deref().unwrap_or_default(), item.ai_label),
-        kind: Kind::Podcast,
-        on_play: None,
-        index,
-    })
+    let token = ctx.session.media_token();
+    media_card(
+        ctx.prefs.locale.to_computed(),
+        Card {
+            href: discovery_href(item),
+            covers: image_url(item.cover_url.as_deref(), 300, token.as_deref())
+                .into_iter()
+                .collect(),
+            title: item.title.clone(),
+            subtitle: ai::labelled(
+                &ctx.prefs,
+                item.author.clone().unwrap_or_default(),
+                item.ai_label,
+            ),
+            kind: Kind::Podcast,
+            on_play: None,
+            index,
+        },
+    )
 }
 
 /// The show an episode belongs to, as the player bar names it.
@@ -170,7 +178,11 @@ fn entity(name: &str) -> Option<char> {
 }
 
 /// A page heading in the style of the other aether-web pages.
-pub fn heading(eyebrow_text: &str, title: String, sub: String) -> DomNode {
+pub fn heading(
+    eyebrow_text: Computed<String>,
+    title: Computed<String>,
+    sub: Computed<String>,
+) -> DomNode {
     let eyebrow = crate::components::eyebrow(eyebrow_text);
     dom! {
         <div class="page-shell pt-8 pb-6">

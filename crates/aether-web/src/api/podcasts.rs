@@ -194,6 +194,57 @@ pub async fn save_ai_setting(api: &ApiClient, show: bool) -> Result<bool, ApiErr
     Ok(settings.podcast_ai_content == "show")
 }
 
+/// The profile's podcast chart country as the picker shows it (D-319): `code` is its own choice
+/// (empty when none) and `default` the server-wide country that applies without one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChartChoice {
+    pub code: String,
+    pub default: String,
+}
+
+impl ChartChoice {
+    pub fn of(settings: &aether_api_types::settings::UserSettings) -> Self {
+        let default = settings
+            .podcast_chart_country_default
+            .as_deref()
+            .map(|d| d.trim().to_lowercase())
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| crate::country::DEFAULT.to_owned());
+        ChartChoice {
+            code: settings
+                .podcast_chart_country
+                .as_deref()
+                .map(|c| c.trim().to_lowercase())
+                .unwrap_or_default(),
+            default,
+        }
+    }
+}
+
+/// The `/api/settings` body that changes only the profile's chart country: lowercase, or `null`
+/// (blank) to follow the server-wide one again.
+pub fn chart_country_body(code: &str) -> serde_json::Value {
+    let code = code.trim().to_lowercase();
+    let value = if code.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::Value::String(code)
+    };
+    json!({ "podcastChartCountry": value })
+}
+
+pub async fn chart_country(api: &ApiClient) -> Result<ChartChoice, ApiError> {
+    let settings: aether_api_types::settings::UserSettings = api.get("/api/settings").await?;
+    Ok(ChartChoice::of(&settings))
+}
+
+/// Saves the profile's chart country; answers what the server stored.
+pub async fn save_chart_country(api: &ApiClient, code: &str) -> Result<ChartChoice, ApiError> {
+    let settings: aether_api_types::settings::UserSettings =
+        api.post("/api/settings", &chart_country_body(code)).await?;
+    Ok(ChartChoice::of(&settings))
+}
+
 pub async fn refresh_all(api: &ApiClient) -> Result<RefreshAll, ApiError> {
     api.post_empty("/api/podcasts/refresh-all").await
 }
@@ -201,6 +252,65 @@ pub async fn refresh_all(api: &ApiClient) -> Result<RefreshAll, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn settings(
+        chosen: serde_json::Value,
+        default: Option<&str>,
+    ) -> aether_api_types::settings::UserSettings {
+        let mut v = json!({
+            "userId": "00000000-0000-0000-0000-000000000001", "playbackQuality": "original",
+            "wifiOnly": false, "offlineEnabled": false, "maxCacheSizeMb": 1, "shareLiveListening": true,
+            "hasListenbrainzToken": false, "liveSharingAvailable": false, "podcastChartCountry": chosen
+        });
+        if let Some(d) = default {
+            v["podcastChartCountryDefault"] = json!(d);
+        }
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn chart_choice_is_the_profiles_code_and_the_server_default() {
+        let choice = |chosen, default| ChartChoice::of(&settings(chosen, default));
+        assert_eq!(
+            choice(json!("pl"), Some("de")),
+            ChartChoice {
+                code: "pl".into(),
+                default: "de".into()
+            }
+        );
+        assert_eq!(
+            choice(serde_json::Value::Null, Some(" DE ")),
+            ChartChoice {
+                code: String::new(),
+                default: "de".into()
+            }
+        );
+        // An older server without the default field: the documented fallback.
+        assert_eq!(
+            choice(serde_json::Value::Null, None),
+            ChartChoice {
+                code: String::new(),
+                default: "us".into()
+            }
+        );
+    }
+
+    #[test]
+    fn chart_country_body_sends_lowercase_or_null() {
+        assert_eq!(
+            chart_country_body(" PL "),
+            json!({"podcastChartCountry": "pl"})
+        );
+        assert_eq!(
+            chart_country_body("gb"),
+            json!({"podcastChartCountry": "gb"})
+        );
+        assert_eq!(chart_country_body(""), json!({"podcastChartCountry": null}));
+        assert_eq!(
+            chart_country_body("  "),
+            json!({"podcastChartCountry": null})
+        );
+    }
 
     const SHOW: &str = "01a1d3a4-6a42-7a3e-b6a8-1b1c9b1e1f01";
 

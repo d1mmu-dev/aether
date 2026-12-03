@@ -157,6 +157,7 @@ async fn create_user(
             ),
         ));
     }
+    users::check_new_username(username).map_err(|e| SubsonicError::new(10, e.to_owned()))?;
     let password = required_password(&params)?;
     let role = if params.bool("adminRole")?.unwrap_or(false) {
         ROLE_ADMIN

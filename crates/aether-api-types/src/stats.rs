@@ -11,7 +11,7 @@ pub struct PlayableArtist {
 pub struct PlayableAlbum {
     pub id: String,
     pub title: String,
-    pub cover_art: String,
+    pub cover_art: Option<String>,
 }
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct PlayableTrack {

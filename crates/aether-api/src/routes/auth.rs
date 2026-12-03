@@ -75,7 +75,8 @@ async fn login(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
     ApiJson(body): ApiJson<Credentials>,
-) -> Result<Json<LoginResponse>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
     let username = body.username.trim().to_string();
     if username.is_empty() || body.password.is_empty() {
         return Err(ApiError::Invalid(
@@ -96,9 +97,8 @@ async fn login(
         .check(ip, &username, now)
         .map_err(rate_limited)?;
 
-    // The database folds case its own way (`lower()` under its locale), Rust another. Also
-    // count the attempt on the key of the database's fold of the typed name: every spelling that
-    // reaches an account shares that fold, so none gets a separate budget. The fold comes from
+    // Also count the attempt on the typed name's username key (D-390): every spelling that
+    // reaches an account shares that key, so none gets a separate budget. The key comes from
     // the typed name alone, charged whether or not the account exists, so the limiter's answers
     // reveal nothing about existence (spec §5.7). The attempts are counted as failures now
     // (parallel or abandoned requests cannot dodge the backoff) and cleared only on success;
@@ -129,6 +129,34 @@ async fn login(
     let Some(user) = found.filter(|_| valid) else {
         return Err(ApiError::Unauthorized("Invalid credentials"));
     };
+    // Second factor (D-391). The attempt stays counted until the code is right, so codes cannot
+    // be guessed faster than passwords, and a request without one does not clear the count.
+    if aether_db::two_factor::is_on(&state.pool, user.id).await? {
+        let code = body
+            .token
+            .as_deref()
+            .map(aether_core::totp::normalize)
+            .filter(|c| !c.is_empty());
+        let Some(code) = code else {
+            return Ok(Json(json!({
+                "requires2FA": true,
+                "code": "2FA_REQUIRED",
+                "message": "2FA token required",
+            }))
+            .into_response());
+        };
+        let mut tx = state.pool.begin().await?;
+        match super::two_factor::spend(&mut tx, &state.cipher, user.id, &code).await? {
+            super::two_factor::Check::Spent => tx.commit().await?,
+            super::two_factor::Check::Wrong => return Err(super::two_factor::wrong_code(&code)),
+            super::two_factor::Check::Unreadable => {
+                return Err(ApiError::UnauthorizedCode {
+                    message: "Two-factor sign-in is unavailable for this account",
+                    code: "2FA_UNAVAILABLE",
+                });
+            }
+        }
+    }
     for attempt in attempts {
         attempt.success();
     }
@@ -154,7 +182,8 @@ async fn login(
             onboarding_complete: user.onboarding_complete,
         },
         profile: Some(profile),
-    }))
+    })
+    .into_response())
 }
 
 #[derive(Deserialize)]
@@ -175,7 +204,7 @@ async fn refresh(
         .jwt
         .decode(&token)
         .ok()
-        .filter(|c| c.kind() == TokenKind::Refresh)
+        .filter(|c| c.kind() == Some(TokenKind::Refresh))
         .ok_or(ApiError::Unauthorized("Invalid refresh token"))?;
     // The profile must still belong to the account (deleted, or a `profileId` of another
     // account, is refused); a refresh keeps the token's profile.
@@ -231,7 +260,7 @@ async fn me(State(state): State<AppState>, auth: AuthUser) -> Result<Json<MeResp
     }))
 }
 
-/// A 4 h stream-scoped token for `<audio src>` URLs. `ticket` is upstream's key; `token` is what
+/// A 6 h stream-scoped token for `<audio src>` URLs. `ticket` is upstream's key; `token` is what
 /// the aether frontend client reads.
 async fn stream_ticket(
     State(state): State<AppState>,
@@ -318,6 +347,7 @@ async fn list_users(
     _admin: AdminUser,
 ) -> Result<Json<Value>, ApiError> {
     let rows = users::list(&state.pool).await?;
+    let two_factor_on = aether_db::two_factor::accounts_on(&state.pool).await?;
     let mut out = Vec::with_capacity(rows.len());
     for user in rows {
         out.push(json!({
@@ -325,6 +355,7 @@ async fn list_users(
             "username": user.username,
             "role": user.role,
             "onboardingComplete": user.onboarding_complete,
+            "twoFactorEnabled": two_factor_on.contains(&user.id),
             "createdAt": user.created_at.format(&Rfc3339).map_err(anyhow::Error::from)?,
         }));
     }
@@ -356,6 +387,7 @@ async fn create_user(
             "Username must be at most {MAX_USERNAME_CHARS} characters"
         )));
     }
+    users::check_new_username(&username).map_err(|e| ApiError::BadRequest(e.into()))?;
     if body.password.chars().count() < 6 {
         return Err(ApiError::BadRequest(
             "Password must be at least 6 characters".into(),

@@ -158,22 +158,13 @@ async fn fold_probe(pool: &PgPool, noisy: &str) -> (u16, Option<String>, String)
             .await
             .assert_status_unauthorized();
     }
-    let probe = db_fold(pool, noisy).await;
+    let probe = aether_db::users::username_key(noisy);
     observe(login_as(&server, &probe, "wrong-password").await).await
 }
 
-async fn db_fold(pool: &PgPool, name: &str) -> String {
-    sqlx::query_scalar("SELECT lower($1)")
-        .bind(name)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-}
-
-/// Spec §5.7: the limiter reveals nothing about whether an account exists. Rust lowercases `İ`
-/// (U+0130) to `i` + U+0307, Postgres under `en_US` to plain `i` (under `C` it stays `İ`). Failures
-/// as `İvy` must block the database's fold of that name the same way whether or not the account
-/// exists (M2 final review I2).
+/// Spec §5.7: the limiter reveals nothing about whether an account exists. `İvy` (U+0130) has the
+/// username key `ivy` (D-390); failures as `İvy` must block that key the same way whether or not
+/// the account exists (M2 final review I2).
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn fold_variant_failures_answer_the_same_for_known_and_unknown_names(pool: PgPool) {
     let unknown = fold_probe(&pool, "\u{130}vy").await;
@@ -183,11 +174,11 @@ async fn fold_variant_failures_answer_the_same_for_known_and_unknown_names(pool:
     assert_eq!(known.0, 429, "{known:?}");
 }
 
-/// Postgres under `en_US` folds `ΑΣ` to `ασ`, while Rust (final sigma) folds it to `ας`. Failures
-/// typed as `ΑΣ` are charged on the database fold too, so a sign-in as that fold is refused
-/// before any hashing, exactly as for a name nobody holds.
+/// The key, not the database's locale, decides (D-390): `ΑΣ` has the key `ας` (final sigma).
+/// Failures typed as `ΑΣ` are charged on that key, so a sign-in as the key is refused before
+/// any hashing, exactly as for a name nobody holds.
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
-async fn database_fold_key_is_charged_whether_or_not_the_account_exists(pool: PgPool) {
+async fn username_key_is_charged_whether_or_not_the_account_exists(pool: PgPool) {
     let unknown = fold_probe(&pool, "ΑΣ").await;
     common::user_with_token(&common::state(pool.clone()), "ΑΣ").await;
     let known = fold_probe(&pool, "ΑΣ").await;

@@ -1194,3 +1194,246 @@ async fn paging_junk_never_500(pool: PgPool) {
         }
     }
 }
+
+/// D-382: deletes are admin only, queue a library job (files kept unless asked) and 404 an
+/// unknown id; exclusions list and restore (which queues the file for reading).
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn library_delete_routes(pool: PgPool) {
+    let e = env(pool.clone()).await;
+    let s = seed(&pool, Seed::new("A", "X", None, "One")).await;
+    let path = format!("/api/library/albums/{}", s.album);
+    e.server
+        .delete(&path)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    e.server
+        .delete(&path)
+        .authorization_bearer(&e.user)
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    e.server
+        .delete(&format!("/api/library/artists/{}", Uuid::now_v7()))
+        .authorization_bearer(&e.admin)
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    e.server
+        .delete("/api/library/tracks/nope")
+        .authorization_bearer(&e.admin)
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+
+    let payload = |id: Value| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Value>(
+                "SELECT payload FROM jobs WHERE id = $1 AND queue = 'library'",
+            )
+            .bind(id.as_str().unwrap().parse::<Uuid>().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let res = e.server.delete(&path).authorization_bearer(&e.admin).await;
+    res.assert_status(StatusCode::ACCEPTED);
+    let body: Value = res.json();
+    assert_eq!(body["deleteFiles"], false);
+    assert_eq!(
+        payload(body["jobId"].clone()).await,
+        json!({"kind": "delete", "target": "album", "id": s.album, "keepFiles": true})
+    );
+    let res = e
+        .server
+        .delete(&format!("/api/library/tracks/{}?deleteFiles=true", s.track))
+        .authorization_bearer(&e.admin)
+        .await;
+    res.assert_status(StatusCode::ACCEPTED);
+    let body: Value = res.json();
+    assert_eq!(
+        payload(body["jobId"].clone()).await,
+        json!({"kind": "delete", "target": "track", "id": s.track, "keepFiles": false})
+    );
+    assert_eq!(
+        get(
+            &e,
+            &format!(
+                "/api/library/scan/status/{}",
+                body["jobId"].as_str().unwrap()
+            )
+        )
+        .await["status"],
+        "waiting"
+    );
+
+    // Exclusions.
+    e.server
+        .get("/api/library/exclusions")
+        .authorization_bearer(&e.user)
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    aether_db::library::delete(
+        &pool,
+        aether_db::library::Target::Artist(s.artist),
+        true,
+        None,
+    )
+    .await
+    .unwrap();
+    let res = e
+        .server
+        .get("/api/library/exclusions")
+        .authorization_bearer(&e.admin)
+        .await;
+    res.assert_status_ok();
+    let list: Value = res.json();
+    let items = list["exclusions"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        (items[0]["title"].as_str(), items[0]["artistName"].as_str()),
+        (Some("One"), Some("A"))
+    );
+    let excluded = items[0]["path"].clone();
+    let restore = |p: Value| {
+        e.server
+            .post("/api/library/exclusions/restore")
+            .authorization_bearer(&e.admin)
+            .json(&json!({"path": p}))
+    };
+    restore(excluded.clone()).await.assert_status_ok();
+    restore(excluded.clone())
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs WHERE payload = $1")
+        .bind(json!({"kind": "path", "path": excluded}))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(queued, 1);
+}
+
+/// D-383 / D-253: cache clearing, the analysis worker setting and the unreadable list are admin only.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn library_maintenance_routes(pool: PgPool) {
+    let e = env(pool.clone()).await;
+    for (method, path) in [
+        ("POST", "/api/system-settings/clear-caches"),
+        ("GET", "/api/analysis/workers"),
+        ("GET", "/api/library/unreadable"),
+    ] {
+        let req = if method == "POST" {
+            e.server.post(path)
+        } else {
+            e.server.get(path)
+        };
+        req.authorization_bearer(&e.user)
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+    }
+
+    sqlx::query("INSERT INTO http_cache (key, source, request, outcome, body, expires_at) VALUES ('mb:1', 'musicbrainz', 'r', 'answered', '{}', now() + interval '1 day')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO source_pauses (source, paused_until, reason) VALUES ('musicbrainz', now() + interval '1 hour', 'HTTP 503')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let res = e
+        .server
+        .post("/api/system-settings/clear-caches")
+        .authorization_bearer(&e.admin)
+        .await;
+    res.assert_status_ok();
+    let body: Value = res.json();
+    assert_eq!(
+        (body["responses"].as_u64(), body["clearedKeys"].as_u64()),
+        (Some(1), Some(1))
+    );
+    let left: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM http_cache), (SELECT count(*) FROM source_pauses)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        left,
+        (0, 1),
+        "the response cache goes, a source pause stays"
+    );
+
+    let w: Value = e
+        .server
+        .get("/api/analysis/workers")
+        .authorization_bearer(&e.admin)
+        .await
+        .json();
+    assert_eq!(w["workers"], 2);
+    let max = w["maxWorkers"].as_u64().unwrap();
+    assert!((1..=20).contains(&max));
+    e.server
+        .put("/api/analysis/workers")
+        .authorization_bearer(&e.admin)
+        .json(&json!({"workers": 0}))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    e.server
+        .put("/api/analysis/workers")
+        .authorization_bearer(&e.admin)
+        .json(&json!({"workers": max + 1}))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    let w: Value = e
+        .server
+        .put("/api/analysis/workers")
+        .authorization_bearer(&e.admin)
+        .json(&json!({"workers": 1}))
+        .await
+        .json();
+    assert_eq!(w["workers"], 1);
+    let w: Value = e
+        .server
+        .get("/api/analysis/workers")
+        .authorization_bearer(&e.admin)
+        .await
+        .json();
+    assert_eq!(w["workers"], 1);
+
+    aether_db::unreadable::replace(&pool, &[("A/bad.flac".into(), "not audio".into())])
+        .await
+        .unwrap();
+    let u: Value = e
+        .server
+        .get("/api/library/unreadable")
+        .authorization_bearer(&e.admin)
+        .await
+        .json();
+    assert_eq!(u["count"], 1);
+    assert_eq!(
+        (
+            u["files"][0]["path"].as_str(),
+            u["files"][0]["reason"].as_str()
+        ),
+        (Some("A/bad.flac"), Some("not audio"))
+    );
+    let r: Value = e
+        .server
+        .post("/api/library/unreadable/retry")
+        .authorization_bearer(&e.admin)
+        .json(&json!({"path": "A/bad.flac"}))
+        .await
+        .json();
+    assert_eq!(r["queued"], true);
+    aether_db::unreadable::set(&pool, "A/bad.flac", None)
+        .await
+        .unwrap();
+    aether_db::unreadable::set(&pool, "B/x.mp3", Some("truncated"))
+        .await
+        .unwrap();
+    let u: Value = e
+        .server
+        .get("/api/library/unreadable")
+        .authorization_bearer(&e.admin)
+        .await
+        .json();
+    assert_eq!(u["files"][0]["path"], "B/x.mp3");
+}

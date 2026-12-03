@@ -5,7 +5,10 @@
 //! the async wrappers only send them through [`ApiClient`].
 
 use aether_api_types::playback_state::{QueueAlbum, QueueArtist, QueueItem};
-use aether_api_types::vibe::{Computing, MapResponse, MatchTrack, SearchResponse, SimilarResponse};
+use aether_api_types::vibe::{
+    AlchemyResponse, Computing, MapResponse, MatchTrack, PathResponse, PathTrack, SearchResponse,
+    SimilarResponse,
+};
 use serde::{Deserialize, Serialize};
 
 use super::client::{ApiClient, ApiError};
@@ -124,6 +127,50 @@ pub fn detail_item(t: TrackDetail) -> QueueItem {
     }
 }
 
+/// `POST /vibe/path` body: the page's song path is upstream's drift, 12 steps, smooth.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathRequest {
+    pub start_track_id: String,
+    pub end_track_id: String,
+    pub length: u32,
+    pub mode: &'static str,
+}
+
+/// The drift between two tracks, or `None` for the same track (upstream sends nothing then).
+pub fn path_request(start: &str, end: &str) -> Option<PathRequest> {
+    (start != end).then(|| PathRequest {
+        start_track_id: start.to_owned(),
+        end_track_id: end.to_owned(),
+        length: 12,
+        mode: "smooth",
+    })
+}
+
+fn path_item(t: &PathTrack) -> QueueItem {
+    let title = t
+        .display_title
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&t.title);
+    item(
+        &t.id,
+        title,
+        t.duration,
+        (&t.artist_id, &t.artist_name),
+        (&t.album_id, &t.album_title, &t.album_cover_url),
+    )
+}
+
+/// The path as it is played: start, the steps, end (upstream `finishDrift`).
+pub fn path_queue(found: &PathResponse) -> Vec<QueueItem> {
+    std::iter::once(&found.start_track)
+        .chain(&found.path)
+        .chain(std::iter::once(&found.end_track))
+        .map(path_item)
+        .collect()
+}
+
 /// "Match Vibe": the source first, then its matches (upstream `startVibeMode` / `runTrackOperation`).
 pub fn vibe_queue(source: QueueItem, matches: &[MatchTrack]) -> Vec<QueueItem> {
     let mut queue = Vec::with_capacity(matches.len() + 1);
@@ -147,6 +194,33 @@ pub async fn similar(client: &ApiClient, track_id: &str) -> Result<SimilarRespon
 
 pub async fn search(client: &ApiClient, body: &SearchRequest) -> Result<SearchResponse, ApiError> {
     client.post("/api/vibe/search", body).await
+}
+
+/// `POST /vibe/alchemy` body (upstream `getVibeAlchemy`, 30 results).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct AlchemyRequest {
+    pub add: Vec<String>,
+    pub subtract: Vec<String>,
+    pub limit: u32,
+}
+
+pub fn alchemy_request(add: Vec<String>, subtract: Vec<String>) -> Option<AlchemyRequest> {
+    (!add.is_empty()).then_some(AlchemyRequest {
+        add,
+        subtract,
+        limit: 30,
+    })
+}
+
+pub async fn alchemy(
+    client: &ApiClient,
+    body: &AlchemyRequest,
+) -> Result<AlchemyResponse, ApiError> {
+    client.post("/api/vibe/alchemy", body).await
+}
+
+pub async fn path(client: &ApiClient, body: &PathRequest) -> Result<PathResponse, ApiError> {
+    client.post("/api/vibe/path", body).await
 }
 
 pub async fn track(client: &ApiClient, track_id: &str) -> Result<QueueItem, ApiError> {
@@ -326,5 +400,46 @@ mod tests {
             .map(|i| i.id)
             .collect();
         assert_eq!(ids, ["src", "a", "b"]);
+    }
+
+    #[test]
+    fn path_request_is_upstream_drift_and_skips_the_same_track() {
+        assert_eq!(path_request("a", "a"), None);
+        let body = serde_json::to_value(path_request("a", "b").unwrap()).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"startTrackId": "a", "endTrackId": "b", "length": 12, "mode": "smooth"})
+        );
+    }
+
+    #[test]
+    fn path_queue_plays_start_steps_end_with_edited_titles() {
+        let step = |id: &str, display: Option<&str>| {
+            serde_json::json!({"id": id, "title": format!("T{id}"), "displayTitle": display, "duration": 100,
+                "albumId": "al", "albumTitle": "Al", "albumCoverUrl": null, "artistId": "ar", "artistName": "Ar"})
+        };
+        let found: PathResponse = serde_json::from_value(serde_json::json!({
+            "startTrack": step("s", None), "endTrack": step("e", Some("")),
+            "path": [step("1", Some("Edited")), step("2", None)],
+            "metadata": {"totalTracks": 4, "embeddingDistance": 1.0, "averageStepSize": 0.2, "mode": "smooth"}
+        }))
+        .unwrap();
+        let q = path_queue(&found);
+        let ids: Vec<_> = q.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["s", "1", "2", "e"]);
+        assert_eq!(q[1].title, "Edited");
+        assert_eq!(q[3].title, "Te");
+        assert_eq!(q[0].artist.as_ref().unwrap().name, "Ar");
+    }
+
+    #[test]
+    fn alchemy_request_needs_an_add_track_and_asks_for_30() {
+        assert_eq!(alchemy_request(vec![], vec!["s".into()]), None);
+        let body =
+            serde_json::to_value(alchemy_request(vec!["a".into()], vec![]).unwrap()).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"add": ["a"], "subtract": [], "limit": 30})
+        );
     }
 }

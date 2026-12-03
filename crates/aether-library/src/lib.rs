@@ -2,12 +2,16 @@
 
 pub mod artwork;
 pub mod autotag;
+pub mod delete;
 pub mod fingerprint;
+pub mod ingest;
 pub mod jobs;
 pub mod names;
 pub mod organize;
 pub mod resolve;
 pub mod scan;
+pub mod slskd;
+pub mod slskd_config;
 pub mod tags;
 pub mod tagwrite;
 pub mod transcode;

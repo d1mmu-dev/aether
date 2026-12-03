@@ -14,20 +14,25 @@ use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 
-use aether_api_types::library::Track;
+use aether_api_types::library::{StreamInfo, Track};
 use aether_api_types::playback_state::{
     PlaybackState, QueueAlbum, QueueArtist, QueueItem, SavePlaybackState,
 };
 use vertigo::{
-    Computed, DomElementRef, DomNode, DropResource, JsJson, JsJsonNumber, Value, bind, dom,
-    dom_element, get_driver, js,
+    Computed, DomElement, DomElementRef, DomNode, DropResource, JsJson, JsJsonNumber, Value, bind,
+    dom, dom_element, get_driver, js,
 };
 
 use crate::api::client::{ApiClient, ApiError};
 use crate::auth::Session;
+use crate::i18n::{self, Locale, Msg};
 use crate::icons::icon;
+use crate::media_session::{self, MediaAction};
 use crate::position;
+use crate::quality::{self, NowQuality};
+use crate::queue_edit;
 use crate::route::Route;
+use crate::shortcuts::Shortcut;
 use crate::station::{StationSession, is_last_in_play_order, trigger_key};
 use crate::ui::{cover_url, flag, format_time, rows_box};
 
@@ -41,6 +46,10 @@ const NOT_SAVED: f64 = -1000.0;
 /// How a station asks for its next batch of tracks (upstream `playStation`'s `fetchBatch`).
 pub type StationFetch =
     Rc<dyn Fn() -> Pin<Box<dyn Future<Output = Result<Vec<QueueItem>, ApiError>>>>>;
+
+/// How the player asks which quality a library track's stream serves (`stream-info`, D316).
+pub type StreamInfoFetch =
+    Rc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<StreamInfo, ApiError>>>>>;
 
 /// The station playing in the queue: its session and its fetch.
 struct Station {
@@ -57,7 +66,7 @@ pub fn queue_item(t: &Track) -> QueueItem {
         album: Some(QueueAlbum {
             id: t.album.id.to_string(),
             title: t.album.title.clone(),
-            cover_art: Some(t.album.cover_art.clone()),
+            cover_art: t.album.cover_art.clone(),
         }),
     }
 }
@@ -152,6 +161,19 @@ pub fn next_target(
 /// Sleep timer presets in minutes (as the legacy popover).
 pub const SLEEP_PRESETS: [u32; 6] = [15, 30, 45, 60, 90, 120];
 
+/// The play button's label, also its tooltip: it follows both the playing state and the language.
+fn play_label(playing: &Value<bool>, locale: &Computed<Locale>) -> Computed<String> {
+    let (playing, locale) = (playing.clone(), locale.clone());
+    Computed::from(move |ctx| {
+        let msg = if playing.get(ctx) {
+            Msg::Pause
+        } else {
+            Msg::Play
+        };
+        msg.text(locale.get(ctx)).to_owned()
+    })
+}
+
 /// `1h 05m`, `12:05` style countdown: `m:ss` under an hour, `h:mm:ss` above.
 pub fn format_countdown(secs: u64) -> String {
     if secs >= 3600 {
@@ -236,6 +258,7 @@ struct Inner {
     client: ApiClient,
     session: Session,
     queue: Value<Vec<QueueItem>>,
+    source: Value<Option<QueueSource>>,
     index: Value<usize>,
     playing: Value<bool>,
     position: Value<f64>,
@@ -276,10 +299,16 @@ struct Inner {
     sleep_open: Value<bool>,
     /// The station the queue came from, while it may still refill (upstream `stationRef`).
     station: RefCell<Option<Rc<Station>>>,
-    /// Whether a station runs, for the bar (the shuffle button is disabled meanwhile).
-    station_live: Value<bool>,
     /// The last queued track ended and playback stopped by itself (cleared when the playing entry changes).
     queue_ended: Cell<bool>,
+    /// The quality of the current `<audio>` generation, for the bars (D316).
+    quality: Value<NowQuality>,
+    stream_info: RefCell<StreamInfoFetch>,
+    /// Where "add to queue" inserts next, and the playing index it was set for (upstream `upNextInsertRef`):
+    /// right after the playing track, advancing with each add, restarting when the playing track changes.
+    up_next_at: Cell<(usize, usize)>,
+    /// When the OS media controls last got the position (milliseconds since the epoch).
+    media_position_at: Cell<u64>,
 }
 
 /// Desired transport state and readiness belong to different transitions: a
@@ -308,15 +337,29 @@ impl AudioIntent {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueueSource {
+    Album(String),
+    Artist(String),
+    Mix(String),
+    Playlist(String),
+}
+
 #[derive(Clone)]
 pub struct Player(Rc<Inner>);
 
 impl Player {
     pub fn new(client: ApiClient, session: Session) -> Self {
+        let info_client = client.clone();
+        let stream_info: StreamInfoFetch = Rc::new(move |path: String| {
+            let client = info_client.clone();
+            Box::pin(async move { client.get::<StreamInfo>(&path).await })
+        });
         Player(Rc::new(Inner {
             client,
             session,
             queue: Value::new(Vec::new()),
+            source: Value::new(None),
             index: Value::new(0),
             playing: Value::new(false),
             position: Value::new(0.0),
@@ -342,9 +385,31 @@ impl Player {
             sleep_left: Value::new(None),
             sleep_open: Value::new(false),
             station: RefCell::new(None),
-            station_live: Value::new(false),
             queue_ended: Cell::new(false),
+            quality: Value::new(NowQuality::default()),
+            stream_info: RefCell::new(stream_info),
+            up_next_at: Cell::new((0, 0)),
+            media_position_at: Cell::new(0),
         }))
+    }
+
+    /// Asks which quality the library track `item_id` streams for `<audio>` generation
+    /// `generation`, records it for the bars and returns the `src` pinned to it (the
+    /// profile-default URL when the lookup fails). `None` once the generation is stale or the
+    /// session ended: nothing may then touch the element or the label.
+    async fn resolve_source(&self, generation: u64, item_id: &str) -> Option<String> {
+        let path = quality::info_path(item_id)?;
+        let fetch = self.0.stream_info.borrow().clone();
+        let info = fetch(path).await.ok();
+        if self.0.audio_generation.get() != generation {
+            return None;
+        }
+        let token = self.0.session.media_token()?;
+        let (src, lookup) = quality::audio_source(item_id, &token, info);
+        self.0.quality.change(|q| {
+            q.resolve(generation, lookup);
+        });
+        Some(src)
     }
 
     fn read<T: Clone + PartialEq + 'static>(value: &Value<T>) -> T {
@@ -356,12 +421,66 @@ impl Player {
         queue.get(Self::read(&self.0.index)).cloned()
     }
 
+    /// Starts a named source, or toggles its already loaded queue without replacing edits.
+    pub fn play_source(&self, source: QueueSource, queue: Vec<QueueItem>) {
+        if Self::read(&self.0.source).as_ref() == Some(&source) && self.current_item().is_some() {
+            self.toggle();
+        } else if !queue.is_empty() {
+            self.replace_source(source, queue);
+        }
+    }
+
+    /// Explicit Shuffle starts a new queue even when this source is already active.
+    pub fn replace_source(&self, source: QueueSource, queue: Vec<QueueItem>) {
+        self.replace_source_at(source, queue, 0);
+    }
+
+    pub fn replace_source_at(&self, source: QueueSource, queue: Vec<QueueItem>, start: usize) {
+        if !queue.is_empty() {
+            self.play_queue(queue, start);
+            self.0.source.set(Some(source));
+        }
+    }
+
+    pub fn source_icon(&self, source: QueueSource) -> DomNode {
+        self.source_playing(source).render_value(|active| {
+            icon(
+                if active { "pause" } else { "play" },
+                "w-5 h-5 fill-current text-[var(--color-on-brand)]",
+            )
+        })
+    }
+
+    pub fn source_label(
+        &self,
+        prefs: &crate::prefs::Prefs,
+        source: QueueSource,
+        name: String,
+    ) -> Computed<String> {
+        let active = self.source_playing(source);
+        let locale = prefs.locale.clone();
+        Computed::from(move |c| {
+            let locale = locale.get(c);
+            if active.get(c) {
+                format!("{} {}", Msg::Pause.text(locale), name)
+            } else {
+                i18n::play_mix(locale, &name, false)
+            }
+        })
+    }
+
+    pub fn source_playing(&self, source: QueueSource) -> Computed<bool> {
+        let me = self.clone();
+        Computed::from(move |c| me.0.source.get(c).as_ref() == Some(&source) && me.0.playing.get(c))
+    }
+
     /// Replaces the queue and starts playing `start`.
     pub fn play_queue(&self, queue: Vec<QueueItem>, start: usize) {
         if queue.is_empty() {
             return;
         }
         let start = start.min(queue.len() - 1);
+        self.0.source.set(None);
         self.end_station();
         self.0.queue_ended.set(false);
         let before = self.current_item();
@@ -392,31 +511,32 @@ impl Player {
     /// Plays a station: when its last track starts, `fetch` is asked for more and the new tracks are appended
     /// (upstream `playStation`). `server_ordered`: the batches come in the server's order (they carry `next`).
     ///
-    /// Shuffle goes off and stays off while the station runs (owner 2026-11-22, D-282): aether-web's shuffle picks a
-    /// random next with replacement and keeps no shuffled order, so it would repeat songs and rarely reach the
-    /// queue's end, where the refill happens. A no-repeat shuffled station is M10.
+    /// Materialize station shuffle in queue order: transport visits every slot before refill.
     pub fn play_station(&self, tracks: Vec<QueueItem>, fetch: StationFetch, server_ordered: bool) {
         if tracks.is_empty() {
             return;
         }
         let session = StationSession::start(tracks.iter().map(|t| t.id.as_str()), server_ordered);
-        // Before `play_queue`, so its save already carries shuffle off.
-        self.0.shuffle.set(false);
+        let tracks = self.station_batch(tracks);
         self.play_queue(tracks, 0);
         *self.0.station.borrow_mut() = Some(Rc::new(Station {
             session: RefCell::new(session),
             fetch,
         }));
-        self.0.station_live.set(true);
         self.refill_station();
+    }
+
+    fn station_batch(&self, tracks: Vec<QueueItem>) -> Vec<QueueItem> {
+        if Self::read(&self.0.shuffle) {
+            crate::pages::mixes::shuffled(tracks)
+        } else {
+            tracks
+        }
     }
 
     /// Drops the station: the queue was replaced, cleared or left library tracks.
     fn end_station(&self) {
         *self.0.station.borrow_mut() = None;
-        if Self::read(&self.0.station_live) {
-            self.0.station_live.set(false);
-        }
     }
 
     /// Tries a refill in the background (upstream's effect on every player change). Only in the browser: native
@@ -486,7 +606,7 @@ impl Player {
         if fresh.is_empty() || !still_current {
             return false;
         }
-        let first_new = self.append_to_queue(fresh);
+        let first_new = self.append_to_queue(self.station_batch(fresh));
         if !self.0.queue_ended.get() {
             return false;
         }
@@ -569,8 +689,8 @@ impl Player {
         let target = next_target(
             len,
             Self::read(&self.0.index),
-            Self::read(&self.0.shuffle),
-            Self::read(&self.0.repeat) == Repeat::All,
+            Self::read(&self.0.shuffle) && self.0.station.borrow().is_none(),
+            Self::read(&self.0.repeat) == Repeat::All && self.0.station.borrow().is_none(),
             |max| get_driver().get_random(0, max),
         );
         match target {
@@ -582,12 +702,16 @@ impl Player {
         }
     }
 
-    /// Flips shuffle; a no-op while a station runs (its button is disabled then, D-282).
+    /// Shuffle only the upcoming station tracks, never the playing or past entries.
     pub fn toggle_shuffle(&self) {
-        if self.0.station.borrow().is_some() {
-            return;
-        }
         let on = !Self::read(&self.0.shuffle);
+        if on && self.0.station.borrow().is_some() {
+            let mut queue = Self::read(&self.0.queue);
+            let at = (Self::read(&self.0.index) + 1).min(queue.len());
+            let upcoming = queue.split_off(at);
+            queue.extend(crate::pages::mixes::shuffled(upcoming));
+            self.0.queue.set(queue);
+        }
         self.0.shuffle.set(on);
         self.persist();
     }
@@ -799,6 +923,7 @@ impl Player {
         is_shuffle: bool,
         resume: Option<f64>,
     ) {
+        self.0.source.set(None);
         self.0.intent.set(AudioIntent::default());
         self.0.pending_seek.set(resume);
         vertigo::transaction(|_| {
@@ -823,18 +948,19 @@ impl Player {
         }
         self.0.intent.set(AudioIntent::default());
         self.0.pending_seek.set(None);
-        // Not `end_station`: this runs from a render callback, so the bar's flag is reset in the deferred part.
         *self.0.station.borrow_mut() = None;
         self.0.queue_ended.set(false);
         self.0.episode_marks.borrow_mut().clear();
         self.0.sleep_deadline.set(None);
+        media_session::run(media_session::metadata_script(None));
         *self.0.audio.borrow_mut() = None;
         *self.0.ticker.borrow_mut() = None;
         let me = self.clone();
         get_driver().spawn(async move {
             vertigo::transaction(|_| {
-                me.0.station_live.set(false);
+                me.0.quality.set(NowQuality::default());
                 me.0.queue.set(Vec::new());
+                me.0.source.set(None);
                 me.0.index.set(0);
                 me.0.playing.set(false);
                 me.0.position.set(0.0);
@@ -876,6 +1002,7 @@ impl Player {
         });
         self.save_position(position);
         self.save_progress(position, duration, paused || ended, ended);
+        self.push_media_position(position, duration, !paused && !ended);
         let index = Self::read(&self.0.index);
         let episode = self
             .0
@@ -920,6 +1047,16 @@ impl Player {
                 self.refill_station();
             }
         }
+    }
+
+    /// The lock screen's scrubber, every 5 s while playing (upstream's throttle).
+    fn push_media_position(&self, position: f64, duration: f64, playing: bool) {
+        let now = get_driver().utc_now();
+        if !playing || now.saturating_sub(self.0.media_position_at.get()) < 5_000 {
+            return;
+        }
+        self.0.media_position_at.set(now);
+        media_session::run(media_session::position_script(duration, position));
     }
 
     /// Writes the position of the current `<audio>` to storage once it moved by a second.
@@ -996,30 +1133,157 @@ impl Player {
         Computed::from(move |ctx| (queue.get(ctx), index.get(ctx)))
     }
 
+    pub fn progress(&self) -> Computed<(f64, f64)> {
+        let (position, duration) = (self.0.position.clone(), self.0.duration.clone());
+        Computed::from(move |c| (position.get(c), duration.get(c)))
+    }
+
+    pub fn volume(&self) -> Computed<f64> {
+        self.0.volume.to_computed()
+    }
+
+    /// Whether playback runs (reactive).
+    pub fn playing(&self) -> Computed<bool> {
+        self.0.playing.to_computed()
+    }
+
     /// `(current track id, playing)` for highlighting rows.
     pub fn now_playing(&self) -> Computed<(Option<String>, bool)> {
         let (current, playing) = (self.current(), self.0.playing.clone());
         Computed::from(move |ctx| (current.get(ctx).map(|i| i.id), playing.get(ctx)))
     }
 
-    /// Appends to the queue; starts playing when nothing is queued.
+    /// Upstream "add to queue": inserts after the playing track (after earlier adds while it plays); starts
+    /// playing when nothing is queued.
     pub fn enqueue(&self, item: QueueItem) {
         let mut queue = Self::read(&self.0.queue);
         if queue.is_empty() {
             self.play_queue(vec![item], 0);
             return;
         }
-        queue.push(item);
+        let index = Self::read(&self.0.index);
+        let next = queue_edit::insert(&mut queue, self.up_next_cursor(index), item);
+        self.0.up_next_at.set((index, next));
         self.0.queue.set(queue);
         self.persist();
+    }
+
+    /// The insert cursor for the playing `index`: never before the entry after it, reset once it changed.
+    fn up_next_cursor(&self, index: usize) -> usize {
+        match self.0.up_next_at.get() {
+            (for_index, cursor) if for_index == index => cursor.max(index + 1),
+            _ => index + 1,
+        }
     }
 
     pub fn jump_to(&self, index: usize) {
         self.go_to(index);
     }
 
+    /// Removes an entry from the queue. The playing one is not offered (as upstream's panel), so it stays.
+    pub fn remove_from_queue(&self, index: usize) {
+        let mut queue = Self::read(&self.0.queue);
+        let current = Self::read(&self.0.index);
+        if index == current {
+            return;
+        }
+        let cursor = self.up_next_cursor(current);
+        let Some(edit) = queue_edit::remove(&mut queue, current, cursor, index) else {
+            return;
+        };
+        self.0.up_next_at.set((edit.current, edit.cursor));
+        vertigo::transaction(|_| {
+            self.0.queue.set(queue);
+            self.0.index.set(edit.current);
+        });
+        // The same entry plays on; a shifted index must not count as its end.
+        if self.0.ended_handled.get() == Some(current) {
+            self.0.ended_handled.set(Some(edit.current));
+        }
+        self.persist();
+    }
+
+    /// Moves an upcoming entry up or down by one; what already played and the playing entry stay put.
+    pub fn move_queue_item(&self, index: usize, up: bool) {
+        let mut queue = Self::read(&self.0.queue);
+        if queue_edit::move_upcoming(&mut queue, Self::read(&self.0.index), index, up) {
+            self.0.queue.set(queue);
+            self.persist();
+        }
+    }
+
+    /// Empties the queue (upstream `clearQueue`): the station ends, playback stops and the saved state is
+    /// cleared on the server, so a reload does not bring the queue back.
+    pub fn clear_queue(&self) {
+        self.end_station();
+        self.pause();
+        self.0.queue_ended.set(false);
+        self.0.pending_seek.set(None);
+        self.0.ended_handled.set(None);
+        vertigo::transaction(|_| {
+            self.0.queue.set(Vec::new());
+            self.0.source.set(None);
+            self.0.index.set(0);
+            self.0.position.set(0.0);
+            self.0.duration.set(0.0);
+        });
+        let client = self.0.client.clone();
+        get_driver().spawn(async move {
+            // Best effort, like the save.
+            let _ = client
+                .delete::<serde_json::Value>("/api/playback-state")
+                .await;
+        });
+    }
+
+    /// Applies a keyboard shortcut; `false` when nothing is loaded (upstream ignores keys then).
+    pub fn apply_shortcut(&self, shortcut: Shortcut) -> bool {
+        if self.current_item().is_none() {
+            return false;
+        }
+        match shortcut {
+            Shortcut::TogglePlay => self.toggle(),
+            Shortcut::SeekBy(secs) => self.skip_by(secs),
+            Shortcut::VolumeBy(step) => self.set_volume(Self::read(&self.0.volume) + step),
+            Shortcut::ToggleMute => self.toggle_mute(),
+            Shortcut::Next => self.next(),
+            Shortcut::Previous => self.prev(),
+            Shortcut::ToggleShuffle => self.toggle_shuffle(),
+        }
+        true
+    }
+
+    /// Whether the playing entry is a podcast episode (its keys seek instead of skipping).
+    pub fn is_episode(&self) -> bool {
+        self.current_item()
+            .is_some_and(|item| episode_ids(&item.id).is_some())
+    }
+
+    /// Applies an OS media-session action (lock screen, media keys). An episode's previous / next seek
+    /// 30 s, as upstream.
+    pub fn apply_media(&self, action: MediaAction) {
+        if self.current_item().is_none() {
+            return;
+        }
+        let episode = self.is_episode();
+        match action {
+            MediaAction::Play => {
+                if !Self::read(&self.0.playing) {
+                    self.toggle();
+                }
+            }
+            MediaAction::Pause => self.pause(),
+            MediaAction::Previous if episode => self.skip_by(-30.0),
+            MediaAction::Next if episode => self.skip_by(30.0),
+            MediaAction::Previous => self.prev(),
+            MediaAction::Next => self.next(),
+            MediaAction::SeekBy(secs) => self.skip_by(secs),
+            MediaAction::SeekTo(secs) => self.skip_by(secs - Self::read(&self.0.position)),
+        }
+    }
+
     /// `0..=100`.
-    fn set_volume(&self, percent: f64) {
+    pub(crate) fn set_volume(&self, percent: f64) {
         let percent = percent.clamp(0.0, 100.0);
         self.0.volume.set(percent);
         if let Some(audio) = self.0.audio.borrow().clone() {
@@ -1065,9 +1329,15 @@ impl Player {
                     dom! { <span /> }
                 }
                 Some(item) => {
-                    let token = me.0.session.current_token().unwrap_or_default();
-                    let element = dom_element! {
-                        <audio src={stream_url(&item.id, &token)} preload="auto" />
+                    let token = me.0.session.media_token().unwrap_or_default();
+                    let session_token = me.0.session.current_token();
+                    // A library track gets its `src` only once its quality is resolved, pinned to
+                    // it (D316); an episode streams right away.
+                    let library = quality::info_path(&item.id).is_some();
+                    let element = if library {
+                        dom_element! { <audio preload="auto" /> }
+                    } else {
+                        dom_element! { <audio src={stream_url(&item.id, &token)} preload="auto" /> }
                     };
                     let mut intent = me.0.intent.get();
                     intent.replace_audio();
@@ -1084,13 +1354,32 @@ impl Player {
                     // returns, and before any playback (no native autoplay attribute).
                     // A stopped/replaced element must never be accessed by this task.
                     let mounted = me.clone();
+                    let item_id = item.id.clone();
                     get_driver().spawn(async move {
+                        if mounted.0.audio_generation.get() != generation {
+                            return;
+                        }
+                        mounted
+                            .0
+                            .quality
+                            .set(NowQuality::begin(generation, &item_id));
                         get_driver().sleep(50).await;
                         if mounted.0.audio_generation.get() != generation
                             || mounted.0.audio.borrow().as_ref() != Some(&audio)
-                            || mounted.0.session.current_token().as_deref() != Some(&token)
+                            || mounted.0.session.current_token() != session_token
                         {
                             return;
+                        }
+                        if library {
+                            // Not initialized meanwhile: a Pause or skip during the lookup wins.
+                            let Some(src) = mounted.resolve_source(generation, &item_id).await
+                            else {
+                                return;
+                            };
+                            if mounted.0.audio.borrow().as_ref() != Some(&audio) {
+                                return;
+                            }
+                            audio.dom_access().set("src", JsJson::String(src)).exec();
                         }
                         let volume = Self::read(&mounted.0.volume);
                         audio
@@ -1107,9 +1396,156 @@ impl Player {
             }))
     }
 
-    fn cover(&self, item: &QueueItem, size: u32) -> Option<String> {
+    /// The OS media controls: the hidden input their handlers write commands into, plus the metadata and
+    /// playback state kept in step with the player. Mounted once in the signed-in shell.
+    pub fn media_bridge(&self, locale: Computed<Locale>) -> DomNode {
+        let me = self.clone();
+        let input = DomElement::new("input")
+            .attr_static("type", "hidden")
+            .attr_static("id", media_session::BRIDGE_ID)
+            .attr_static("data-testid", "media-session-bridge")
+            .on_input(bind!(me, |command: String| {
+                if let Some(action) = media_session::parse_command(&command) {
+                    me.apply_media(action);
+                }
+            }));
+        if !get_driver().is_browser() {
+            return input.into();
+        }
+        media_session::run(media_session::handlers_script());
+        let shown = {
+            let (current, locale) = (self.current(), locale);
+            let me = me.clone();
+            Computed::from(move |ctx| {
+                let item = current.get(ctx)?;
+                Some(media_session::metadata(
+                    &item,
+                    me.cover(&item, 512),
+                    locale.get(ctx),
+                ))
+            })
+        };
+        input.append_drop_resource(shown.subscribe(|meta: Option<media_session::Metadata>| {
+            media_session::run(media_session::metadata_script(meta.as_ref()));
+        }));
+        let state = {
+            let (current, playing) = (self.current(), self.0.playing.clone());
+            Computed::from(move |ctx| match current.get(ctx) {
+                None => "none",
+                Some(_) if playing.get(ctx) => "playing",
+                Some(_) => "paused",
+            })
+        };
+        input.append_drop_resource(state.subscribe(|state: &'static str| {
+            media_session::run(media_session::state_script(state));
+        }));
+        input.into()
+    }
+
+    /// The keyboard-shortcuts help next to the volume (upstream `KeyboardShortcutsTooltip`): a hover or a
+    /// press shows it.
+    fn shortcuts_help(&self, locale: Computed<Locale>) -> DomNode {
+        let open = Value::new(false);
+        let rows = [
+            (Some(Msg::KeySpace), "", Msg::ShortcutPlayPause),
+            (None, "→", Msg::ShortcutSeekForward),
+            (None, "←", Msg::ShortcutSeekBackward),
+            (None, "↑", Msg::ShortcutVolumeUp),
+            (None, "↓", Msg::ShortcutVolumeDown),
+            (None, "M", Msg::ShortcutMute),
+            (None, "N", Msg::NextTrack),
+            (None, "P", Msg::PreviousTrack),
+            (None, "S", Msg::ShortcutShuffle),
+        ];
+        let state = {
+            let (open, locale) = (open.clone(), locale.clone());
+            Computed::from(move |ctx| (open.get(ctx), locale.get(ctx)))
+        };
+        let popover = state.render_value(move |(shown, locale): (bool, Locale)| {
+            if !shown {
+                return dom! { <span /> };
+            }
+            let items: Vec<DomNode> = rows
+                .iter()
+                .map(|(named, key, action)| {
+                    let key = named.map_or(*key, |m| m.text(locale)).to_owned();
+                    dom! {
+                        <div class="flex items-center justify-between text-xs">
+                            <span class="text-[var(--text-secondary)]">{action.text(locale)}</span>
+                            <kbd class="px-2 py-1 bg-white/5 border border-white/10 rounded text-white tabular-nums text-xs min-w-[40px] text-center">{key}</kbd>
+                        </div>
+                    }
+                })
+                .collect();
+            dom! {
+                <div role="tooltip" id="keyboard-shortcuts" data-testid="keyboard-shortcuts"
+                    class="animate-panel-up absolute bottom-full right-0 mb-2 w-64 bg-[var(--bg-hover)] border border-white/10 rounded-lg p-4 z-(--z-dropdown) backdrop-blur-xl">
+                    <h3 class="text-white font-bold text-sm mb-3 flex items-center gap-2">
+                        {icon("info", "w-4 h-4")}
+                        {Msg::KeyboardShortcuts.text(locale)}
+                    </h3>
+                    <div class="space-y-2">{..items}</div>
+                    <div class="mt-3 pt-3 border-t border-white/10">
+                        <p class="text-micro text-[var(--text-muted)] leading-relaxed">{Msg::ShortcutsNote.text(locale)}</p>
+                    </div>
+                </div>
+            }
+        });
+        let label = locale.map(|l| Msg::KeyboardShortcuts.text(l).to_owned());
+        let expanded = open.map(|o| o.to_string());
+        let button = DomElement::new("button")
+            .attr_static("type", "button")
+            .attr_static("aria-describedby", "keyboard-shortcuts")
+            .attr_static("data-testid", "keyboard-shortcuts-button")
+            .attr_static(
+                "class",
+                "p-1.5 rounded transition-colors text-[var(--text-secondary)] hover:text-white",
+            )
+            .attr("aria-label", label.clone())
+            .attr("title", label)
+            .attr("aria-expanded", expanded)
+            .on_click(bind!(open, |_| open.change(|o| *o = !*o)))
+            .on_mouse_enter(bind!(open, || open.set(true)))
+            .on_mouse_leave(bind!(open, || open.set(false)))
+            .on_blur(bind!(open, || open.set(false)))
+            .child(icon("info", "w-3.5 h-3.5"));
+        dom! {
+            <div class="relative">
+                {button}
+                {popover}
+            </div>
+        }
+    }
+
+    /// The current stream's format and bit rate (D316) for a bar; `testid` names the bar. Nothing
+    /// while the lookup runs or for an episode; "unknown" when the lookup failed.
+    pub(crate) fn quality_view(&self, locale: Computed<Locale>, testid: &'static str) -> DomNode {
+        let (now, current) = (self.0.quality.clone(), self.current());
+        let state = Computed::from(move |ctx| {
+            let id = current.get(ctx).map(|i| i.id);
+            (now.get(ctx).shown_for(id.as_deref()), locale.get(ctx))
+        });
+        state.render_value(move |(lookup, l)| {
+            let class = "block text-micro tabular-nums font-medium text-[var(--text-muted)] truncate leading-tight mt-0.5";
+            match lookup {
+                quality::Lookup::Known(info) => {
+                    let text = quality::stream_label(l, &info);
+                    let hint = quality::stream_hint(l, &info);
+                    let name = info.quality.clone();
+                    dom! { <span class={class} data-testid={testid} data-quality={name} data-quality-state="known" title={hint}>{text}</span> }
+                }
+                quality::Lookup::Unknown => {
+                    let text = Msg::QualityUnknown.text(l);
+                    dom! { <span class={class} data-testid={testid} data-quality-state="unknown" title={text}>{text}</span> }
+                }
+                quality::Lookup::Hidden | quality::Lookup::Loading => dom! { <span /> },
+            }
+        })
+    }
+
+    pub fn cover(&self, item: &QueueItem, size: u32) -> Option<String> {
         let art = item.album.as_ref()?.cover_art.clone()?;
-        let token = self.0.session.current_token();
+        let token = self.0.session.media_token();
         if art.starts_with("http") {
             // An episode's or show's image: through the external-image proxy.
             return crate::pages::podcasts::image_url(Some(&art), size, token.as_deref());
@@ -1117,18 +1553,59 @@ impl Player {
         cover_url(&art, size, token.as_deref())
     }
 
+    /// Extra transport controls share the bar's state and guards, including station shuffle policy.
+    pub(crate) fn expanded_controls(&self, locale: Computed<Locale>) -> DomNode {
+        const BUTTON: &str = "w-11 h-11 flex items-center justify-center rounded-lg hover:bg-white/10 aria-pressed:text-brand disabled:opacity-30";
+        let shuffle_pressed = self.0.shuffle.map(|v| v.to_string());
+        let shuffle_label = locale.map(|locale| Msg::Shuffle.text(locale).to_owned());
+        let repeat_label = {
+            let repeat = self.0.repeat.clone();
+            let locale = locale.clone();
+            Computed::from(move |c| {
+                (match repeat.get(c) {
+                    Repeat::Off => Msg::RepeatOffHint,
+                    Repeat::All => Msg::RepeatAllHint,
+                    Repeat::One => Msg::RepeatOneHint,
+                })
+                .text(locale.get(c))
+                .to_owned()
+            })
+        };
+        let repeat_pressed = self.0.repeat.map(|r| (r != Repeat::Off).to_string());
+        let repeat_icon = self.0.repeat.render_value(|r| {
+            icon(
+                if r == Repeat::One {
+                    "repeat-1"
+                } else {
+                    "repeat"
+                },
+                "w-5 h-5",
+            )
+        });
+        let me = self.clone();
+        let shuffle = bind!(me, |_| me.toggle_shuffle());
+        let repeat = bind!(me, |_| me.cycle_repeat());
+        dom! {
+            <div class="flex items-center justify-center gap-6">
+                <button type="button" data-testid="expanded-shuffle" class={BUTTON} aria-pressed={shuffle_pressed} aria-label={shuffle_label.clone()} title={shuffle_label} on_click={shuffle}>{icon("shuffle", "w-5 h-5")}</button>
+                <button type="button" data-testid="expanded-repeat" class={BUTTON} aria-pressed={repeat_pressed} aria-label={repeat_label.clone()} title={repeat_label} on_click={repeat}>{repeat_icon}</button>
+                <div data-testid="expanded-sleep" class="relative flex items-center justify-center w-11 h-11">{self.sleep_timer(locale)}</div>
+            </div>
+        }
+    }
+
     /// The sleep-timer button with its preset popover (legacy `SleepTimer`).
-    fn sleep_timer(&self) -> DomNode {
+    fn sleep_timer(&self, locale: Computed<Locale>) -> DomNode {
         let me = self.clone();
         let (left, open) = (self.0.sleep_left.clone(), self.0.sleep_open.clone());
         let state = Computed::from({
             let (left, open) = (left.clone(), open.clone());
-            move |ctx| (left.get(ctx), open.get(ctx))
+            move |ctx| (left.get(ctx), open.get(ctx), locale.get(ctx))
         });
-        state.render_value(bind!(me, |(left, open): (Option<u64>, bool)| {
+        state.render_value(bind!(me, |(left, open, locale): (Option<u64>, bool, Locale)| {
             let label = match left {
-                Some(secs) => format!("Sleep timer: {} remaining", format_countdown(secs)),
-                None => "Sleep timer".to_owned(),
+                Some(secs) => i18n::sleep_timer_left(locale, &format_countdown(secs)),
+                None => Msg::SleepTimer.text(locale).to_owned(),
             };
             let class = if left.is_some() {
                 "transition-all duration-200 hover:scale-110 flex items-center gap-1 text-brand hover:text-brand-hover"
@@ -1147,11 +1624,7 @@ impl Player {
                 let presets: Vec<DomNode> = SLEEP_PRESETS
                     .iter()
                     .map(|&mins| {
-                        let text = if mins >= 60 {
-                            format!("{} hour{}", mins / 60, if mins > 60 { "s" } else { "" })
-                        } else {
-                            format!("{mins} minutes")
-                        };
+                        let text = i18n::sleep_preset(locale, mins);
                         let pick = bind!(me, |_| me.set_sleep_timer(mins));
                         dom! { <button class="w-full text-left px-3 py-1.5 rounded text-sm transition-colors text-[var(--text-primary)] hover:bg-white/[0.06] hover:text-white" on_click={pick}>{text}</button> }
                     })
@@ -1160,7 +1633,7 @@ impl Player {
                     dom! {
                         <div class="px-3 py-2 border-t border-white/[0.06]">
                             <button class="w-full text-center text-sm text-danger-light hover:brightness-125 py-1 transition-colors"
-                                on_click={bind!(me, |_| me.clear_sleep_timer())}>"Cancel Timer"</button>
+                                on_click={bind!(me, |_| me.clear_sleep_timer())}>{Msg::CancelTimer.text(locale)}</button>
                         </div>
                     }
                 } else {
@@ -1170,10 +1643,10 @@ impl Player {
                 dom! {
                     <div>
                         <div class="fixed inset-0 z-(--z-dropdown)" on_click={close}></div>
-                        <div role="dialog" aria-label="Sleep timer options"
+                        <div role="dialog" aria-label={Msg::SleepTimerOptions.text(locale)}
                             class="animate-panel-up absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 bg-[var(--bg-hover)] border border-white/10 rounded-lg overflow-hidden z-(--z-dropdown)">
                             <div class="px-3 py-2 border-b border-white/[0.06]">
-                                <span class="text-xs text-[var(--text-secondary)] font-medium">"Sleep Timer"</span>
+                                <span class="text-xs text-[var(--text-secondary)] font-medium">{Msg::SleepTimer.text(locale)}</span>
                             </div>
                             <div class="p-1.5">{rows_box(presets)}</div>
                             {cancel}
@@ -1184,10 +1657,9 @@ impl Player {
                 dom! { <span /> }
             };
             let expanded = open.to_string();
-            let title = label.to_lowercase();
             dom! {
                 <div class="relative">
-                    <button class={class} aria-label={label} aria-expanded={expanded} aria-haspopup="dialog" title={title} on_click={toggle}>
+                    <button class={class} aria-label={label.clone()} aria-expanded={expanded} aria-haspopup="dialog" title={label} on_click={toggle}>
                         {icon("timer", "w-4 h-4")}
                         {countdown}
                     </button>
@@ -1200,8 +1672,16 @@ impl Player {
     /// The desktop player bar (`UniversalPlayer` at its widest: cover + title, transport, seek, volume).
     /// The desktop player bar. `vibe` is the "match this vibe" control the shell builds (it needs the
     /// router and the server's features); it sits after repeat, as upstream's `VibeToggleButton`.
-    pub fn desktop_bar(&self, vibe: DomNode) -> DomNode {
+    /// `play_count`: the "Nth play" line under the artist ([`crate::play_count`]).
+    pub fn desktop_bar(
+        &self,
+        vibe: DomNode,
+        expand: DomNode,
+        play_count: DomNode,
+        locale: Computed<Locale>,
+    ) -> DomNode {
         let me = self.clone();
+        let t = |m: Msg| locale.map(move |l| m.text(l).to_owned());
         let current = self.current();
         let has_track = current.map(|i| i.is_some());
         let class_if = |on: Computed<bool>, yes: &'static str, no: &'static str| {
@@ -1210,7 +1690,7 @@ impl Player {
 
         let cover = current.render_value(bind!(me, |item: Option<QueueItem>| {
             let inner = match item.as_ref().and_then(|i| me.cover(i, 100)) {
-                Some(src) => dom! { <img alt="" decoding="async" class="absolute inset-0 w-full h-full object-cover" src={src} /> },
+                Some(src) => dom! { <img alt="" decoding="async" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> },
                 None => icon("music", "w-6 h-6 text-[var(--text-muted)]"),
             };
             // An episode's "album" is its show.
@@ -1218,7 +1698,7 @@ impl Player {
                 let album = i.album.as_ref()?;
                 Some(match episode_ids(&i.id) {
                     Some(_) => Route::PodcastShow { id: album.id.clone() }.to_string(),
-                    None => Route::Tracks { album: Some(album.id.clone()) }.to_string(),
+                    None => Route::Album { id: album.id.clone() }.to_string(),
                 })
             });
             let tile = dom! {
@@ -1231,14 +1711,21 @@ impl Player {
                 None => dom! { <div class="relative flex-shrink-0 w-14 h-14">{tile}</div> },
             }
         }));
-        let title = current.map(|i| match i {
-            Some(i) => i.title,
-            None => "Not Playing".to_owned(),
-        });
-        let artist = current.map(|i| match i {
-            Some(i) => i.artist.map(|a| a.name).unwrap_or_default(),
-            None => "Select something to play".to_owned(),
-        });
+        // Track metadata is shown as received; only the empty state is translated.
+        let title = {
+            let (current, locale) = (current.clone(), locale.clone());
+            Computed::from(move |ctx| match current.get(ctx) {
+                Some(i) => i.title,
+                None => Msg::NotPlaying.text(locale.get(ctx)).to_owned(),
+            })
+        };
+        let artist = {
+            let (current, locale) = (current.clone(), locale.clone());
+            Computed::from(move |ctx| match current.get(ctx) {
+                Some(i) => i.artist.map(|a| a.name).unwrap_or_default(),
+                None => Msg::SelectSomethingToPlay.text(locale.get(ctx)).to_owned(),
+            })
+        };
 
         let times_class = class_if(
             has_track.clone(),
@@ -1271,15 +1758,9 @@ impl Player {
         );
         let slider_max = self.0.duration.map(|d| format!("{}", d.max(1.0)));
         let slider_value = self.0.position.map(|p| format!("{p}"));
+        let stream_quality = self.quality_view(locale.clone(), "player-quality");
 
-        let play_label = self
-            .0
-            .playing
-            .map(|p| if p { "Pause" } else { "Play" }.to_owned());
-        let play_title = self
-            .0
-            .playing
-            .map(|p| if p { "pause" } else { "play" }.to_owned());
+        let play_label = play_label(&self.0.playing, &locale);
         let play_icon = self.0.playing.render_value(|playing| {
             if playing {
                 icon("pause", "w-5 h-5 relative z-(--z-raised)")
@@ -1312,19 +1793,8 @@ impl Player {
             .to_owned()
         });
         let shuffle_pressed = shuffle_on.map(|on| on.to_string());
-        // Shuffle is off while a radio station plays (D-282): the button says so and stays disabled.
-        let station_live = self.0.station_live.clone();
-        let shuffle_title = station_live.map(|live| {
-            if live {
-                "shuffle is off while a radio station plays".to_owned()
-            } else {
-                "shuffle".to_owned()
-            }
-        });
-        let shuffle_disabled = flag({
-            let has_track = has_track.clone();
-            Computed::from(move |ctx| !has_track.get(ctx) || station_live.get(ctx))
-        });
+        let shuffle_title = t(Msg::Shuffle);
+        let shuffle_disabled = flag(has_track.map(|has| !has));
         let repeat_value = self.0.repeat.clone();
         let repeat_class = repeat_value.map(|r| {
             if r != Repeat::Off {
@@ -1334,22 +1804,28 @@ impl Player {
             }
             .to_owned()
         });
-        let repeat_label = repeat_value.map(|r| {
-            match r {
-                Repeat::Off => "Repeat off",
-                Repeat::All => "Repeat all",
-                Repeat::One => "Repeat one",
-            }
-            .to_owned()
-        });
-        let repeat_title = repeat_value.map(|r| {
-            match r {
-                Repeat::Off => "repeat: off",
-                Repeat::All => "repeat: all (loop queue)",
-                Repeat::One => "repeat: one (loop this track)",
-            }
-            .to_owned()
-        });
+        let repeat_label = {
+            let (repeat, locale) = (repeat_value.clone(), locale.clone());
+            Computed::from(move |ctx| {
+                let msg = match repeat.get(ctx) {
+                    Repeat::Off => Msg::RepeatOff,
+                    Repeat::All => Msg::RepeatAll,
+                    Repeat::One => Msg::RepeatOne,
+                };
+                msg.text(locale.get(ctx)).to_owned()
+            })
+        };
+        let repeat_title = {
+            let (repeat, locale) = (repeat_value.clone(), locale.clone());
+            Computed::from(move |ctx| {
+                let msg = match repeat.get(ctx) {
+                    Repeat::Off => Msg::RepeatOffHint,
+                    Repeat::All => Msg::RepeatAllHint,
+                    Repeat::One => Msg::RepeatOneHint,
+                };
+                msg.text(locale.get(ctx)).to_owned()
+            })
+        };
         let repeat_pressed = repeat_value.map(|r| (r != Repeat::Off).to_string());
         let repeat_icon = repeat_value.render_value(|r| {
             if r == Repeat::One {
@@ -1358,7 +1834,8 @@ impl Player {
                 icon("repeat", "w-4 h-4")
             }
         });
-        let sleep = self.sleep_timer();
+        let sleep = self.sleep_timer(locale.clone());
+        let shortcuts_help = self.shortcuts_help(locale.clone());
 
         dom! {
             <div class="relative flex-shrink-0 tablet:hidden">
@@ -1370,39 +1847,41 @@ impl Player {
                             <div class="flex-1 min-w-0">
                                 <h4 class="text-white font-semibold truncate text-sm" data-testid="player-title">{title}</h4>
                                 <p class="text-xs text-[var(--text-secondary)] truncate">{artist}</p>
+                                {stream_quality}
+                                {play_count}
                             </div>
                             {sleep}
                         </div>
                         <div class="flex-1 flex flex-col items-center gap-2">
-                            <div class="flex items-center gap-5" role="group" aria-label="Playback controls">
-                                <button class={shuffle_class} aria-label="Shuffle" title={shuffle_title} aria-pressed={shuffle_pressed}
+                            <div class="flex items-center gap-5" role="group" aria-label={t(Msg::PlaybackControls)}>
+                                <button class={shuffle_class} aria-label={t(Msg::Shuffle)} title={shuffle_title} aria-pressed={shuffle_pressed}
                                     disabled={shuffle_disabled} on_click={bind!(me, |_| me.toggle_shuffle())}>
                                     {icon("shuffle", "w-4 h-4")}
                                 </button>
                                 <button class="transition-all duration-200 hover:scale-110 relative disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100 text-[var(--text-secondary)] hover:text-white"
-                                    aria-label="Rewind 30 seconds" title="rewind 30 seconds" disabled={no_track.clone()}
+                                    aria-label={t(Msg::Rewind30)} title={t(Msg::Rewind30)} disabled={no_track.clone()}
                                     on_click={bind!(me, |_| me.skip_by(-30.0))}>
                                     {icon("rotate-ccw", "w-4 h-4")}
                                     <span class="absolute text-micro font-semibold top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">"30"</span>
                                 </button>
                                 <button class="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
-                                    aria-label="Previous track" title="previous track" disabled={no_track.clone()}
+                                    aria-label={t(Msg::PreviousTrack)} title={t(Msg::PreviousTrack)} disabled={no_track.clone()}
                                     on_click={bind!(me, |_| me.prev())}>
                                     {icon("skip-back", "w-5 h-5")}
                                 </button>
                                 <button class="w-10 h-10 rounded-full flex items-center justify-center transition-all duration-200 relative group bg-brand text-black hover:scale-110 disabled:bg-gray-700 disabled:text-[var(--text-muted)] disabled:cursor-not-allowed disabled:hover:scale-100"
-                                    aria-label={play_label.clone()} title={play_title} disabled={no_track.clone()}
+                                    aria-label={play_label.clone()} title={play_label} disabled={no_track.clone()}
                                     on_click={bind!(me, |_| me.toggle())}>
                                     <div class="absolute inset-0 rounded-full bg-brand blur-md opacity-0 group-hover:opacity-50 group-disabled:hidden transition-opacity duration-200"></div>
                                     <span>{play_icon}</span>
                                 </button>
                                 <button class="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100"
-                                    aria-label="Next track" title="next track" disabled={no_track.clone()}
+                                    aria-label={t(Msg::NextTrack)} title={t(Msg::NextTrack)} disabled={no_track.clone()}
                                     on_click={bind!(me, |_| me.next())}>
                                     {icon("skip-forward", "w-5 h-5")}
                                 </button>
                                 <button class="transition-all duration-200 hover:scale-110 relative disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100 text-[var(--text-secondary)] hover:text-white"
-                                    aria-label="Forward 30 seconds" title="forward 30 seconds" disabled={no_track.clone()}
+                                    aria-label={t(Msg::Forward30)} title={t(Msg::Forward30)} disabled={no_track.clone()}
                                     on_click={bind!(me, |_| me.skip_by(30.0))}>
                                     {icon("rotate-cw", "w-4 h-4")}
                                     <span class="absolute text-micro font-semibold top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">"30"</span>
@@ -1412,14 +1891,15 @@ impl Player {
                                     {repeat_icon}
                                 </button>
                                 {vibe}
+                                {expand}
                             </div>
                             <div class="w-full flex items-center gap-3">
                                 <span class={times_class}>{position_text}</span>
-                                <div class="relative rounded-full transition-all h-1 bg-white/[0.15] cursor-pointer group flex-1" title="click or drag to seek">
+                                <div class="relative rounded-full transition-all h-1 bg-white/[0.15] cursor-pointer group flex-1" title={t(Msg::SeekHint)}>
                                     <div class={fill_class} style={fill}>
                                         <div class="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-brand rounded-full transition-opacity opacity-0 group-hover:opacity-100"></div>
                                     </div>
-                                    <input type="range" aria-label="Seek" min="0" max={slider_max} step="1" value={slider_value}
+                                    <input type="range" aria-label={t(Msg::Seek)} min="0" max={slider_max} step="1" value={slider_value}
                                         disabled={no_track.clone()}
                                         class="absolute left-0 -top-2 w-full h-5 m-0 opacity-0 cursor-pointer disabled:cursor-not-allowed"
                                         on_input={bind!(me, |v: String| {
@@ -1431,13 +1911,14 @@ impl Player {
                                 <span class={total_class}>{duration_text}</span>
                             </div>
                         </div>
-                        <div class="flex items-center gap-3 w-52 justify-end">
-                            <button class="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110" aria-label="Mute"
+                        <div class="flex items-center gap-3 w-60 justify-end">
+                            {shortcuts_help}
+                            <button class="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110" aria-label={t(Msg::Mute)}
                                 on_click={bind!(me, |_| me.toggle_mute())}>
                                 {mute_icon}
                             </button>
                             <div class="relative flex-1">
-                                <input type="range" min="0" max="100" aria-label="Volume" aria-valuemin="0" aria-valuemax="100"
+                                <input type="range" min="0" max="100" aria-label={t(Msg::Volume)} aria-valuemin="0" aria-valuemax="100"
                                     aria-valuenow={volume_now} value={volume_value} style={volume_style}
                                     class="w-full h-1 rounded-full appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:bg-brand [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:cursor-pointer [&::-webkit-slider-thumb]:transition-all [&::-webkit-slider-thumb]:hover:scale-110"
                                     on_input={bind!(me, |v: String| {
@@ -1454,7 +1935,14 @@ impl Player {
     }
 
     /// The phone / tablet mini player: floats above the bottom navigation, only while a track is loaded.
-    pub fn mobile_mini(&self) -> DomNode {
+    /// `queue` draws the button that opens the queue sheet (the shell owns the sheet).
+    pub fn mobile_mini(
+        &self,
+        locale: Computed<Locale>,
+        queue: Rc<dyn Fn() -> DomNode>,
+        expand: Rc<dyn Fn() -> DomNode>,
+    ) -> DomNode {
+        let controls_label = locale.map(|l| Msg::PlaybackControls.text(l).to_owned());
         let me = self.clone();
         let progress = {
             let (position, duration) = (self.0.position.clone(), self.0.duration.clone());
@@ -1468,15 +1956,8 @@ impl Player {
                 format!("width: {pct:.4}%;")
             })
         };
-        let play_label = self
-            .0
-            .playing
-            .map(|p| if p { "Pause" } else { "Play" }.to_owned());
-        let play_title = self
-            .0
-            .playing
-            .map(|p| if p { "pause" } else { "play" }.to_owned());
-        self.current().render_value(bind!(me, progress, play_label, play_title, |item: Option<QueueItem>| {
+        let play_label = play_label(&self.0.playing, &locale);
+        self.current().render_value(bind!(me, progress, play_label, controls_label, locale, queue, expand, |item: Option<QueueItem>| {
             let play_icon = me.0.playing.render_value(|playing| {
                 if playing {
                     icon("pause", "w-5 h-5")
@@ -1488,11 +1969,12 @@ impl Player {
                 return dom! { <span /> };
             };
             let cover = match me.cover(&item, 100) {
-                Some(src) => dom! { <img alt="" decoding="async" class="absolute inset-0 w-full h-full object-cover" src={src} /> },
+                Some(src) => dom! { <img alt="" decoding="async" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> },
                 None => icon("music", "w-5 h-5 text-[var(--text-muted)] m-auto"),
             };
             let title = item.title.clone();
             let artist = item.artist.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+            let stream_quality = me.quality_view(locale.clone(), "mini-player-quality");
             dom! {
                 <div class="fixed left-2 right-2 z-(--z-player) min-[1025px]:hidden" style="bottom: calc(var(--nav-h) + 8px);">
                     <div class="pointer-events-none absolute bottom-full inset-x-4 h-6 rounded-t-full bg-gradient-to-b from-transparent to-(--bg-primary)/85"></div>
@@ -1509,11 +1991,14 @@ impl Player {
                                         <p class="text-white text-sm font-medium truncate leading-tight">{title}</p>
                                         <div>
                                             <p class="text-gray-300/70 text-xs truncate leading-tight mt-0.5">{artist}</p>
+                                            {stream_quality}
                                         </div>
                                     </div>
-                                    <div class="flex items-center gap-1.5 flex-shrink-0" role="group" aria-label="Playback controls">
+                                    <div class="flex items-center gap-1.5 flex-shrink-0" role="group" aria-label={controls_label.clone()}>
+                                        {expand()}
+                                        {queue()}
                                         <button class="w-10 h-10 rounded-full flex items-center justify-center transition bg-brand text-black hover:scale-105"
-                                            aria-label={play_label.clone()} title={play_title.clone()} on_click={bind!(me, |_| me.toggle())}>
+                                            aria-label={play_label.clone()} title={play_label.clone()} on_click={bind!(me, |_| me.toggle())}>
                                             {play_icon}
                                         </button>
                                     </div>
@@ -1531,6 +2016,104 @@ impl Player {
 mod tests {
     use super::*;
 
+    #[test]
+    fn clicking_the_same_source_keeps_the_current_track_and_queue_edits() {
+        let p = player();
+        let source = QueueSource::Album("album-a".into());
+        p.play_source(
+            source.clone(),
+            vec![plain_item("a"), plain_item("b"), plain_item("c")],
+        );
+        p.jump_to(1);
+        p.0.position.set(17.0);
+        p.enqueue(plain_item("extra"));
+        let before = ids(&p);
+        p.0.playing.set(true);
+        p.play_source(
+            source.clone(),
+            vec![plain_item("a"), plain_item("b"), plain_item("c")],
+        );
+        assert_eq!(Player::read(&p.0.index), 1);
+        assert_eq!(Player::read(&p.0.position), 17.0);
+        assert_eq!(ids(&p), before);
+        assert!(!p.0.intent.get().wants_play);
+        p.play_source(source, vec![plain_item("a"), plain_item("b")]);
+        assert!(p.0.intent.get().wants_play);
+        assert_eq!(Player::read(&p.0.index), 1);
+    }
+
+    #[test]
+    fn sources_with_identical_tracks_are_not_the_same_collection() {
+        let p = player();
+        p.play_source(
+            QueueSource::Album("same-id".into()),
+            vec![plain_item("a"), plain_item("b")],
+        );
+        p.jump_to(1);
+        p.0.position.set(17.0);
+        p.play_source(
+            QueueSource::Playlist("same-id".into()),
+            vec![plain_item("a"), plain_item("b")],
+        );
+        assert_eq!(Player::read(&p.0.index), 0);
+        assert_eq!(Player::read(&p.0.position), 0.0);
+        assert_eq!(
+            Player::read(&p.0.source),
+            Some(QueueSource::Playlist("same-id".into()))
+        );
+    }
+
+    #[test]
+    fn anonymous_replacement_clear_and_restore_forget_the_source() {
+        let p = player();
+        let source = QueueSource::Mix("m".into());
+        p.play_source(source.clone(), vec![plain_item("a")]);
+        p.play_queue(vec![plain_item("b")], 0);
+        assert_eq!(Player::read(&p.0.source), None);
+        p.play_source(source.clone(), vec![plain_item("a")]);
+        p.clear_queue();
+        assert_eq!(Player::read(&p.0.source), None);
+        p.play_source(source, vec![plain_item("a")]);
+        p.apply_saved_state(vec![plain_item("b")], 0, false, None);
+        assert_eq!(Player::read(&p.0.source), None);
+    }
+
+    #[test]
+    fn expanded_controls_show_shuffle_repeat_and_sleep_and_follow_the_shared_state() {
+        use vertigo::dev::inspect::{DomDebugFragment, log_start};
+        let p = player();
+        p.0.shuffle.set(true);
+        p.0.repeat.set(Repeat::One);
+        log_start();
+        let view: DomNode = DomElement::new("div")
+            .child(p.expanded_controls(Value::new(Locale::En).to_computed()))
+            .into();
+        let f = DomDebugFragment::from_log();
+        for id in ["expanded-shuffle", "expanded-repeat", "expanded-sleep"] {
+            assert!(
+                f.map
+                    .values()
+                    .any(|n| n.attrs.get(&"data-testid".into()).is_some_and(|v| v == id)),
+                "missing {id}"
+            );
+        }
+        for id in ["expanded-shuffle", "expanded-repeat"] {
+            let control = f
+                .map
+                .values()
+                .find(|n| n.attrs.get(&"data-testid".into()).is_some_and(|v| v == id))
+                .unwrap();
+            assert_eq!(
+                control
+                    .attrs
+                    .get(&"aria-pressed".into())
+                    .map(String::as_str),
+                Some("true")
+            );
+        }
+        drop(view);
+    }
+
     fn plain_item(id: &str) -> QueueItem {
         QueueItem {
             id: id.into(),
@@ -1544,6 +2127,150 @@ mod tests {
     fn player() -> Player {
         let session = Session::new(Rc::new(crate::auth::MemoryStorage::default()));
         Player::new(ApiClient::new(session.token(), || {}), session)
+    }
+
+    /// A stream-info fetch answering from `gate` by hand; records the requested paths.
+    fn gated_info(
+        gate: Rc<RefCell<Option<Result<StreamInfo, ApiError>>>>,
+        paths: Rc<RefCell<Vec<String>>>,
+    ) -> StreamInfoFetch {
+        Rc::new(move |path| {
+            paths.borrow_mut().push(path);
+            let gate = gate.clone();
+            Box::pin(std::future::poll_fn(move |_| {
+                match gate.borrow_mut().take() {
+                    Some(answer) => std::task::Poll::Ready(answer),
+                    None => std::task::Poll::Pending,
+                }
+            }))
+        })
+    }
+
+    fn stream_info(quality: &str, format: &str, kbps: i32) -> StreamInfo {
+        StreamInfo {
+            quality: quality.into(),
+            transcoded: quality != "original",
+            format: Some(format.into()),
+            bitrate_kbps: Some(kbps),
+            source_format: Some("flac".into()),
+            source_bitrate_kbps: Some(1087),
+        }
+    }
+
+    /// A signed-in player whose stream-info answers through `gate`.
+    fn info_player(
+        gate: &Rc<RefCell<Option<Result<StreamInfo, ApiError>>>>,
+        paths: &Rc<RefCell<Vec<String>>>,
+    ) -> Player {
+        let p = player();
+        p.0.session.sign_in("tok");
+        p.0.session.hold_media_token("tok");
+        *p.0.stream_info.borrow_mut() = gated_info(gate.clone(), paths.clone());
+        p
+    }
+
+    /// What `audio_view` does when it creates generation `generation` for `item`.
+    fn new_audio(p: &Player, generation: u64, item: &str) {
+        p.0.audio_generation.set(generation);
+        p.0.quality.set(NowQuality::begin(generation, item));
+    }
+
+    fn shown(p: &Player, current: &str) -> quality::Lookup {
+        Player::read(&p.0.quality).shown_for(Some(current))
+    }
+
+    #[test]
+    fn the_play_button_tooltip_keeps_the_label_case() {
+        let playing = Value::new(false);
+        let label = play_label(&playing, &Value::new(Locale::En).to_computed());
+        let read = || vertigo::transaction(|ctx| label.get(ctx));
+        assert_eq!(read(), "Play");
+        playing.set(true);
+        assert_eq!(read(), "Pause");
+    }
+
+    #[test]
+    fn the_audio_src_is_pinned_to_the_quality_the_label_names() {
+        let (gate, paths) = Default::default();
+        let p = info_player(&gate, &paths);
+        new_audio(&p, 1, "t1");
+        let mut pending = Box::pin(p.resolve_source(1, "t1"));
+        assert!(poll_once(&mut pending).is_pending());
+        assert_eq!(shown(&p, "t1"), quality::Lookup::Loading);
+        let medium = stream_info("medium", "mp3", 192);
+        *gate.borrow_mut() = Some(Ok(medium.clone()));
+        assert_eq!(
+            poll_ready(&mut pending).as_deref(),
+            Some("/api/library/tracks/t1/stream?quality=medium&token=tok")
+        );
+        assert_eq!(*paths.borrow(), ["/api/library/tracks/t1/stream-info"]);
+        assert_eq!(shown(&p, "t1"), quality::Lookup::Known(medium));
+    }
+
+    #[test]
+    fn a_late_stream_info_never_sources_or_labels_the_next_track() {
+        let (gate, paths) = Default::default();
+        let p = info_player(&gate, &paths);
+        new_audio(&p, 1, "a");
+        let mut late = Box::pin(p.resolve_source(1, "a"));
+        assert!(poll_once(&mut late).is_pending());
+        // Rapid skip: the next track's `<audio>` exists before a's answer lands.
+        new_audio(&p, 2, "b");
+        *gate.borrow_mut() = Some(Ok(stream_info("high", "mp3", 320)));
+        assert_eq!(poll_ready(&mut late), None);
+        assert_eq!(shown(&p, "b"), quality::Lookup::Loading);
+        assert_eq!(shown(&p, "a"), quality::Lookup::Hidden);
+    }
+
+    #[test]
+    fn signing_out_while_stream_info_is_pending_drops_the_answer() {
+        let (gate, paths) = Default::default();
+        let p = info_player(&gate, &paths);
+        p.play_queue(vec![plain_item("a")], 0);
+        new_audio(&p, 1, "a");
+        let mut late = Box::pin(p.resolve_source(1, "a"));
+        assert!(poll_once(&mut late).is_pending());
+        p.stop();
+        *gate.borrow_mut() = Some(Ok(stream_info("low", "mp3", 128)));
+        assert_eq!(poll_ready(&mut late), None);
+        assert!(!matches!(shown(&p, "a"), quality::Lookup::Known(_)));
+    }
+
+    #[test]
+    fn a_failed_stream_info_keeps_playback_on_the_default_url_with_an_unknown_label() {
+        let (gate, paths) = Default::default();
+        let p = info_player(&gate, &paths);
+        new_audio(&p, 1, "t1");
+        let mut pending = Box::pin(p.resolve_source(1, "t1"));
+        *gate.borrow_mut() = Some(Err(ApiError {
+            status: Some(500),
+            message: "boom".into(),
+        }));
+        assert_eq!(
+            poll_ready(&mut pending).as_deref(),
+            Some("/api/library/tracks/t1/stream?token=tok")
+        );
+        assert_eq!(shown(&p, "t1"), quality::Lookup::Unknown);
+    }
+
+    #[test]
+    fn a_restored_queue_item_without_quality_metadata_is_looked_up_by_id() {
+        let (gate, paths) = Default::default();
+        let p = info_player(&gate, &paths);
+        // `/api/playback-state` restores bare queue items (no codec or bit rate).
+        p.apply_saved_state(vec![plain_item("x"), plain_item("r")], 1, false, Some(12.0));
+        new_audio(&p, 7, "r");
+        let mut pending = Box::pin(p.resolve_source(7, "r"));
+        let original = stream_info("original", "flac", 1087);
+        *gate.borrow_mut() = Some(Ok(original.clone()));
+        assert_eq!(
+            poll_ready(&mut pending).as_deref(),
+            Some("/api/library/tracks/r/stream?quality=original&token=tok")
+        );
+        assert_eq!(*paths.borrow(), ["/api/library/tracks/r/stream-info"]);
+        assert_eq!(shown(&p, "r"), quality::Lookup::Known(original));
+        // The restore stays paused: nothing was asked to play.
+        assert!(!p.0.intent.get().wants_play);
     }
 
     fn ids(player: &Player) -> Vec<String> {
@@ -1717,7 +2444,7 @@ mod tests {
     }
 
     #[test]
-    fn a_station_turns_restored_shuffle_off_and_plays_its_batches_in_order() {
+    fn a_station_keeps_shuffle_and_visits_each_batch_once() {
         let p = player();
         // A reload restored a shuffled queue.
         p.apply_saved_state(vec![plain_item("r1"), plain_item("r2")], 0, true, None);
@@ -1728,8 +2455,7 @@ mod tests {
             fetch_from(vec![vec!["c", "d"], vec!["e"]], calls.clone()),
             false,
         );
-        // Owner 2026-11-22: a station plays in order, so it neither repeats nor skips its refill point.
-        assert!(!Player::read(&p.0.shuffle));
+        assert!(Player::read(&p.0.shuffle));
         let mut played = vec![Player::read(&p.0.index)];
         for _ in 0..4 {
             p.next();
@@ -1737,7 +2463,9 @@ mod tests {
             played.push(Player::read(&p.0.index));
         }
         assert_eq!(played, [0, 1, 2, 3, 4]);
-        assert_eq!(ids(&p), ["a", "b", "c", "d", "e"]);
+        let mut all = ids(&p);
+        all.sort();
+        assert_eq!(all, ["a", "b", "c", "d", "e"]);
         // Starting "e" asked once more; the empty answer ended the station.
         assert_eq!(calls.get(), 3);
         assert!(
@@ -1752,7 +2480,7 @@ mod tests {
     }
 
     #[test]
-    fn shuffle_stays_off_while_a_station_plays() {
+    fn station_shuffle_toggle_keeps_current_track() {
         let p = player();
         p.play_station(
             vec![plain_item("a"), plain_item("b")],
@@ -1760,14 +2488,13 @@ mod tests {
             false,
         );
         p.toggle_shuffle();
-        assert!(
-            !Player::read(&p.0.shuffle),
-            "the toggle is off while a station runs"
-        );
-        assert!(Player::read(&p.0.station_live));
+        assert!(Player::read(&p.0.shuffle));
+        assert_eq!(p.current_item().unwrap().id, "a");
+        p.toggle_shuffle();
+        assert!(!Player::read(&p.0.shuffle));
+        assert!(p.0.station.borrow().is_some());
         // Another queue ends the station: shuffle works again.
         p.play_queue(vec![plain_item("x"), plain_item("y")], 0);
-        assert!(!Player::read(&p.0.station_live));
         p.toggle_shuffle();
         assert!(Player::read(&p.0.shuffle));
     }
@@ -2055,5 +2782,155 @@ mod tests {
             item.album.unwrap().id,
             tracks.tracks[0].album_id.to_string()
         );
+    }
+
+    #[test]
+    fn add_to_queue_goes_right_after_the_playing_track_in_order() {
+        let p = player();
+        p.play_queue(vec![plain_item("a"), plain_item("b")], 0);
+        p.enqueue(plain_item("x"));
+        p.enqueue(plain_item("y"));
+        assert_eq!(ids(&p), ["a", "x", "y", "b"]);
+        assert_eq!(Player::read(&p.0.index), 0);
+    }
+
+    #[test]
+    fn the_insert_cursor_restarts_after_the_playing_track_changes() {
+        let p = player();
+        p.play_queue(vec![plain_item("a"), plain_item("b"), plain_item("c")], 0);
+        p.enqueue(plain_item("x"));
+        p.jump_to(2);
+        p.enqueue(plain_item("y"));
+        assert_eq!(ids(&p), ["a", "x", "b", "y", "c"]);
+    }
+
+    #[test]
+    fn add_to_an_empty_queue_starts_playing_it() {
+        let p = player();
+        p.enqueue(plain_item("x"));
+        assert_eq!(ids(&p), ["x"]);
+        assert!(p.0.intent.get().wants_play);
+    }
+
+    #[test]
+    fn removing_an_upcoming_track_keeps_the_playing_one_and_the_cursor_follows() {
+        let p = player();
+        p.play_queue(vec![plain_item("a"), plain_item("b"), plain_item("c")], 0);
+        p.enqueue(plain_item("x"));
+        p.remove_from_queue(1);
+        assert_eq!(ids(&p), ["a", "b", "c"]);
+        p.enqueue(plain_item("y"));
+        assert_eq!(ids(&p), ["a", "y", "b", "c"]);
+        assert_eq!(p.current_item().map(|i| i.id).as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn removing_a_played_track_keeps_the_same_track_playing() {
+        let p = player();
+        p.play_queue(vec![plain_item("a"), plain_item("b"), plain_item("c")], 2);
+        p.remove_from_queue(0);
+        assert_eq!(ids(&p), ["b", "c"]);
+        assert_eq!(Player::read(&p.0.index), 1);
+        assert_eq!(p.current_item().map(|i| i.id).as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn the_playing_track_is_not_removed_from_the_panel() {
+        let p = player();
+        p.play_queue(vec![plain_item("a"), plain_item("b")], 1);
+        p.remove_from_queue(1);
+        assert_eq!(ids(&p), ["a", "b"]);
+    }
+
+    #[test]
+    fn moving_an_upcoming_track_keeps_the_playing_one() {
+        let p = player();
+        p.play_queue(
+            vec![
+                plain_item("a"),
+                plain_item("b"),
+                plain_item("c"),
+                plain_item("d"),
+            ],
+            1,
+        );
+        p.move_queue_item(3, true);
+        assert_eq!(ids(&p), ["a", "b", "d", "c"]);
+        p.move_queue_item(2, true);
+        assert_eq!(
+            ids(&p),
+            ["a", "b", "d", "c"],
+            "never above the playing track"
+        );
+        p.move_queue_item(2, false);
+        assert_eq!(ids(&p), ["a", "b", "c", "d"]);
+        assert_eq!(Player::read(&p.0.index), 1);
+    }
+
+    #[test]
+    fn clearing_the_queue_stops_playback_and_ends_the_station() {
+        let p = player();
+        p.play_station(
+            vec![plain_item("a"), plain_item("b")],
+            fetch_from(vec![], Rc::new(Cell::new(0))),
+            false,
+        );
+        p.clear_queue();
+        assert!(ids(&p).is_empty());
+        assert!(p.current_item().is_none());
+        assert!(p.0.station.borrow().is_none());
+        assert!(!Player::read(&p.0.playing));
+        assert!(!p.0.intent.get().wants_play);
+    }
+
+    #[test]
+    fn shortcuts_drive_the_player_only_while_something_is_loaded() {
+        let p = player();
+        assert!(!p.apply_shortcut(Shortcut::VolumeBy(10.0)));
+        assert_eq!(Player::read(&p.0.volume), 50.0);
+        p.play_queue(vec![plain_item("a"), plain_item("b")], 0);
+        assert!(p.apply_shortcut(Shortcut::VolumeBy(10.0)));
+        assert_eq!(Player::read(&p.0.volume), 60.0);
+        p.apply_shortcut(Shortcut::VolumeBy(-100.0));
+        assert_eq!(Player::read(&p.0.volume), 0.0);
+        p.apply_shortcut(Shortcut::VolumeBy(10.0));
+        p.apply_shortcut(Shortcut::ToggleMute);
+        assert_eq!(Player::read(&p.0.volume), 0.0);
+        p.apply_shortcut(Shortcut::ToggleMute);
+        assert_eq!(Player::read(&p.0.volume), 10.0);
+        p.apply_shortcut(Shortcut::Next);
+        assert_eq!(Player::read(&p.0.index), 1);
+        p.apply_shortcut(Shortcut::Previous);
+        assert_eq!(Player::read(&p.0.index), 0);
+        p.apply_shortcut(Shortcut::ToggleShuffle);
+        assert!(Player::read(&p.0.shuffle));
+        assert!(Player::read(&p.0.playing));
+        p.apply_shortcut(Shortcut::TogglePlay);
+        assert!(!Player::read(&p.0.playing));
+        assert!(!p.0.intent.get().wants_play);
+    }
+
+    #[test]
+    fn media_session_actions_drive_the_player() {
+        let p = player();
+        p.play_queue(vec![plain_item("a"), plain_item("b")], 0);
+        p.apply_media(MediaAction::Pause);
+        assert!(!p.0.intent.get().wants_play);
+        assert!(!Player::read(&p.0.playing));
+        p.apply_media(MediaAction::Play);
+        assert!(p.0.intent.get().wants_play);
+        p.apply_media(MediaAction::Next);
+        assert_eq!(Player::read(&p.0.index), 1);
+        p.apply_media(MediaAction::Previous);
+        assert_eq!(Player::read(&p.0.index), 0);
+    }
+
+    #[test]
+    fn media_keys_do_not_skip_out_of_an_episode() {
+        let p = player();
+        let episode = plain_item(&episode_item_id("show", "ep"));
+        p.play_queue(vec![episode, plain_item("b")], 0);
+        p.apply_media(MediaAction::Next);
+        assert_eq!(Player::read(&p.0.index), 0, "an episode seeks 30 s instead");
     }
 }

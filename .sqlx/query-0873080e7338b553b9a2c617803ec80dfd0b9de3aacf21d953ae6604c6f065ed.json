@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO unreadable_files (path, reason)\n         SELECT * FROM unnest($1::text[], $2::text[]) ON CONFLICT (path) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0873080e7338b553b9a2c617803ec80dfd0b9de3aacf21d953ae6604c6f065ed"
+}

@@ -46,13 +46,12 @@ async fn serve(router: Router) -> String {
     format!("http://{addr}")
 }
 
-fn config(frontend: Option<&Path>) -> Config {
+fn config() -> Config {
     Config {
         database_url: "unused".into(),
         data_dir: "/tmp".into(),
         music_path: "/tmp".into(),
         bind_addr: "127.0.0.1:0".parse().unwrap(),
-        frontend_dir: frontend.map(Path::to_path_buf),
         web_build_dir: None,
         web_ssr_port: aether_core::config::DEFAULT_WEB_SSR_PORT,
         allowed_origins: vec![],
@@ -81,25 +80,13 @@ fn config(frontend: Option<&Path>) -> Config {
         snapshot_max_concurrent: None,
         vibe_asset_dir: None,
         vibe_exact_max: aether_core::config::DEFAULT_VIBE_EXACT_MAX,
+        slskd_completed_dir: None,
+        slskd_managed: None,
         acoustid_disabled: false,
         acoustid_client_key: None,
         fanart_api_key: None,
         clap_runtime: Default::default(),
     }
-}
-
-/// A fake legacy export, to prove the proxy wins over it where the routes overlap.
-fn legacy_export() -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("index.html"), "legacy home").unwrap();
-    std::fs::write(dir.path().join("404.html"), "legacy 404").unwrap();
-    std::fs::create_dir_all(dir.path().join("audiobooks")).unwrap();
-    std::fs::write(
-        dir.path().join("audiobooks/index.html"),
-        "legacy audiobooks",
-    )
-    .unwrap();
-    dir
 }
 
 /// A stand-in for the SSR server that answers `ssr:<path>` and counts what reaches it.
@@ -123,12 +110,7 @@ const ASSETS: [&str; 2] = ["/build/aether_web.AAAA.wasm", "/build/wasm_run.BBBB.
 async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
     let (ssr_port, hits) = stub_ssr().await;
     let proxy = Arc::new(WebProxy::new(ssr_port, ASSETS.map(String::from).to_vec()));
-    let legacy = legacy_export();
-    let app = aether_server::app_with_web(
-        AppState::new(pool, "s"),
-        &config(Some(legacy.path())),
-        Some(proxy),
-    );
+    let app = aether_server::app_with_web(AppState::new(pool, "s"), &config(), Some(proxy));
     let base = serve(app).await;
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -148,6 +130,8 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/",
         "/login",
         "/setup",
+        "/onboarding",
+        "/sync",
         "/collection",
         "/collection/albums?artist=1",
         "/collection/tracks",
@@ -162,7 +146,14 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/vibe",
         "/vibe?track=0b1c2d3e",
         "/radio",
+        "/stats",
+        "/soulseek",
+        "/identification",
+        "/identification?album=0b1c2d3e",
         "/mix?id=deep-cuts-2026-11-22",
+        "/album?id=0b1c2d3e",
+        "/artist?id=0b1c2d3e",
+        "/changelog",
         ASSETS[0],
         ASSETS[1],
     ] {
@@ -188,18 +179,22 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
     assert!(body.contains("Not found"), "{body}");
     let (status, body) = get("/rest/ping.view").await;
     assert!(!body.starts_with("ssr:"), "{status} {body}");
-    // The legacy export keeps what is not a aether-web route (`/audiobooks` is its page here).
-    assert_eq!(
-        get("/audiobooks/").await,
-        (StatusCode::OK, "legacy audiobooks".into())
-    );
+    // No aether-web page exists yet for audiobooks (deferred, owner decision); it is simply
+    // unmatched (D-169: no legacy export falls back to anything else here any more).
     for path in [
+        "/audiobooks/",
         "/no/such/page",
         "/loginx",
         "/searching",
         "/vibes",
         "/radios",
+        "/statistics",
+        "/soulseeks",
+        "/identifications",
         "/mixes",
+        "/albums",
+        "/artists",
+        "/changelogs",
         "/collections",
         "/playlist",
         "/x/login",
@@ -208,9 +203,8 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/build/aether_web.AAAA.wasm.map",
         "/_next/static/app.js",
     ] {
-        let (status, body) = get(path).await;
+        let (status, _body) = get(path).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
-        assert_eq!(body, "legacy 404", "{path}");
     }
     assert_eq!(
         hits.load(Ordering::SeqCst),
@@ -224,12 +218,13 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
     assert_eq!(hits.load(Ordering::SeqCst), reached);
 }
 
-/// Without a legacy export the app has no fallback of its own, only axum's built-in 404.
+/// Without `web_build_dir` set at all the app has no page fallback of its own, only axum's
+/// built-in 404 (D-169: the legacy static-export path was removed in M10).
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
-async fn the_proxy_works_without_a_legacy_export(pool: PgPool) {
+async fn the_proxy_works_with_no_other_fallback(pool: PgPool) {
     let (ssr_port, hits) = stub_ssr().await;
     let proxy = Arc::new(WebProxy::new(ssr_port, vec![]));
-    let app = aether_server::app_with_web(AppState::new(pool, "s"), &config(None), Some(proxy));
+    let app = aether_server::app_with_web(AppState::new(pool, "s"), &config(), Some(proxy));
     let base = serve(app).await;
     for path in ["/", "/login", "/collection/albums", "/playlists/x"] {
         let res = reqwest::get(format!("{base}{path}")).await.unwrap();
@@ -249,18 +244,6 @@ async fn the_proxy_works_without_a_legacy_export(pool: PgPool) {
         StatusCode::OK
     );
     assert_eq!(hits.load(Ordering::SeqCst), reached);
-}
-
-#[sqlx::test(migrator = "aether_db::MIGRATOR")]
-async fn without_a_proxy_nothing_changes(pool: PgPool) {
-    let legacy = legacy_export();
-    let base = serve(aether_server::app(
-        AppState::new(pool, "s"),
-        &config(Some(legacy.path())),
-    ))
-    .await;
-    let res = reqwest::get(format!("{base}/")).await.unwrap();
-    assert_eq!(res.text().await.unwrap(), "legacy home");
 }
 
 #[tokio::test]
@@ -316,12 +299,8 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
     let ssr = WebSsr::start(&dir, free_port(), "http://127.0.0.1:1".into(), stop.clone())
         .await
         .expect("the embedded SSR server starts");
-    let legacy = legacy_export();
-    let app = aether_server::app_with_web(
-        AppState::new(pool, "s"),
-        &config(Some(legacy.path())),
-        Some(ssr.proxy.clone()),
-    );
+    let app =
+        aether_server::app_with_web(AppState::new(pool, "s"), &config(), Some(ssr.proxy.clone()));
     let base = serve(app).await;
 
     let res = reqwest::get(format!("{base}/login")).await.unwrap();
@@ -362,21 +341,24 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
     assert!(profiles.contains("data-vertigo-run-wasm"), "{profiles}");
     // Public SSR shell only: no account-local names or API data at render time.
     assert!(profiles.contains(">Loading…</p>"), "{profiles}");
-    // ... and `/` and `/playlists/<id>` render too (the legacy export would say "legacy home").
+    // ... and `/` and `/playlists/<id>` render too (rendered markup, not a static shell).
     let home = reqwest::get(format!("{base}/"))
         .await
         .unwrap()
         .text()
         .await
         .unwrap();
-    assert!(
-        home.contains("data-vertigo-run-wasm") && !home.contains("legacy home"),
-        "{home}"
-    );
-    // `/` is the artists collection with the "Made for you" row above it (M5b Phase F; the row loads in the browser).
+    assert!(home.contains("data-vertigo-run-wasm"), "{home}");
+    // `/` is the Home page (M10): the greeting and every section's header and blanks; the rows load in the browser.
     assert!(
         home.contains(r#"data-testid="home-page""#)
-            && home.contains(r#"data-testid="made-for-you""#)
+            && home.contains(r#"data-testid="home-hero""#)
+            && home.contains(r#"data-testid="home-library-radio""#)
+            && home.contains(r#"data-testid="home-continue-listening""#)
+            && home.contains(r#"data-testid="home-recently-added""#)
+            && home.contains(r#"data-testid="home-made-for-you""#)
+            && home.contains(r#"data-testid="home-recommended""#)
+            && home.contains(r#"data-testid="home-popular-podcasts""#)
             && home.contains("Made For You"),
         "{home}"
     );
@@ -409,13 +391,92 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
         "{radio}"
     );
     assert!(radio.contains(r#"href="/radio""#), "{radio}");
-    // A mix's page (M5b Phase F): its public shell (the mix loads in the browser).
+    // The Soulseek page (M7 Task 5b): its public shell; who may use it is decided in the browser.
+    let soulseek = reqwest::get(format!("{base}/soulseek")).await.unwrap();
+    assert_eq!(soulseek.status(), StatusCode::OK);
+    let soulseek = soulseek.text().await.unwrap();
+    assert!(
+        soulseek.contains(r#"data-testid="soulseek-page""#)
+            && soulseek.contains("Soulseek downloads"),
+        "{soulseek}"
+    );
+    // M10 statistics: public loading shell, with no profile listening data rendered on the server.
+    let stats = reqwest::get(format!("{base}/stats")).await.unwrap();
+    assert_eq!(stats.status(), StatusCode::OK);
+    let stats = stats.text().await.unwrap();
+    assert!(stats.contains(r#"data-testid="stats-page""#), "{stats}");
+    // The page has no heading of its own since its chapters (M10 S11): the period switch is its shell.
+    assert!(stats.contains(r#"data-stats-period="all""#), "{stats}");
+    assert!(stats.contains(r#"data-stats="loading""#), "{stats}");
+    assert!(!stats.contains(r#"data-stats="ready""#), "{stats}");
+
+    // M10 identification review: a public read-only shell; who may read stored proposals is decided in
+    // the browser (and by the server's admin-only routes), so nothing about the library is rendered here.
+    let review = reqwest::get(format!("{base}/identification"))
+        .await
+        .unwrap();
+    assert_eq!(review.status(), StatusCode::OK);
+    let review = review.text().await.unwrap();
+    assert!(
+        review.contains(r#"data-testid="identification-page""#),
+        "{review}"
+    );
+    assert!(
+        review.contains(r#"data-testid="identification-readonly""#),
+        "{review}"
+    );
+    assert!(review.contains("Metadata identification"), "{review}");
+    assert!(
+        !review.contains(r#"data-testid="identification-row""#),
+        "{review}"
+    );
+
+    // A mix's page (M5b Phase F): its public shell (the mix loads in the browser)).
     let mix = reqwest::get(format!("{base}/mix?id=deep-cuts-2026-11-22"))
         .await
         .unwrap();
     assert_eq!(mix.status(), StatusCode::OK);
     let mix = mix.text().await.unwrap();
     assert!(mix.contains(r#"data-testid="mix-loading""#), "{mix}");
+
+    // M10 album and artist pages: public loading shells; the library data loads in the browser.
+    for (path, testid) in [
+        (
+            "/album?id=00000000-0000-0000-0000-000000000000",
+            "album-page",
+        ),
+        (
+            "/artist?id=00000000-0000-0000-0000-000000000000",
+            "artist-page",
+        ),
+    ] {
+        let page = reqwest::get(format!("{base}{path}")).await.unwrap();
+        assert_eq!(page.status(), StatusCode::OK, "{path}");
+        let page = page.text().await.unwrap();
+        assert!(
+            page.contains(&format!(r#"data-testid="{testid}""#)),
+            "{path}: {page}"
+        );
+        assert!(
+            page.contains(r#"data-testid="detail-loading""#),
+            "{path}: {page}"
+        );
+        assert!(!page.contains(r#"data-state="ready""#), "{path}: {page}");
+    }
+
+    // M10 changelog: a public loading shell; the releases load in the browser.
+    let changelog = reqwest::get(format!("{base}/changelog")).await.unwrap();
+    assert_eq!(changelog.status(), StatusCode::OK);
+    let changelog = changelog.text().await.unwrap();
+    assert!(
+        changelog.contains(r#"data-testid="changelog-page""#),
+        "{changelog}"
+    );
+    assert!(changelog.contains(r#"data-state="loading""#), "{changelog}");
+    assert!(
+        !changelog.contains(r#"data-testid="changelog-entry""#),
+        "{changelog}"
+    );
 
     // The two files the page names are served through the proxy; others in the directory are not.
     let attr = |name: &str| -> String {
@@ -437,15 +498,14 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
         "{index} must not be served"
     );
 
-    // Not-aether-web paths keep the app's routing while the SSR server is up.
+    // Not-aether-web paths keep the app's routing while the SSR server is up: no aether-web page
+    // exists for audiobooks yet (deferred, owner decision), so it is unmatched (D-169).
     assert_eq!(
         reqwest::get(format!("{base}/audiobooks/"))
             .await
             .unwrap()
-            .text()
-            .await
-            .unwrap(),
-        "legacy audiobooks"
+            .status(),
+        StatusCode::NOT_FOUND
     );
     assert_eq!(
         reqwest::get(format!("{base}/api/health"))

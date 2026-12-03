@@ -98,7 +98,7 @@ pub async fn track_rows(pool: &PgPool, ids: &[Uuid]) -> sqlx::Result<Vec<TrackRo
                 t.isrc, t.isrc_source, t.recording_mbid, t.missing_since, t.disc,
                 a.release_group_mbid AS album_rg_mbid, a.release_group_mbid_source AS album_rg_mbid_source,
                 a.artist_id AS album_artist_id, a.title AS album_title, a.sort_name AS album_sort_name,
-                a.year AS album_year, (a.image_path IS NOT NULL) AS album_has_image,
+                a.year AS album_year, (a.image_path IS NOT NULL OR a.art_found IS NOT FALSE) AS album_has_image,
                 a.image_source AS album_image_source, a.label AS album_label,
                 a.display_title AS album_display_title, a.display_year AS album_display_year,
                 a.user_genres AS album_user_genres,

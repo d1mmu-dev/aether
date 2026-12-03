@@ -1817,16 +1817,16 @@ mod cover {
     async fn cover_redirect_forwards_a_token_query(pool: PgPool) {
         let env = env(pool.clone()).await;
         let show = env.stored_show().await;
+        let media = crate::common::media_token(&env.server, &env.token).await;
         let res = env
             .server
-            .get(&format!("/api/podcasts/{show}/cover?token={}", env.token))
+            .get(&format!("/api/podcasts/{show}/cover?token={media}"))
             .await;
         res.assert_status(StatusCode::FOUND);
         assert_eq!(
             location(&res),
             format!(
-                "/api/library/cover-art?url=https%3A%2F%2Ffeed.example%2Fcover.jpg&token={}",
-                env.token
+                "/api/library/cover-art?url=https%3A%2F%2Ffeed.example%2Fcover.jpg&token={media}"
             )
         );
     }

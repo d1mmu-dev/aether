@@ -79,6 +79,11 @@ pub fn candidates(track_path: &Path) -> Vec<CoverSource> {
     out
 }
 
+/// Whether the track has any cover candidate, looking at the folder first (cheaper).
+pub fn has_cover(track_path: &Path) -> bool {
+    !folder_images(track_path).is_empty() || embedded(track_path).is_some()
+}
+
 /// Like [`candidates`], but pairs each candidate with the file it came from (the track itself
 /// for embedded art), so a cache entry can record what it was built from.
 pub fn candidates_with_origin(track_path: &Path) -> Vec<(CoverSource, PathBuf)> {

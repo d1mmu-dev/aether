@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO library_exclusions (path, title, artist_name, album_title)\n                 VALUES ($1, $2, $3, $4) ON CONFLICT (path) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e3a72be7f033d1be48f88a54d8ba994ef8467cb9a6bb9285e2ceccecad8c6cb6"
+}

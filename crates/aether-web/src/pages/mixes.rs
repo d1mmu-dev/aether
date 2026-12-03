@@ -1,22 +1,16 @@
-//! Home's "Made for you" row and a mix's page (upstream `app/page.tsx` "Made For You" with
-//! `features/home/components/MixesGrid.tsx`, and `app/mix/[id]/page.tsx`).
-//!
-//! aether-web has no Home page yet (owner 2026-11-22: a proper Home is M10), so `/` shows the row above the artists
-//! collection. The row has its own request, loading, error and empty states: a failing `/api/mixes` never hides the
-//! artists below it. A mix plays as an ordinary queue (`Player::play_queue`), not a station.
+//! A mix's page (upstream `app/mix/[id]/page.tsx`); Home's "Made for you" row lives in [`super::home`]. A mix plays
+//! as an ordinary queue (`Player::play_queue`), not a station.
 
 use std::rc::Rc;
 
 use aether_api_types::mixes::{Mix, MixDetail, MixTrack};
-use vertigo::{Computed, DomNode, Reactive, Value, bind, dom, get_driver};
+use vertigo::{Computed, DomNode, Value, bind, dom, get_driver};
 
 use crate::api::client::ApiError;
-use crate::api::mixes::{self, MixSaved, mix_item, total_duration};
+use crate::api::mixes::{self, MixSaved, mix_item};
 use crate::api::radio::browser_time_zone;
-use crate::components::{Card, Kind, media_card};
+use crate::i18n::{self, Locale, Msg};
 use crate::icons::icon;
-use crate::pages::artists;
-use crate::pages::radio::data::plural;
 use crate::route::Route;
 use crate::ui::{Ctx, cover_url, flag, format_time};
 
@@ -48,15 +42,15 @@ pub fn hero_background(color: Option<&str>) -> String {
 
 /// `20 songs` and `, 1 hr 6 min` under the mix's name, two spans as upstream (`trackCount || tracks.length`, the
 /// total only when it is above zero).
-pub fn song_line(mix: &MixDetail) -> (String, Option<String>) {
+pub fn song_line(locale: Locale, mix: &MixDetail) -> (String, Option<String>) {
     let count = if mix.mix.track_count != 0 {
         mix.mix.track_count
     } else {
         mix.tracks.len() as i64
     };
     let seconds: i64 = mix.tracks.iter().map(|t| i64::from(t.duration)).sum();
-    let total = (seconds > 0).then(|| format!(", {}", total_duration(seconds)));
-    (plural(count, "song"), total)
+    let total = (seconds > 0).then(|| format!(", {}", i18n::mix_duration(locale, seconds)));
+    (i18n::song_total(locale, count), total)
 }
 
 /// What the mix page shows for its request.
@@ -80,158 +74,7 @@ impl MixState {
     }
 }
 
-/// `/`: the "Made for you" row above the artists collection.
-pub fn home(ctx: &Ctx) -> DomNode {
-    let row = made_for_you(ctx);
-    let collection = artists::render(ctx);
-    dom! {
-        <div data-testid="home-page">
-            <div class="page-shell pt-6">{row}</div>
-            {collection}
-        </div>
-    }
-}
-
-/// Upstream `SectionHeader` (type track) with the row's actions on the right.
-fn row_header(action: DomNode) -> DomNode {
-    dom! {
-        <div class="flex items-center gap-3 mb-4">
-            <span aria-hidden="true" class="w-1 rounded-full shrink-0 h-7 bg-type-track"></span>
-            <h2 class="font-bold tracking-tight text-white text-xl">"Made For You"</h2>
-            <span class="flex-1 border-t border-white/10"></span>
-            {action}
-        </div>
-    }
-}
-
-const SMALL_BUTTON: &str = "inline-flex items-center justify-center gap-2 min-h-[36px] rounded-lg font-semibold transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-white border border-white/10 hover:border-white/20 px-3 text-xs group";
-
-fn load_mixes(ctx: &Ctx, state: &Value<RowState>) {
-    if !get_driver().is_browser() {
-        return;
-    }
-    let (ctx, state) = (ctx.clone(), state.clone());
-    get_driver().spawn(async move {
-        let answer = mixes::mixes(&ctx.client, &browser_time_zone()).await;
-        state.set(match answer {
-            Ok(list) => RowState::Ready(Rc::new(list)),
-            Err(err) => RowState::Failed(err.message),
-        });
-    });
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum RowState {
-    Loading,
-    Failed(String),
-    Ready(Rc<Vec<Mix>>),
-}
-
-fn made_for_you(ctx: &Ctx) -> DomNode {
-    let state = Value::new(RowState::Loading);
-    let refreshing = Value::new(false);
-    load_mixes(ctx, &state);
-
-    let refresh = bind!(ctx, state, refreshing, |_| {
-        if vertigo::transaction(|c| refreshing.get(c)) {
-            return;
-        }
-        refreshing.set(true);
-        get_driver().spawn(bind!(ctx, state, refreshing, async move {
-            match mixes::refresh(&ctx.client, &browser_time_zone()).await {
-                Ok(reply) => state.set(RowState::Ready(Rc::new(reply.mixes))),
-                Err(_) => ctx.notify("Failed to refresh mixes"),
-            }
-            refreshing.set(false);
-        }));
-    });
-    let refresh_label =
-        refreshing.map(|busy| if busy { "Refreshing..." } else { "Refresh" }.to_owned());
-    let refresh_disabled = flag(refreshing.to_computed());
-
-    state.render_value(bind!(
-        ctx,
-        state,
-        refresh,
-        refresh_label,
-        refreshing,
-        refresh_disabled,
-        |s: RowState| {
-            let refresh_icon = refreshing.render_value(|busy| {
-                if busy {
-                    icon("loader-circle", "w-3.5 h-3.5 animate-spin")
-                } else {
-                    icon(
-                        "refresh-cw",
-                        "w-3.5 h-3.5 group-hover:rotate-180 transition-transform duration-150",
-                    )
-                }
-            });
-            let action = dom! {
-                <button type="button" class={SMALL_BUTTON} aria-label="Refresh mixes" disabled={refresh_disabled.clone()}
-                    on_click={refresh.clone()}>
-                    {refresh_icon}
-                    <span class="hidden sm:inline">{refresh_label.clone()}</span>
-                </button>
-            };
-            let body = match s {
-                RowState::Loading => {
-                    let cells: Vec<DomNode> = (0..6)
-                        .map(|_| dom! { <div class="w-[140px] sm:w-[160px] md:w-[11.25rem] shrink-0 aspect-square rounded-lg bg-[var(--bg-primary)] border border-white/10 animate-pulse"></div> })
-                        .collect();
-                    dom! { <div class="flex gap-[clamp(0.75rem,1.6vw,1.25rem)] overflow-hidden pb-2">{..cells}</div> }
-                }
-                RowState::Failed(message) => {
-                    let retry = bind!(ctx, state, |_| {
-                        state.set(RowState::Loading);
-                        load_mixes(&ctx, &state);
-                    });
-                    dom! {
-                        <div class="flex items-center gap-3 py-2" data-testid="mixes-error" title={message}>
-                            <p class="text-sm text-[var(--text-secondary)]">"Could not load your mixes."</p>
-                            <button type="button" class={SMALL_BUTTON} aria-label="Retry loading your mixes" on_click={retry}>"Retry"</button>
-                        </div>
-                    }
-                }
-                RowState::Ready(list) => {
-                    if list.is_empty() {
-                        // Upstream hides the section when there are no mixes.
-                        return dom! { <span class="hidden" data-testid="mixes-empty" /> };
-                    }
-                    mixes_grid(&ctx, &list)
-                }
-            };
-            dom! {
-                <section data-testid="made-for-you" class="mb-8">
-                    {row_header(action)}
-                    {body}
-                </section>
-            }
-        }
-    ))
-}
-
-/// Upstream `MixesGrid`: a sideways row of cards, each opening its mix.
-fn mixes_grid(ctx: &Ctx, list: &[Mix]) -> DomNode {
-    let token = ctx.session.current_token();
-    let cards: Vec<DomNode> = list
-        .iter()
-        .enumerate()
-        .map(|(index, mix)| {
-            let card = media_card(Card {
-                href: Route::Mix { id: mix.id.clone() }.to_string(),
-                covers: mix_covers(mix, token.as_deref()),
-                title: mix.name.clone(),
-                subtitle: plural(mix.track_count, "track"),
-                kind: Kind::Playlist,
-                on_play: None,
-                index,
-            });
-            dom! { <div class="w-[140px] sm:w-[160px] md:w-[11.25rem] shrink-0 snap-start" data-mix-card="true">{card}</div> }
-        })
-        .collect();
-    dom! { <div class="flex gap-[clamp(0.75rem,1.6vw,1.25rem)] overflow-x-auto snap-x pb-2">{..cards}</div> }
-}
+pub(crate) const SMALL_BUTTON: &str = "inline-flex items-center justify-center gap-2 min-h-[36px] rounded-lg font-semibold transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed bg-white/5 hover:bg-white/10 text-[var(--text-secondary)] hover:text-white border border-white/10 hover:border-white/20 px-3 text-xs group";
 
 /// `/mix?id=<id>`.
 pub fn mix_page(ctx: &Ctx, id: String) -> DomNode {
@@ -251,16 +94,18 @@ pub fn mix_page(ctx: &Ctx, id: String) -> DomNode {
                 </div>
             },
             MixState::Missing => page_message(
-                "Mix not found",
-                "This mix no longer exists. Rebuilding mixes replaces them with new ones.",
-                dom! { <a class={SMALL_BUTTON} href={Route::Home.to_string()}>"Home"</a> },
+                &ctx,
+                Msg::MixNotFound,
+                Msg::MixGone,
+                dom! { <a class={SMALL_BUTTON} href={Route::Home.to_string()}>{ctx.prefs.text(Msg::Home)}</a> },
             ),
             MixState::Failed(_) => {
                 let again = bind!(reload, |_| reload.change(|n| *n += 1));
                 page_message(
-                    "Couldn't load this mix",
-                    "The server didn't answer. Try again in a moment.",
-                    dom! { <button type="button" class={SMALL_BUTTON} on_click={again}>"Try again"</button> },
+                    &ctx,
+                    Msg::MixLoadFailed,
+                    Msg::ServerNoAnswer,
+                    dom! { <button type="button" class={SMALL_BUTTON} on_click={again}>{ctx.prefs.text(Msg::TryAgain)}</button> },
                 )
             }
             MixState::Ready(detail) => mix_body(&ctx, &id, &detail),
@@ -269,8 +114,8 @@ pub fn mix_page(ctx: &Ctx, id: String) -> DomNode {
 }
 
 /// Upstream `PageMessage`.
-fn page_message(title: &str, text: &str, action: DomNode) -> DomNode {
-    let (title, text) = (title.to_owned(), text.to_owned());
+fn page_message(ctx: &Ctx, title: Msg, text: Msg, action: DomNode) -> DomNode {
+    let (title, text) = (ctx.prefs.text(title), ctx.prefs.text(text));
     dom! {
         <div class="page-shell py-16 flex flex-col items-center text-center gap-3" data-testid="mix-message">
             <h1 class="text-2xl font-bold text-white">{title}</h1>
@@ -281,7 +126,7 @@ fn page_message(title: &str, text: &str, action: DomNode) -> DomNode {
 }
 
 /// Fisher-Yates with the browser's random source.
-fn shuffled(
+pub(crate) fn shuffled(
     mut queue: Vec<aether_api_types::playback_state::QueueItem>,
 ) -> Vec<aether_api_types::playback_state::QueueItem> {
     for i in (1..queue.len()).rev() {
@@ -293,8 +138,9 @@ fn shuffled(
 
 fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
     let mix = &detail.mix;
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let queue: Vec<_> = detail.tracks.iter().map(mix_item).collect();
+    let source = crate::player::QueueSource::Mix(id.to_owned());
     let saving = Value::new(false);
 
     let covers = mix_covers(mix, token.as_deref());
@@ -304,14 +150,14 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
         }
         1 => {
             let src = covers[0].clone();
-            dom! { <img alt="" class="absolute inset-0 w-full h-full object-cover" src={src} /> }
+            dom! { <img alt="" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
         }
         _ => {
             let cells: Vec<DomNode> = covers
                 .iter()
                 .map(|src| {
                     let src = src.clone();
-                    dom! { <div class="relative bg-[var(--bg-primary)]"><img alt="" class="absolute inset-0 w-full h-full object-cover" src={src} /></div> }
+                    dom! { <div class="relative bg-[var(--bg-primary)]"><img alt="" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /></div> }
                 })
                 .collect();
             dom! { <div class="grid grid-cols-2 gap-0 w-full h-full">{..cells}</div> }
@@ -320,29 +166,37 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
     let description = if mix.description.is_empty() {
         dom! { <span class="hidden" /> }
     } else {
-        let text = mix.description.clone();
+        let raw = mix.description.clone();
+        let text = ctx
+            .prefs
+            .format(move |l| crate::server_names::server_text(l, &raw));
         dom! { <p class="text-sm text-[var(--text-secondary)] mb-2 line-clamp-2">{text}</p> }
     };
 
     let play = if queue.is_empty() {
         dom! { <span class="hidden" /> }
     } else {
-        let label = format!("play {}", mix.name);
-        let click = bind!(ctx, queue, |_| ctx.player.play_queue(queue.clone(), 0));
+        let name = crate::server_names::server_text(ctx.prefs.current(), &mix.name);
+        let label = ctx.player.source_label(&ctx.prefs, source.clone(), name);
+        let glyph = ctx.player.source_icon(source.clone());
+        let click = bind!(ctx, queue, source, |_| ctx
+            .player
+            .play_source(source.clone(), queue.clone()));
         dom! {
             <button type="button" name="play-mix" aria-label={label} on_click={click}
                 class="h-12 w-12 rounded-full bg-brand hover:scale-105 active:scale-95 flex items-center justify-center transition-all">
-                {icon("play", "w-5 h-5 fill-current text-[var(--color-on-brand)] ml-0.5")}
+                {glyph}
             </button>
         }
     };
     let shuffle = if queue.len() > 1 {
-        let label = format!("shuffle play {}", mix.name);
-        let click = bind!(ctx, queue, |_| ctx
+        let name = crate::server_names::server_text(ctx.prefs.current(), &mix.name);
+        let label = ctx.prefs.format(move |l| i18n::play_mix(l, &name, true));
+        let click = bind!(ctx, queue, source, |_| ctx
             .player
-            .play_queue(shuffled(queue.clone()), 0));
+            .replace_source(source.clone(), shuffled(queue.clone())));
         dom! {
-            <button type="button" name="shuffle-mix" aria-label={label} title="shuffle play" on_click={click}
+            <button type="button" name="shuffle-mix" aria-label={label} title={ctx.prefs.text(Msg::ShufflePlay)} on_click={click}
                 class="h-11 w-11 rounded-full hover:bg-white/10 flex items-center justify-center text-[var(--text-secondary)] hover:text-white transition-all">
                 {icon("shuffle", "w-5 h-5")}
             </button>
@@ -357,7 +211,8 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
                 return;
             }
             saving.set(true);
-            get_driver().spawn(bind!(ctx, saving, mix_id, async move {
+            let session_token = ctx.session.current_token();
+            get_driver().spawn(bind!(ctx, saving, mix_id, session_token, async move {
                 let answer = mixes::save(&ctx.client, &mix_id, &browser_time_zone()).await;
                 let open = match answer {
                     Ok(MixSaved::Created { id, .. }) => {
@@ -365,44 +220,47 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
                         Some(id)
                     }
                     Ok(MixSaved::AlreadySaved { playlist_id }) => {
-                        ctx.notify("You've already saved this mix as a playlist.");
+                        ctx.notify(ctx.prefs.now(Msg::MixAlreadySaved));
                         Some(playlist_id)
                     }
                     Err(err) => {
-                        ctx.notify(format!("Failed to save mix as playlist: {}", err.message));
+                        ctx.notify(i18n::mix_save_failed(ctx.prefs.current(), &err.message));
                         None
                     }
                 };
-                saving.set(false);
                 if let Some(playlist) = open {
                     get_driver().sleep(OPEN_PLAYLIST_AFTER_MS).await;
-                    // Only while the listener is still on this mix.
-                    let here = vertigo::transaction(|c| ctx.router.get(c))
-                        == Route::Mix { id: mix_id.clone() };
-                    if here {
+                    // The save belongs to the session, not to the mounted mix page.
+                    // Keep the button locked through the handoff; leaving the mix must
+                    // not cancel it, but signing out or changing profile must.
+                    if session_token.is_some() && ctx.session.current_token() == session_token {
                         ctx.router.set(Route::Playlist { id: playlist });
                     }
                 }
+                saving.set(false);
             }));
         })
     };
-    let save_label = saving.map(|busy| {
-        if busy {
-            "Saving..."
-        } else {
-            "Save as Playlist"
-        }
-        .to_owned()
-    });
+    let save_label = {
+        let (saving, locale) = (saving.clone(), ctx.prefs.locale.clone());
+        Computed::from(move |c| {
+            let msg = if saving.get(c) {
+                Msg::Saving
+            } else {
+                Msg::SaveAsPlaylist
+            };
+            msg.text(locale.get(c)).to_owned()
+        })
+    };
     let save_disabled = flag(saving.to_computed());
 
     let list = if detail.tracks.is_empty() {
         dom! {
             <div class="flex flex-col items-center justify-center py-12 text-center" data-testid="mix-empty">
                 <div class="mb-4 text-[var(--text-muted)]">{icon("music", "w-12 h-12")}</div>
-                <h3 class="text-lg font-medium text-white mb-2">"No tracks"</h3>
-                <p class="text-sm text-[var(--text-muted)] mb-6">"This mix is empty"</p>
-                <a class={SMALL_BUTTON} href={Route::Home.to_string()}>"Back to Mixes"</a>
+                <h3 class="text-lg font-medium text-white mb-2">{ctx.prefs.text(Msg::NoTracks)}</h3>
+                <p class="text-sm text-[var(--text-muted)] mb-6">{ctx.prefs.text(Msg::MixIsEmpty)}</p>
+                <a class={SMALL_BUTTON} href={Route::Home.to_string()}>{ctx.prefs.text(Msg::BackToMixes)}</a>
             </div>
         }
     } else {
@@ -410,12 +268,23 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
     };
 
     let background = hero_background(mix.color.as_deref());
-    let name = mix.name.clone();
-    let (songs, total) = song_line(detail);
-    let total = match total {
+    let name = {
+        let raw = mix.name.clone();
+        ctx.prefs
+            .format(move |l| crate::server_names::server_text(l, &raw))
+    };
+    let line = {
+        let detail = detail.clone();
+        ctx.prefs
+            .locale
+            .to_computed()
+            .map(move |l| song_line(l, &detail))
+    };
+    let songs = line.map(|(songs, _)| songs);
+    let total = line.render_value(|(_, total)| match total {
         Some(text) => dom! { <span>{text}</span> },
         None => dom! { <span class="hidden" /> },
-    };
+    });
     dom! {
         <div class="min-h-screen" data-testid="mix-page">
             <div class="relative pt-16 pb-10 page-shell" style={background}>
@@ -424,10 +293,10 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
                         {cover_art}
                     </div>
                     <div class="flex-1 min-w-0 pb-1">
-                        <p class="text-xs font-medium text-[var(--text-primary)] mb-1">"Mix"</p>
+                        <p class="text-xs font-medium text-[var(--text-primary)] mb-1">{ctx.prefs.text(Msg::MixEyebrow)}</p>
                         <h1 class="text-2xl md:text-4xl lg:text-5xl font-bold text-white leading-tight line-clamp-2 mb-2">{name}</h1>
                         {description}
-                        <div class="flex items-center gap-1 text-sm text-[var(--text-secondary)]">
+                        <div class="flex items-center text-sm text-[var(--text-secondary)]">
                             <span>{songs}</span>
                             {total}
                         </div>
@@ -459,7 +328,7 @@ fn row_state(ctx: &Ctx, id: String) -> Computed<(bool, bool)> {
 
 /// Upstream's `TrackRow` list: `# | cover, title, artist | album | duration`, add to the queue on hover.
 fn track_rows(ctx: &Ctx, detail: &Rc<MixDetail>) -> DomNode {
-    let token = ctx.session.current_token();
+    let token = ctx.session.media_token();
     let rows: Vec<DomNode> = detail
         .tracks
         .iter()
@@ -470,9 +339,9 @@ fn track_rows(ctx: &Ctx, detail: &Rc<MixDetail>) -> DomNode {
         <div class="w-full">
             <div class="hidden md:grid grid-cols-[40px_minmax(200px,4fr)_minmax(100px,1fr)_80px] gap-4 px-4 py-2 text-xs text-[var(--text-secondary)] border-b border-white/10 mb-2">
                 <span class="text-center">"#"</span>
-                <span>"Title"</span>
-                <span>"Album"</span>
-                <span class="text-right">"Duration"</span>
+                <span>{ctx.prefs.text(Msg::ColumnTitle)}</span>
+                <span>{ctx.prefs.text(Msg::ColumnAlbum)}</span>
+                <span class="text-right">{ctx.prefs.text(Msg::ColumnDuration)}</span>
             </div>
             <div>{..rows}</div>
         </div>
@@ -512,7 +381,11 @@ fn track_row(
         let (ctx, detail) = (ctx.clone(), detail.clone());
         move |_: vertigo::ClickEvent| {
             let queue = detail.tracks.iter().map(mix_item).collect();
-            ctx.player.play_queue(queue, index);
+            ctx.player.replace_source_at(
+                crate::player::QueueSource::Mix(detail.mix.id.clone()),
+                queue,
+                index,
+            );
         }
     };
     let add = {
@@ -520,7 +393,7 @@ fn track_row(
         move |_: vertigo::ClickEvent| {
             let title = item.title.clone();
             ctx.player.enqueue(item.clone());
-            ctx.notify(format!("Added “{title}” to the queue"));
+            ctx.notify(i18n::added_to_queue(ctx.prefs.current(), &title));
         }
     };
     let cover = match track
@@ -530,12 +403,19 @@ fn track_row(
         .and_then(|art| cover_url(art, 100, token))
     {
         Some(src) => {
-            dom! { <img alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover" src={src} /> }
+            dom! { <img alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
         }
         None => icon("music", "w-5 h-5 text-[var(--text-muted)]"),
     };
-    let play_label = format!("Play {}", item.title);
-    let add_label = format!("Add {} to queue", item.title);
+    let play_label = {
+        let title = item.title.clone();
+        ctx.prefs.format(move |l| i18n::play_named(l, &title))
+    };
+    let add_label = {
+        let title = item.title.clone();
+        ctx.prefs
+            .format(move |l| i18n::add_named_to_queue(l, &title))
+    };
     let title = item.title.clone();
     let artist = track.album.artist.name.clone();
     let album = track.album.title.clone();
@@ -615,18 +495,28 @@ mod tests {
         let secs: i64 = detail.tracks.iter().map(|t| i64::from(t.duration)).sum();
         // Two spans like upstream (`<span>N songs</span><span>, total</span>` in a gap-1 flex row).
         assert_eq!(
-            song_line(&detail),
+            song_line(Locale::En, &detail),
             (
-                plural(detail.mix.track_count, "song"),
-                Some(format!(", {}", total_duration(secs)))
+                i18n::song_total(Locale::En, detail.mix.track_count),
+                Some(format!(", {}", i18n::mix_duration(Locale::En, secs)))
             )
+        );
+        assert_eq!(
+            song_line(Locale::Pl, &detail).1,
+            Some(format!(", {}", i18n::mix_duration(Locale::Pl, secs)))
         );
         detail.mix.track_count = 0;
         detail.tracks.truncate(1);
         detail.tracks[0].duration = 0;
-        assert_eq!(song_line(&detail), ("1 song".to_owned(), None));
+        assert_eq!(song_line(Locale::En, &detail), ("1 song".to_owned(), None));
+        assert_eq!(song_line(Locale::Pl, &detail), ("1 utwór".to_owned(), None));
         detail.tracks.clear();
-        assert_eq!(song_line(&detail), ("0 songs".to_owned(), None));
+        assert_eq!(song_line(Locale::En, &detail), ("0 songs".to_owned(), None));
+        detail.mix.track_count = 5;
+        assert_eq!(
+            song_line(Locale::Pl, &detail),
+            ("5 utworów".to_owned(), None)
+        );
     }
 
     #[test]

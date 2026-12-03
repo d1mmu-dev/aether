@@ -130,10 +130,12 @@ pub struct Session {
     storage: Rc<dyn Storage>,
     switching: Rc<Cell<bool>>,
     profile: Rc<RefCell<Option<aether_api_types::profiles::Profile>>>,
+    media: crate::media_token::MediaTokens,
 }
 
 impl Session {
     pub fn new(storage: Rc<dyn Storage>) -> Self {
+        let media = crate::media_token::MediaTokens::new(storage.clone());
         let record = storage.get(STORAGE_KEY);
         let token = record.as_deref().and_then(|raw| {
             let parsed: StoredSession = serde_json::from_str(raw).ok()?;
@@ -148,6 +150,7 @@ impl Session {
             storage,
             switching: Rc::new(Cell::new(false)),
             profile: Rc::new(RefCell::new(None)),
+            media,
         };
         // One-way migration. An existing record is authoritative even when corrupt: never
         // resurrect stale legacy credentials. Old tabs running old code are not coordinated.
@@ -183,6 +186,32 @@ impl Session {
 
     pub fn current_token(&self) -> Option<String> {
         vertigo::transaction(|ctx| self.token.get(ctx))
+    }
+
+    /// The token for a media URL's `?token=` (D-389): a stream token, never the access token.
+    /// `None` without a session or before one was fetched; [`Session::ensure_media`] fetches it.
+    pub fn media_token(&self) -> Option<String> {
+        let access = self.current_token()?;
+        let now = if get_driver().is_browser() {
+            get_driver().utc_now()
+        } else {
+            0
+        };
+        self.media.for_url(&access, now)
+    }
+
+    #[cfg(test)]
+    pub fn hold_media_token(&self, token: &str) {
+        if let Some(access) = self.current_token() {
+            self.media.store(&access, token.to_owned(), 6 * 3600, 0);
+        }
+    }
+
+    /// Makes sure a media token for the current session is held and has at least 3 h left.
+    pub async fn ensure_media(&self) {
+        if let Some(access) = self.current_token() {
+            self.media.ensure(&access).await;
+        }
     }
 
     pub fn sign_in(&self, token: &str) {
@@ -245,6 +274,7 @@ impl Session {
     }
 
     fn invalidate_tab(&self) {
+        self.media.clear();
         *self.owned_record.borrow_mut() = None;
         *self.profile.borrow_mut() = None;
         self.token.set(None);
@@ -253,11 +283,13 @@ impl Session {
 
 /// The guard: what to actually show for a requested route.
 /// Guarded routes need a session (else `/login`); `/login` and `/setup` with a session go to the library
-/// (right after registering, the session exists and the setup form must leave). Without a session
+/// (`/setup` to `/onboarding`: right after registering, the session exists and setup goes on with its second
+/// step, which sends a finished account home). Without a session
 /// `/setup` is reachable; the page itself redirects to `/login` once an admin exists.
 pub fn effective_route(requested: &Route, signed_in: bool) -> Route {
     match (requested, signed_in) {
-        (Route::Login | Route::Setup, true) => Route::Home,
+        (Route::Login, true) => Route::Home,
+        (Route::Setup, true) => Route::Onboarding,
         (r, false) if r.requires_auth() => Route::Login,
         (r, _) => r.clone(),
     }
@@ -520,7 +552,9 @@ mod tests {
         assert_eq!(effective_route(&Route::Setup, false), Route::Setup);
         assert_eq!(effective_route(&Route::Login, false), Route::Login);
         assert_eq!(effective_route(&Route::Login, true), Route::Home);
-        assert_eq!(effective_route(&Route::Setup, true), Route::Home);
+        assert_eq!(effective_route(&Route::Setup, true), Route::Onboarding);
+        assert_eq!(effective_route(&Route::Onboarding, false), Route::Login);
+        assert_eq!(effective_route(&Route::Onboarding, true), Route::Onboarding);
         assert_eq!(effective_route(&Route::NotFound, false), Route::NotFound);
     }
 

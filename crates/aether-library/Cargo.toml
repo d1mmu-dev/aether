@@ -10,6 +10,7 @@ rust-version.workspace = true
 aether-core.workspace = true
 aether-db.workspace = true
 aether-jobs.workspace = true
+aether-net.workspace = true
 futures.workspace = true
 hex.workspace = true
 image.workspace = true
@@ -33,6 +34,8 @@ walkdir.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
+aether-net = { workspace = true, features = ["testing"] }
 aether-mixes.workspace = true
 aether-test-support.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

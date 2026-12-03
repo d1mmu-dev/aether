@@ -512,6 +512,21 @@ pub async fn chart_country(pool: &PgPool) -> sqlx::Result<Option<String>> {
     .flatten())
 }
 
+/// The chart country that applies to `profile` as stored: its own choice, else the server-wide
+/// `podcastChartCountry` string (D-319). The caller validates and falls back to `us`.
+pub async fn chart_country_for(pool: &PgPool, profile: ProfileId) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar!(
+        r#"SELECT COALESCE(
+               (SELECT podcast_chart_country FROM user_settings WHERE profile_id = $1),
+               (SELECT value #>> '{}' FROM settings_kv
+                WHERE key = 'podcastChartCountry' AND jsonb_typeof(value) = 'string')
+           ) AS "value""#,
+        profile.into_uuid()
+    )
+    .fetch_one(pool)
+    .await
+}
+
 /// One in-progress podcast row for `GET /library/recently-listened` (upstream
 /// `routes/library/tracks.ts:90-125`): the caller's most recently played episode of a show
 /// they have not finished, at most one per show.

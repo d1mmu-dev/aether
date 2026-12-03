@@ -212,11 +212,12 @@ pub async fn user_with_secrets(
                   k.secret_enc AS "secret_enc?"
            FROM users u
            LEFT JOIN (api_keys k JOIN profiles pr ON pr.id = k.profile_id) ON pr.user_id = u.id
-           WHERE lower(u.username) = lower($1)
+           WHERE u.id = user_named($1, $3)
            ORDER BY k.created_at ASC, k.id ASC
            LIMIT $2"#,
         username,
-        MAX_PER_USER
+        MAX_PER_USER,
+        crate::users::username_key(username)
     )
     .fetch_all(pool)
     .await?;

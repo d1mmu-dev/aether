@@ -87,6 +87,48 @@ impl Registry {
     pub fn register_podcast_cache(&mut self, ctx: aether_podcast::ctx::PodcastCtx) {
         self.register(aether_podcast::cache::QUEUE, 2, podcast_cache_handler(ctx));
     }
+    /// Registers the `slskd_download` queue (transfer, then publication). Concurrency 2; the
+    /// worker's heartbeat keeps each job's lease through the transfer and publication.
+    /// Call only with an explicit completed-downloads directory: no handler, no queue.
+    pub fn register_slskd_downloads(
+        &mut self,
+        ctx: aether_library::slskd::transfer::Context,
+        config: aether_library::slskd::consumer::Config,
+    ) {
+        self.register(
+            aether_library::slskd::QUEUE,
+            2,
+            aether_library::slskd::consumer::handler(ctx, config),
+        );
+    }
+}
+
+/// How often rows whose queue job already failed are settled.
+const SLSKD_SETTLE_EVERY: Duration = Duration::from_secs(60);
+
+/// Settles download rows whose queue job ended `failed` (nothing drives them any more), once
+/// now and then every minute, until the token is cancelled. Start only when the download
+/// worker is registered.
+pub fn spawn_slskd_settler(pool: PgPool, stop: CancellationToken) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let settled = tokio::select! {
+                () = stop.cancelled() => return,
+                settled = aether_db::slskd_downloads::settle_abandoned(&pool) => settled,
+            };
+            match settled {
+                Ok(0) => {}
+                Ok(settled) => {
+                    tracing::info!(settled, "settled slskd downloads whose job failed")
+                }
+                Err(error) => warn!(%error, "settling abandoned slskd downloads failed"),
+            }
+            tokio::select! {
+                () = stop.cancelled() => return,
+                () = tokio::time::sleep(SLSKD_SETTLE_EVERY) => {}
+            }
+        }
+    })
 }
 
 fn podcast_refresh_handler(ctx: aether_podcast::ctx::PodcastCtx) -> Handler {
@@ -346,6 +388,38 @@ mod tests {
                 .concurrency,
             2
         );
+    }
+
+    #[tokio::test]
+    async fn register_slskd_downloads_adds_its_queue_with_two_workers() {
+        let dir = tempfile::tempdir().unwrap();
+        let (completed, music) = (dir.path().join("done"), dir.path().join("music"));
+        std::fs::create_dir(&completed).unwrap();
+        std::fs::create_dir(&music).unwrap();
+        let mut registry = Registry::new();
+        registry.register_slskd_downloads(
+            aether_library::slskd::transfer::Context {
+                pool: unreachable_pool(),
+                cipher: std::sync::Arc::new(aether_core::cipher::Cipher::random()),
+                net: std::sync::Arc::new(aether_net::Net::disabled()),
+            },
+            aether_library::slskd::consumer::Config::new(&completed, &music).unwrap(),
+        );
+        assert_eq!(registry.queues(), vec!["slskd_download"]);
+        let config = registry.config("slskd_download").unwrap();
+        assert_eq!(config.concurrency, 2);
+        assert!(config.heartbeat < config.lease);
+    }
+
+    #[tokio::test]
+    async fn slskd_settler_stops_when_cancelled_even_if_the_database_is_down() {
+        let stop = CancellationToken::new();
+        let task = spawn_slskd_settler(unreachable_pool(), stop.clone());
+        stop.cancel();
+        tokio::time::timeout(Duration::from_secs(30), task)
+            .await
+            .expect("the settler must stop")
+            .unwrap();
     }
 
     #[test]

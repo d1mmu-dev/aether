@@ -14,6 +14,7 @@ pub mod neighbours;
 pub mod pca;
 pub mod prng;
 pub mod song_path;
+pub mod text_moods;
 pub mod umap;
 pub mod zero_shot;
 

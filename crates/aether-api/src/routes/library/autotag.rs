@@ -401,7 +401,7 @@ async fn album(
             title_key: aether_library::names::key(&applied.album.title),
         };
         let mut conn = s.pool.acquire().await?;
-        if let Some(c) = db::find_collision(&mut conn, id, &keys, applied.album.year).await? {
+        if let Some(c) = db::find_collision(&mut conn, id, &keys).await? {
             conflict =
                 json!({"albumId":c.album_id,"artist":c.artist,"title":c.title,"year":c.year});
         }

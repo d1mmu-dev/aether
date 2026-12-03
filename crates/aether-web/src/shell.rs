@@ -7,16 +7,19 @@
 use std::rc::Rc;
 
 use aether_api_types::library::{ScanStarted, ScanStatus};
-use aether_api_types::playback_state::QueueItem;
 use aether_api_types::playlists::PlaylistListEntry;
 use vertigo::{Computed, DomNode, Reactive, Resource, Value, bind, dom, get_driver};
 
 use crate::api::client::load;
 use crate::brand::PRODUCT_NAME;
+use crate::i18n::{Locale, Msg, track_count};
 use crate::icons::icon;
+use crate::prefs::Prefs;
 use crate::route::Route;
+use crate::shortcuts::{Focus, Press, prevents_default, shortcut};
 use crate::style::BRAND_GRADIENT;
-use crate::ui::{Ctx, flag, flag_now, plural};
+use crate::ui::{Ctx, flag, flag_now};
+use crate::whats_new::{self, WhatsNew};
 
 /// Polls a scan job once a second for at most this many seconds.
 const SCAN_POLL_SECS: u32 = 600;
@@ -27,15 +30,16 @@ pub fn aether_mark(size: u32, class: &'static str) -> DomNode {
     dom! { <span role="img" aria-label={PRODUCT_NAME} class={class} style={style}></span> }
 }
 
-/// The collection item is lit on the artists, albums and tracks pages, on `/` (the artists with the mixes above
-/// them) and on a mix's page (upstream `NAV.collection.match` includes `/mix`).
+/// The collection item is lit on the artists, albums and tracks pages and on a mix's page (upstream
+/// `NAV.collection.match` includes `/mix`).
 fn is_collection(route: &Route) -> bool {
     matches!(
         route,
-        Route::Home
-            | Route::Artists
+        Route::Artists
             | Route::Albums { .. }
             | Route::Tracks { .. }
+            | Route::Album { .. }
+            | Route::Artist { .. }
             | Route::Mix { .. }
     )
 }
@@ -90,11 +94,68 @@ fn vibe_button(ctx: &Ctx) -> DomNode {
         });
         dom! {
             <button class={class} disabled={disabled} on_click={open}
-                aria-label="Match this vibe" title="match this vibe - find similar sounding tracks">
+                aria-label={ctx.prefs.text(Msg::MatchThisVibe)} title={ctx.prefs.text(Msg::MatchThisVibeHint)}>
                 {icon("audio-waveform", "w-4 h-4")}
             </button>
         }
     }))
+}
+
+/// The global playback shortcuts (upstream `useKeyboardShortcuts`): a document-wide key listener that
+/// lives as long as the signed-in frame. Keys typed into fields are left alone.
+fn shortcut_listener(ctx: &Ctx) -> DomNode {
+    let player = ctx.player.clone();
+    vertigo::DomElement::new("span")
+        .attr_static("hidden", "")
+        .hook_key_down(move |event: vertigo::KeyDownEvent| {
+            let (tag, editable, role) = focused_element();
+            let press = Press {
+                key: &event.key,
+                shift: event.shift_key,
+                ctrl: event.ctrl_key,
+                alt: event.alt_key,
+                meta: event.meta_key,
+            };
+            let focus = Focus {
+                tag: &tag,
+                editable,
+                role: &role,
+            };
+            match shortcut(&press, &focus, player.is_episode()) {
+                Some(action) if player.apply_shortcut(action) => prevents_default(&event.key),
+                _ => false,
+            }
+        })
+        .into()
+}
+
+/// The focused element's tag name, `isContentEditable` and `role` (the body when nothing has focus).
+fn focused_element() -> (String, bool, String) {
+    let found = get_driver()
+        .dom_access()
+        .root("window")
+        .call(
+            "eval",
+            vec![vertigo::JsJson::String(
+                "(() => { const e = document.activeElement; return e ? [e.tagName, e.isContentEditable === true, e.getAttribute('role') || ''] : ['BODY', false, '']; })()".to_owned(),
+            )],
+        )
+        .fetch();
+    match found {
+        vertigo::JsJson::List(items) => match items.as_slice() {
+            [
+                vertigo::JsJson::String(tag),
+                editable,
+                vertigo::JsJson::String(role),
+            ] => (
+                tag.clone(),
+                matches!(editable, vertigo::JsJson::True),
+                role.clone(),
+            ),
+            _ => ("BODY".to_owned(), false, String::new()),
+        },
+        _ => ("BODY".to_owned(), false, String::new()),
+    }
 }
 
 /// The current route as a computed value.
@@ -107,9 +168,22 @@ fn route_of(ctx: &Ctx) -> Computed<Route> {
 pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
     let route = route_of(ctx);
     let panel_open = Value::new(false);
+    // The phone / tablet queue sheet, and the clear-queue dialog both queue views open.
+    let sheet_open = Value::new(false);
+    let full_open = Value::new(false);
+    let clearing = Value::new(false);
+    // What's new is read once per signed-in frame; the page behind its window is inert while it shows.
+    let wn = WhatsNew::default();
+    wn.start(ctx);
+    let actions = wn.actions(ctx);
+    let open_whats_new: Rc<dyn Fn()> = Rc::new(bind!(ctx, wn, || wn.chip_click(&ctx)));
+    let inert = {
+        let (news, full) = (wn.is_shown(), full_open.clone());
+        flag(Computed::from(move |c| news.get(c) || full.get(c)))
+    };
     let toast = ctx.toast.to_computed().render_value(|t| match t {
         Some((_, message)) => dom! {
-            <div role="status" class="fixed top-20 right-4 z-(--z-dropdown) max-w-sm rounded-lg border border-white/10 bg-[var(--bg-hover)] px-4 py-3 text-sm text-white shadow-lg">
+            <div role="status" class="whitespace-pre-line fixed top-20 right-4 z-(--z-dropdown) max-w-sm rounded-lg border border-white/10 bg-[var(--bg-hover)] px-4 py-3 text-sm text-white shadow-lg">
                 {message}
             </div>
         },
@@ -117,11 +191,14 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
     });
     dom! {
         <div class="h-screen bg-black overflow-hidden flex flex-col pt-16 tablet:pt-0">
-            <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-(--z-panel) focus:px-4 focus:py-2 focus:bg-white focus:text-black focus:rounded-lg focus:font-medium">"Skip to main content"</a>
+            <div class="contents" inert={inert}>
+            <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-(--z-panel) focus:px-4 focus:py-2 focus:bg-white focus:text-black focus:rounded-lg focus:font-medium">{ctx.prefs.text(Msg::SkipToContent)}</a>
             {ctx.player.audio_view()}
-            {top_bar_desktop(ctx, route.clone())}
-            {top_bar_mobile(ctx)}
-            {drawer(ctx)}
+            {ctx.player.media_bridge(ctx.prefs.locale.to_computed())}
+            {shortcut_listener(ctx)}
+            {top_bar_desktop(ctx, route.clone(), version_chip(&ctx.prefs, &wn, open_whats_new.clone()))}
+            {top_bar_mobile(ctx, route.clone())}
+            {drawer(ctx, &wn, open_whats_new)}
             <div class="flex-1 flex gap-2 p-2 pt-0 overflow-hidden tablet:contents">
                 {sidebar(ctx, route.clone())}
                 <main id="main-content" tabindex="-1"
@@ -132,17 +209,41 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
                     </div>
                     <div class="tablet:h-full">{page}</div>
                 </main>
-                {side_panel(ctx, panel_open)}
+                {side_panel(ctx, panel_open, clearing.clone())}
             </div>
-            {ctx.player.desktop_bar(vibe_button(ctx))}
-            {ctx.player.mobile_mini()}
-            {bottom_nav(route)}
+            {ctx.player.desktop_bar(vibe_button(ctx), crate::pages::full_player::entry(ctx, full_open.clone()), crate::play_count::play_count_line(ctx, "player-play-count", "mt-0.5"), ctx.prefs.locale.to_computed())}
+            {ctx.player.mobile_mini(ctx.prefs.locale.to_computed(), queue_button(ctx, sheet_open.clone()), { let (ctx, full_open) = (ctx.clone(), full_open.clone()); Rc::new(move || crate::pages::full_player::entry(&ctx, full_open.clone())) })}
+            {bottom_nav(&ctx.prefs, route)}
+            {queue_sheet(ctx, sheet_open, clearing.clone())}
+            </div>
+            {crate::pages::full_player::overlay(ctx, full_open, clearing.clone())}
+            {crate::queue_panel::clear_dialog(ctx, clearing)}
+            {whats_new::gate(&ctx.prefs, &wn, &actions)}
             {toast}
         </div>
     }
 }
 
 // ---- top bars ---------------------------------------------------------------------------------------------
+
+/// The round Home button beside the search field (upstream `TopBar`): white while on `/`. `compact` is the
+/// phone/tablet bar's smaller button.
+fn home_link_class(route: &Route, compact: bool) -> &'static str {
+    match (*route == Route::Home, compact) {
+        (true, true) => {
+            "w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 mr-2 bg-white text-black"
+        }
+        (true, false) => {
+            "w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 bg-white text-black"
+        }
+        (false, true) => {
+            "w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 mr-2 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white"
+        }
+        (false, false) => {
+            "w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white hover:scale-105"
+        }
+    }
+}
 
 fn siblings(
     data: &aether_api_types::profiles::ProfilesResponse,
@@ -167,10 +268,10 @@ fn profile_switcher_data(ctx: &Ctx) -> DomNode {
     }));
     data.render_value(bind!(ctx, busy, error, |state: Resource<Rc<aether_api_types::profiles::ProfilesResponse>>| {
         let Resource::Ready(data) = state else {
-            return dom! { <a href={Route::Profiles.to_string()} class="text-sm text-white p-2">"Profiles"</a> };
+            return dom! { <a href={Route::Profiles.to_string()} class="text-sm text-white p-2">{ctx.prefs.text(Msg::Profiles)}</a> };
         };
         let Some(current) = data.profiles.iter().find(|p| p.id == data.current) else {
-            return dom! { <a href={Route::Profiles.to_string()}>"Choose profile"</a> };
+            return dom! { <a href={Route::Profiles.to_string()}>{ctx.prefs.text(Msg::ChooseProfile)}</a> };
         };
         let picture = crate::pages::profiles::avatar(current);
         let name = current.name.clone();
@@ -182,25 +283,27 @@ fn profile_switcher_data(ctx: &Ctx) -> DomNode {
             dom! { <button class="w-full flex items-center gap-3 p-2 rounded-lg hover:bg-white/10 text-left disabled:opacity-50" on_click={click} disabled={flag(busy.to_computed())}>{picture}<span>{name}</span></button> }
         }).collect();
         let manage = if crate::auth::is_main(Some(current)) {
-            dom! { <a href={Route::Settings.to_string()} class="block p-2 text-brand hover:underline">"Manage profiles"</a> }
+            dom! { <a href={Route::Settings.to_string()} class="block p-2 text-brand hover:underline">{ctx.prefs.text(Msg::ManageProfiles)}</a> }
         } else { dom! { <span /> } };
         let failure = error.render_value(|message| match message {
             Some(message) => dom! { <p role="alert" class="text-danger-light p-2">{message}</p> },
             None => dom! { <span /> },
         });
         let sign_out = bind!(ctx, |_| ctx.sign_out());
+        let current_name = current.name.clone();
+        let listening = ctx.prefs.format(move |l| crate::i18n::listening_as(l, &current_name));
         dom! {
             <details class="relative ml-2 text-white">
-                <summary aria-label="Switch profile" class="flex items-center gap-2 cursor-pointer rounded-lg focus:outline-none focus:ring-2 focus:ring-brand">
+                <summary aria-label={ctx.prefs.text(Msg::SwitchProfile)} class="flex items-center gap-2 cursor-pointer rounded-lg focus:outline-none focus:ring-2 focus:ring-brand">
                     {picture}<span class="max-w-24 truncate text-sm">{name}</span>
                 </summary>
                 <div class="absolute right-0 top-full mt-2 w-64 p-3 rounded-lg border border-white/10 bg-[var(--bg-primary)] shadow-lg z-(--z-dropdown)">
-                    <p class="text-xs text-[var(--text-muted)] p-2">{format!("Listening as {}", current.name)}</p>
+                    <p class="text-xs text-[var(--text-muted)] p-2">{listening}</p>
                     {..rows}
-                    <a href={Route::Profiles.to_string()} class="block p-2 hover:underline">"Who's listening?"</a>
+                    <a href={Route::Profiles.to_string()} class="block p-2 hover:underline">{ctx.prefs.text(Msg::WhoIsListening)}</a>
                     {manage}
                     {failure}
-                    <button class="block p-2 text-danger-light hover:underline" on_click={sign_out}>"Sign out"</button>
+                    <button class="block p-2 text-danger-light hover:underline" on_click={sign_out}>{ctx.prefs.text(Msg::SignOut)}</button>
                 </div>
             </details>
         }
@@ -208,7 +311,7 @@ fn profile_switcher_data(ctx: &Ctx) -> DomNode {
 }
 
 /// Resolve administrative UI capabilities from both the account role and current profile.
-fn admin_session(ctx: &Ctx) -> Computed<bool> {
+pub(crate) fn admin_session(ctx: &Ctx) -> Computed<bool> {
     load(bind!(ctx, async move {
         ctx.client
             .get::<aether_api_types::auth::MeResponse>("/api/auth/me")
@@ -223,11 +326,11 @@ fn start_scan(ctx: &Ctx, scanning: Value<bool>) {
         return;
     }
     scanning.set(true);
-    ctx.notify("Starting scan…");
+    ctx.notify(ctx.prefs.now(Msg::ScanStarting));
     get_driver().spawn(bind!(ctx, scanning, async move {
         match scan_library(&ctx).await {
             Ok(()) => {
-                ctx.notify("Scan finished");
+                ctx.notify(ctx.prefs.now(Msg::ScanFinished));
                 ctx.refresh.change(|n| *n += 1);
                 ctx.playlists_rev.change(|n| *n += 1);
             }
@@ -246,8 +349,8 @@ async fn scan_library(ctx: &Ctx) -> Result<(), String> {
         .map_err(|e| e.message)?;
     let dir = started
         .music_path
-        .unwrap_or_else(|| "the music directory".into());
-    ctx.notify(format!("Scanning {dir}…"));
+        .unwrap_or_else(|| ctx.prefs.now(Msg::TheMusicDirectory));
+    ctx.notify(crate::i18n::scanning_dir(ctx.prefs.current(), &dir));
     for _ in 0..SCAN_POLL_SECS {
         get_driver().sleep(1000).await;
         let status = client
@@ -257,15 +360,16 @@ async fn scan_library(ctx: &Ctx) -> Result<(), String> {
         match status.status.as_str() {
             "completed" => return Ok(()),
             "failed" => {
-                return Err(format!(
-                    "Scan failed: {}",
-                    status.error.unwrap_or_else(|| "unknown error".into())
-                ));
+                // The server's reason is shown as received.
+                let reason = status
+                    .error
+                    .unwrap_or_else(|| ctx.prefs.now(Msg::UnknownError));
+                return Err(crate::i18n::scan_failed(ctx.prefs.current(), &reason));
             }
             _ => {}
         }
     }
-    Err("Scan is still running; refresh the page later".into())
+    Err(ctx.prefs.now(Msg::ScanStillRunning))
 }
 
 /// Typing in either search box: remember the text and show the results page.
@@ -284,7 +388,7 @@ fn on_search_submit(ctx: &Ctx) {
     }
 }
 
-fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>) -> DomNode {
+fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>, version_chip: DomNode) -> DomNode {
     let scanning = Value::new(false);
     let admin = admin_session(ctx);
     let scan_disabled = Computed::from(bind!(scanning, admin, |c| {
@@ -322,28 +426,28 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                 <a class="flex items-center gap-2 group" href={Route::Home.to_string()}>
                     {aether_mark(32, "aether-mark inline-block shrink-0 group-hover:scale-105 transition-transform")}
                 </a>
-                <span class="ml-2 px-1.5 py-0.5 text-micro font-medium text-brand/80 bg-brand/[0.06] rounded border border-brand/25">{format!("v{}", env!("CARGO_PKG_VERSION"))}</span>
+                {version_chip}
             </div>
             <div class="flex-1 flex items-center justify-center gap-3 max-w-3xl mx-auto">
-                <a class="w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white hover:scale-105"
-                    aria-label="Home" title="home" href={Route::Home.to_string()}>
+                <a class={route.map(|r| home_link_class(&r, false).to_owned())} data-testid="top-bar-home"
+                    aria-label={ctx.prefs.text(Msg::Home)} title={ctx.prefs.text(Msg::Home)} href={Route::Home.to_string()}>
                     {icon("house", "w-6 h-6")}
                 </a>
                 <form class="flex-1 max-w-md" on_submit={on_submit}>
                     <div class="relative">
                         {icon("search", "absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[var(--text-secondary)]")}
                         <input type="text" name="q" value={ctx.query.to_computed()} on_input={on_input}
-                            placeholder="What do you want to play?" aria-label="Search" autocapitalize="none" autocomplete="off"
+                            placeholder={ctx.prefs.text(Msg::SearchPlaceholder)} aria-label={ctx.prefs.text(Msg::NavSearch)} autocapitalize="none" autocomplete="off"
                             class="w-full h-12 pl-12 pr-4 bg-[var(--bg-hover)] hover:bg-(--border-subtle) border-2 border-transparent focus:border-white/20 rounded-full text-sm text-white placeholder-gray-400 transition-all duration-200 outline-none" />
                     </div>
                 </form>
             </div>
             <div class="w-72 flex items-center justify-end gap-2 px-2">
                 <button on_click={scan} disabled={flag(scan_disabled)} class={sync_class}
-                    aria-label="Sync library" title="sync library" name="scan">
+                    aria-label={ctx.prefs.text(Msg::SyncLibrary)} title={ctx.prefs.text(Msg::SyncLibrary)} name="scan">
                     {spin}
                 </button>
-                <a class={settings_class} aria-label="Settings" title="settings" href={Route::Settings.to_string()}>
+                <a class={settings_class} aria-label={ctx.prefs.text(Msg::SettingsTitle)} title={ctx.prefs.text(Msg::SettingsTitle)} href={Route::Settings.to_string()}>
                     {icon("settings", "w-5 h-5")}
                 </a>
                 {profile_switcher(ctx)}
@@ -352,25 +456,25 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>) -> DomNode {
     }
 }
 
-fn top_bar_mobile(ctx: &Ctx) -> DomNode {
+fn top_bar_mobile(ctx: &Ctx, route: Computed<Route>) -> DomNode {
     let on_input = bind!(ctx, |v: String| on_search_input(&ctx, v));
     let on_submit = bind!(ctx, || on_search_submit(&ctx));
     let open_menu = bind!(ctx, |_| ctx.menu_open.set(true));
     dom! {
         <header class="fixed top-0 left-0 right-0 bg-black flex items-center px-3 z-(--z-header) h-[var(--topbar-h)] min-[1025px]:hidden">
             <button class="w-11 h-11 flex items-center justify-center bg-[var(--bg-secondary)] border border-[var(--border-interactive)] rounded-md text-white hover:bg-[var(--bg-tertiary)] transition-colors duration-200 mr-2 flex-shrink-0"
-                aria-label="Open menu" on_click={open_menu}>
+                aria-label={ctx.prefs.text(Msg::OpenMenu)} on_click={open_menu}>
                 {icon("menu", "w-5 h-5")}
             </button>
-            <a class="w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 mr-2 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white"
-                aria-label="Home" title="home" href={Route::Home.to_string()}>
+            <a class={route.map(|r| home_link_class(&r, true).to_owned())} data-testid="top-bar-home-compact"
+                aria-label={ctx.prefs.text(Msg::Home)} title={ctx.prefs.text(Msg::Home)} href={Route::Home.to_string()}>
                 {icon("house", "w-5 h-5")}
             </a>
             <form class="flex-1 min-w-0" on_submit={on_submit}>
                 <div class="relative">
                     {icon("search", "absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-secondary)]")}
                     <input type="text" name="q-mobile" value={ctx.query.to_computed()} on_input={on_input}
-                        placeholder="Search..." aria-label="Search" autocapitalize="none" autocomplete="off"
+                        placeholder={ctx.prefs.text(Msg::SearchPlaceholderShort)} aria-label={ctx.prefs.text(Msg::NavSearch)} autocapitalize="none" autocomplete="off"
                         class="w-full h-11 pl-10 pr-3 bg-[var(--bg-hover)] hover:bg-(--border-subtle) border-2 border-transparent focus:border-white/20 rounded-full text-sm text-white placeholder-gray-400 transition-all duration-200 outline-none" />
                 </div>
             </form>
@@ -387,7 +491,7 @@ const NAV_IDLE: &str = "flex items-center gap-3 py-2.5 px-2 border-l-2 transitio
 fn nav_item(
     href: String,
     number: &'static str,
-    label: &'static str,
+    label: Computed<String>,
     active: Computed<bool>,
 ) -> DomNode {
     let class = active.map(|a| if a { NAV_ACTIVE } else { NAV_IDLE }.to_owned());
@@ -416,7 +520,7 @@ fn nav_item(
         .to_owned()
     });
     dom! {
-        <a class={class} href={href} aria-label={label}>
+        <a class={class} href={href} aria-label={label.clone()}>
             <span class={number_class}>{number}</span>
             <div class={divider_class}></div>
             <span class={label_class}>{label}</span>
@@ -425,50 +529,70 @@ fn nav_item(
 }
 
 fn sidebar(ctx: &Ctx, route: Computed<Route>) -> DomNode {
+    let prefs = &ctx.prefs;
     let collection = nav_item(
         Route::Artists.to_string(),
         "01",
-        "Collection",
+        prefs.text(Msg::NavCollection),
         route.map(|r| is_collection(&r)),
     );
     // Upstream's rail lists radio right after collection (`primaryNavigation`).
     let radio_nav = nav_item(
         Route::Radio.to_string(),
         "02",
-        "Radio",
+        prefs.text(Msg::NavRadio),
         route.map(|r| is_radio(&r)),
     );
     let search = nav_item(
         Route::Search.to_string(),
         "03",
-        "Search",
+        prefs.text(Msg::NavSearch),
         route.map(|r| r == Route::Search),
     );
     let playlists_nav = nav_item(
         Route::Playlists.to_string(),
         "04",
-        "Playlists",
+        prefs.text(Msg::NavPlaylists),
         route.map(|r| is_playlists(&r)),
     );
     let podcasts_nav = nav_item(
         Route::Podcasts.to_string(),
         "05",
-        "Podcasts",
+        prefs.text(Msg::NavPodcasts),
         route.map(|r| is_podcasts(&r)),
     );
     let vibe_nav = nav_item(
         Route::Vibe { track: None }.to_string(),
         "06",
-        "Vibe",
+        prefs.text(Msg::NavVibe),
         route.map(|r| is_vibe(&r)),
+    );
+    // Administration-only: the Soulseek page (its controls also need the server's capability).
+    let soulseek_nav = admin_session(ctx).render_value(bind!(ctx, route, |admin: bool| {
+        if admin {
+            nav_item(
+                Route::Soulseek.to_string(),
+                "07",
+                ctx.prefs.text(Msg::NavSoulseek),
+                route.map(|r| r == Route::Soulseek),
+            )
+        } else {
+            dom! { <span class="hidden" /> }
+        }
+    }));
+    let stats_nav = nav_item(
+        Route::Stats.to_string(),
+        "08",
+        prefs.text(Msg::NavStats),
+        route.map(|r| r == Route::Stats),
     );
     let stack = playlist_stack(ctx, route);
     dom! {
         <aside class="w-64 bg-[var(--bg-primary)] flex flex-col overflow-hidden relative z-(--z-raised) rounded-lg tablet:hidden">
-            <nav class="pt-6 px-3" role="navigation" aria-label="Main navigation">
+            <nav class="pt-6 px-3" role="navigation" aria-label={prefs.text(Msg::MainNavigation)}>
                 <div class="mb-3 flex items-center gap-2 px-2">
                     <div class="w-1.5 h-1.5 bg-brand rounded-full"></div>
-                    <span class="t-eyebrow">"Navigation Index"</span>
+                    <span class="t-eyebrow">{prefs.text(Msg::NavigationIndex)}</span>
                 </div>
                 <div class="space-y-0.5">
                     {collection}
@@ -477,6 +601,8 @@ fn sidebar(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                     {playlists_nav}
                     {podcasts_nav}
                     {vibe_nav}
+                    {soulseek_nav}
+                    {stats_nav}
                 </div>
                 <div class="mt-4 mb-4 border-t-2 border-white/10"></div>
             </nav>
@@ -495,7 +621,8 @@ fn playlist_stack(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                     .get::<Vec<PlaylistListEntry>>("/api/playlists?limit=100")
                     .await
             }));
-            resource.render_value(bind!(route, |state: Resource<
+            let locale = ctx.prefs.locale.to_computed();
+            resource.render_value(bind!(route, locale, |state: Resource<
                 Rc<Vec<PlaylistListEntry>>,
             >| {
                 let Resource::Ready(lists) = state else {
@@ -503,8 +630,9 @@ fn playlist_stack(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                 };
                 let items: Vec<DomNode> = lists
                     .iter()
+                    .filter(|p| !p.summary.is_hidden)
                     .enumerate()
-                    .map(|(i, p)| playlist_link(&route, i, p))
+                    .map(|(i, p)| playlist_link(&route, &locale, i, p))
                     .collect();
                 dom! { <div class="flex-1 overflow-y-auto space-y-0.5 px-3">{..items}</div> }
             }))
@@ -515,12 +643,12 @@ fn playlist_stack(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                 <div class="flex items-center gap-2 px-2">
                     <div class="w-1.5 h-1.5 bg-type-track rounded-full"></div>
                     <a class="group/link" href={Route::Playlists.to_string()}>
-                        <span class="text-xs font-medium text-[var(--text-muted)] group-hover/link:text-brand transition-colors">"Playlist Stack"</span>
+                        <span class="text-xs font-medium text-[var(--text-muted)] group-hover/link:text-brand transition-colors">{ctx.prefs.text(Msg::PlaylistStack)}</span>
                     </a>
                 </div>
                 <div class="relative">
                     <a class="w-6 h-6 flex items-center justify-center bg-[var(--bg-primary)] border-2 border-white/10 text-[var(--text-muted)] hover:text-brand hover:border-brand/50 hover:bg-brand/5 transition-all duration-200"
-                        aria-label="Create playlist" title="create playlist" href={Route::Playlists.to_string()}>
+                        aria-label={ctx.prefs.text(Msg::CreatePlaylist)} title={ctx.prefs.text(Msg::CreatePlaylist)} href={Route::Playlists.to_string()}>
                         {icon("plus", "w-3.5 h-3.5")}
                     </a>
                 </div>
@@ -530,7 +658,12 @@ fn playlist_stack(ctx: &Ctx, route: Computed<Route>) -> DomNode {
     }
 }
 
-fn playlist_link(route: &Computed<Route>, index: usize, p: &PlaylistListEntry) -> DomNode {
+fn playlist_link(
+    route: &Computed<Route>,
+    locale: &Computed<Locale>,
+    index: usize,
+    p: &PlaylistListEntry,
+) -> DomNode {
     let id = p.summary.playlist.id.to_string();
     let current = id.clone();
     let active = route.map(move |r| matches!(&r, Route::Playlist { id } if *id == current));
@@ -544,7 +677,8 @@ fn playlist_link(route: &Computed<Route>, index: usize, p: &PlaylistListEntry) -
     });
     let number = format!("{:02}", index + 1);
     let name = p.summary.playlist.name.clone();
-    let count = plural(p.summary.track_count, "track", "tracks");
+    let tracks = p.summary.track_count;
+    let count = locale.map(move |l| track_count(l, tracks));
     dom! {
         <a class={class} href={Route::Playlist { id }.to_string()}>
             <span class="w-5 t-meta font-semibold text-center shrink-0 transition-colors duration-200 text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]">{number}</span>
@@ -560,91 +694,171 @@ fn playlist_link(route: &Computed<Route>, index: usize, p: &PlaylistListEntry) -
 
 // ---- side panel (queue) --------------------------------------------------------------------------------------
 
-/// The legacy activity rail: collapsed to a 48px strip with a chevron; opened it lists the play queue.
-fn side_panel(ctx: &Ctx, open: Value<bool>) -> DomNode {
-    let toggle = bind!(open, |_| open.change(|o| *o = !*o));
-    let wrapper_style = open.map(|o| format!("width: {}px;", if o { 380 } else { 48 }));
-    let panel_style = open.map(|o| {
-        format!(
-            "transform: translateX({}px); will-change: transform;",
-            if o { 0 } else { 332 }
-        )
+/// The number of entries after the playing one, for the panel's "up next" heading.
+fn up_next_count(ctx: &Ctx) -> Computed<String> {
+    ctx.player
+        .queue_state()
+        .map(|(items, current)| crate::queue_edit::up_next(items.len(), current).to_string())
+}
+
+/// The legacy activity rail: collapsed to a 48px strip with a chevron; opened it shows the up-next queue.
+fn side_panel(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
+    let toggle = bind!(open, |_| {
+        let now_open = vertigo::transaction(|c| !open.get(c));
+        open.set(now_open);
+        // Focus follows the panel (upstream): the hidden handle and the inert content never keep it.
+        focus_without_scroll(if now_open {
+            "activity-panel-collapse"
+        } else {
+            "activity-panel-handle"
+        });
     });
+    // Upstream `UnifiedPanel`: the frame and the box share one width, the box grows from the frame's right edge
+    // and clips its content, so the collapsed queue never hangs past the screen as scrollable overflow (scrolling
+    // it into view would slide the page and leave the rows under the strip).
+    let width_style = open.map(|o| format!("width: {}px;", if o { 380 } else { 48 }));
+    let handle_class = open.map(|o| {
+        let base = "absolute left-0 top-0 bottom-0 w-12 flex items-center justify-center cursor-pointer hover:bg-[var(--bg-tertiary)] transition-colors duration-200 z-(--z-raised)";
+        if o {
+            format!("{base} pointer-events-none opacity-0")
+        } else {
+            base.to_owned()
+        }
+    });
+    let handle_tabindex = open.map(|o| o.then(|| "-1".to_owned()));
+    let handle_hidden = flag(open.to_computed());
     let body_class = open.map(|o| {
         if o {
-            "flex flex-col h-full transition-opacity duration-300 opacity-100"
+            "absolute inset-y-0 left-0 flex flex-col transition-opacity duration-300 opacity-100"
         } else {
-            "flex flex-col h-full transition-opacity duration-300 opacity-0 pointer-events-none"
+            "absolute inset-y-0 left-0 flex flex-col transition-opacity duration-300 opacity-0 pointer-events-none"
         }
         .to_owned()
     });
-    let player = ctx.player.clone();
-    let list = player
-        .queue_state()
-        .render_value(bind!(player, |(items, current): (Vec<QueueItem>, usize)| {
-            if items.is_empty() {
-                return dom! {
-                    <div class="flex-1 flex flex-col items-center justify-center px-6 text-center">
-                        {icon("music", "w-10 h-10 text-[var(--text-muted)] mb-4")}
-                        <p class="text-sm text-[var(--text-muted)]">"Start listening to see what's playing here"</p>
-                    </div>
-                };
-            }
-            let rows: Vec<DomNode> = items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| {
-                    let title = item.title.clone();
-                    let artist = item
-                        .artist
-                        .as_ref()
-                        .map(|a| a.name.clone())
-                        .unwrap_or_default();
-                    let class = if i == current {
-                        "w-full text-left px-4 py-2.5 border-l-2 border-brand bg-brand/10"
-                    } else {
-                        "w-full text-left px-4 py-2.5 border-l-2 border-transparent hover:bg-white/5"
-                    };
-                    let jump = bind!(player, |_| player.jump_to(i));
-                    dom! {
-                        <button class={class} on_click={jump}>
-                            <div class="text-sm font-semibold text-white truncate">{title}</div>
-                            <div class="t-meta truncate">{artist}</div>
-                        </button>
-                    }
-                })
-                .collect();
-            dom! { <div class="flex-1 overflow-y-auto">{..rows}</div> }
-        }));
+    let expanded = open.map(|o| o.to_string());
+    let hidden = flag(open.map(|o| !o));
     dom! {
-        <div class="shrink-0 h-full relative z-(--z-raised) tablet:hidden" style={wrapper_style}>
-            <div id="activity-panel" class="absolute inset-y-0 right-0 w-[380px] bg-[var(--bg-primary)] flex flex-col overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.25,1,0.5,1)] rounded-lg" style={panel_style}>
-                <button class="absolute left-0 top-0 bottom-0 w-12 flex items-center justify-center cursor-pointer hover:bg-[var(--bg-tertiary)] transition-colors duration-200 z-(--z-raised)"
-                    title="open panel" aria-label="Toggle queue panel" on_click={toggle.clone()}>
+        <div class="shrink-0 h-full relative z-(--z-raised) transition-[width] duration-300 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none tablet:hidden" style={width_style.clone()}>
+            <div id="activity-panel" class="absolute inset-y-0 right-0 bg-[var(--bg-primary)] overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none rounded-lg" style={width_style}>
+                <button type="button" id="activity-panel-handle" class={handle_class} tabindex={handle_tabindex} aria-hidden={handle_hidden}
+                    title={ctx.prefs.text(Msg::OpenPanel)} aria-label={ctx.prefs.text(Msg::ToggleQueuePanel)} aria-expanded={expanded} aria-controls="activity-panel-body" on_click={toggle.clone()}>
                     {icon("chevron-left", "w-5 h-5 text-[var(--text-muted)]")}
                 </button>
-                <div class={body_class}>
+                <div id="activity-panel-body" class={body_class} style="width: 380px;" inert={hidden}>
                     <div class="flex items-center justify-between px-4 py-3 border-b border-white/5">
                         <div class="flex items-center gap-2">
                             <div class="w-1.5 h-1.5 bg-brand rounded-full"></div>
-                            <span class="t-eyebrow">"Queue"</span>
+                            <span class="t-eyebrow">{ctx.prefs.text(Msg::QueueEyebrow)}</span>
+                            <span class="t-meta tabular-nums" data-testid="queue-up-next-count">{up_next_count(ctx)}</span>
                         </div>
-                        <button class="p-1 hover:bg-white/10 transition-colors duration-200" title="collapse panel" on_click={toggle}>
+                        <button type="button" id="activity-panel-collapse" class="p-1 hover:bg-white/10 transition-colors duration-200" title={ctx.prefs.text(Msg::CollapsePanel)} aria-label={ctx.prefs.text(Msg::CollapsePanel)} on_click={toggle}>
                             {icon("chevron-right", "w-4 h-4 text-[var(--text-muted)]")}
                         </button>
                     </div>
-                    <div class="flex-1 flex flex-col overflow-hidden">{list}</div>
+                    {crate::queue_panel::queue_view(ctx, "desk", clearing)}
                 </div>
             </div>
         </div>
     }
 }
 
+/// Focuses `#id` once the change is drawn, without scrolling the clipped page row sideways to reveal it.
+fn focus_without_scroll(id: &'static str) {
+    if !get_driver().is_browser() {
+        return;
+    }
+    get_driver().spawn(async move {
+        get_driver().next_paint().await;
+        get_driver()
+            .dom_access()
+            .root("window")
+            .call(
+                "eval",
+                vec![vertigo::JsJson::String(format!(
+                    "document.getElementById(\"{id}\")?.focus({{preventScroll: true}})"
+                ))],
+            )
+            .exec();
+    });
+}
+
+/// The phone / tablet queue: a bottom sheet opened from the mini player.
+fn queue_sheet(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
+    let view = bind!(ctx, open, clearing, |shown: bool| {
+        if !shown {
+            return dom! { <span class="hidden" /> };
+        }
+        let close = bind!(open, |_| {
+            open.set(false);
+        });
+        let on_key = bind!(open, |event: vertigo::KeyDownEvent| {
+            if event.key == "Escape" {
+                open.set(false);
+                return true;
+            }
+            false
+        });
+        if get_driver().is_browser() {
+            get_driver().spawn(async {
+                get_driver().next_paint().await;
+                get_driver()
+                    .dom_access()
+                    .root("window")
+                    .call(
+                        "eval",
+                        vec![vertigo::JsJson::String(
+                            "document.getElementById(\"queue-sheet-close\")?.focus()".to_owned(),
+                        )],
+                    )
+                    .exec();
+            });
+        }
+        dom! {
+            <div class="fixed inset-0 z-(--z-panel) min-[1025px]:hidden" on_key_down={on_key}>
+                <div class="absolute inset-0 bg-black/70" on_click={close.clone()}></div>
+                <div id="queue-sheet" role="dialog" aria-modal="true" aria-label={ctx.prefs.text(Msg::QueueEyebrow)}
+                    class="absolute inset-x-0 bottom-0 top-[15vh] rounded-t-2xl bg-[var(--bg-primary)] border-t border-white/10 flex flex-col overflow-hidden animate-panel-up"
+                    style="padding-bottom: env(safe-area-inset-bottom);">
+                    <div class="flex items-center justify-between px-4 py-3 border-b border-white/5">
+                        <div class="flex items-center gap-2">
+                            <div class="w-1.5 h-1.5 bg-brand rounded-full"></div>
+                            <span class="t-eyebrow">{ctx.prefs.text(Msg::QueueEyebrow)}</span>
+                            <span class="t-meta tabular-nums">{up_next_count(&ctx)}</span>
+                        </div>
+                        <button type="button" id="queue-sheet-close" data-testid="queue-sheet-close" class="w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/10 transition-colors"
+                            aria-label={ctx.prefs.text(Msg::CloseQueue)} title={ctx.prefs.text(Msg::CloseQueue)} on_click={close}>
+                            {icon("x", "w-5 h-5 text-[var(--text-muted)]")}
+                        </button>
+                    </div>
+                    {crate::queue_panel::queue_view(&ctx, "phone", clearing.clone())}
+                </div>
+            </div>
+        }
+    });
+    open.to_computed().render_value(view)
+}
+
+/// The mini player's queue button (opens [`queue_sheet`]).
+fn queue_button(ctx: &Ctx, open: Value<bool>) -> Rc<dyn Fn() -> DomNode> {
+    let ctx = ctx.clone();
+    Rc::new(move || {
+        let show = bind!(open, |_| open.set(true));
+        let expanded = open.map(|o| o.to_string());
+        dom! {
+            <button type="button" data-testid="queue-open" aria-haspopup="dialog" aria-expanded={expanded}
+                class="w-10 h-10 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-white/10 transition"
+                aria-label={ctx.prefs.text(Msg::ShowQueue)} title={ctx.prefs.text(Msg::ShowQueue)} on_click={show}>
+                {icon("list-music", "w-5 h-5")}
+            </button>
+        }
+    })
+}
+
 // ---- phone / tablet: bottom navigation and drawer ---------------------------------------------------------
 
 fn bottom_nav_item(
     href: String,
-    label: &'static str,
+    label: Computed<String>,
     name: &'static str,
     active: Computed<bool>,
 ) -> DomNode {
@@ -678,46 +892,46 @@ fn bottom_nav_item(
         }
     });
     dom! {
-        <a class={class} aria-label={label} href={href}>
+        <a class={class} aria-label={label.clone()} href={href}>
             {glyph}
             <span class={label_class}>{label}</span>
         </a>
     }
 }
 
-fn bottom_nav(route: Computed<Route>) -> DomNode {
+fn bottom_nav(prefs: &crate::prefs::Prefs, route: Computed<Route>) -> DomNode {
     let collection = bottom_nav_item(
         Route::Artists.to_string(),
-        "Collection",
+        prefs.text(Msg::NavCollection),
         "library",
         route.map(|r| is_collection(&r)),
     );
     let vibe = bottom_nav_item(
         Route::Vibe { track: None }.to_string(),
-        "Vibe",
+        prefs.text(Msg::NavVibe),
         "orbit",
         route.map(|r| is_vibe(&r)),
     );
     let search = bottom_nav_item(
         Route::Search.to_string(),
-        "Search",
+        prefs.text(Msg::NavSearch),
         "search",
         route.map(|r| r == Route::Search),
     );
     let playlists = bottom_nav_item(
         Route::Playlists.to_string(),
-        "Playlists",
+        prefs.text(Msg::NavPlaylists),
         "list-music",
         route.map(|r| is_playlists(&r)),
     );
     let podcasts = bottom_nav_item(
         Route::Podcasts.to_string(),
-        "Podcasts",
+        prefs.text(Msg::NavPodcasts),
         "mic-vocal",
         route.map(|r| is_podcasts(&r)),
     );
     dom! {
-        <nav class="fixed bottom-0 left-0 right-0 z-(--z-nav) bg-black border-t border-white/10 min-[1025px]:hidden" role="navigation" aria-label="Main navigation">
+        <nav class="fixed bottom-0 left-0 right-0 z-(--z-nav) bg-black border-t border-white/10 min-[1025px]:hidden" role="navigation" aria-label={prefs.text(Msg::MainNavigation)}>
             <div class="flex items-center justify-around" style="height: var(--nav-h);">
                 {collection}
                 {vibe}
@@ -729,12 +943,35 @@ fn bottom_nav(route: Computed<Route>) -> DomNode {
     }
 }
 
-fn drawer(ctx: &Ctx) -> DomNode {
+/// The version beside the logo (upstream `TopBar` version chip): unread news opens the window, otherwise
+/// `/changelog`.
+fn version_chip(prefs: &Prefs, wn: &WhatsNew, open: Rc<dyn Fn()>) -> DomNode {
+    whats_new::chip(prefs, wn, open)
+}
+
+/// The phone menu's "What's new in vX" row above Sign out (upstream `MobileSidebar`): closes the menu first.
+fn whats_new_entry(
+    prefs: &Prefs,
+    wn: &WhatsNew,
+    close_menu: Value<bool>,
+    open: Rc<dyn Fn()>,
+) -> DomNode {
+    whats_new::menu_entry(
+        prefs,
+        wn,
+        Rc::new(move || {
+            close_menu.set(false);
+            open();
+        }),
+    )
+}
+
+fn drawer(ctx: &Ctx, wn: &WhatsNew, open_whats_new: Rc<dyn Fn()>) -> DomNode {
     let scanning = Value::new(false);
     let admin = admin_session(ctx);
     ctx.menu_open
         .to_computed()
-        .render_value(bind!(ctx, scanning, admin, |open: bool| {
+        .render_value(bind!(ctx, scanning, admin, wn, open_whats_new, |open: bool| {
             if !open {
                 return dom! { <span /> };
             }
@@ -756,6 +993,18 @@ fn drawer(ctx: &Ctx) -> DomNode {
                 "flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-[var(--text-secondary)] hover:text-white hover:bg-white/5"
             };
             let radio_current = Value::new(on_radio.then(|| "page".to_owned())).to_computed();
+            let soulseek_link = admin.render_value(bind!(ctx, close, |admin: bool| {
+                if !admin {
+                    return dom! { <span class="hidden" /> };
+                }
+                dom! {
+                    <a class="flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-[var(--text-secondary)] hover:text-white hover:bg-white/5"
+                        href={Route::Soulseek.to_string()} on_click={close.clone()}>
+                        {icon("download", "w-5 h-5")}
+                        <span class="text-sm font-medium">{ctx.prefs.text(Msg::NavSoulseek)}</span>
+                    </a>
+                }
+            }));
             dom! {
                 <div class="min-[1025px]:hidden">
                     <div class="fixed inset-0 bg-black/60 z-(--z-drawer-backdrop) transition-opacity duration-200" on_click={close.clone()}></div>
@@ -766,40 +1015,176 @@ fn drawer(ctx: &Ctx) -> DomNode {
                                 <span class="text-lg font-bold text-white tracking-tight">{PRODUCT_NAME}</span>
                             </a>
                             <button class="w-9 h-9 flex items-center justify-center text-[var(--text-muted)] hover:text-white transition-colors duration-200 rounded-full hover:bg-white/10"
-                                aria-label="Close menu" on_click={close.clone()}>
+                                aria-label={ctx.prefs.text(Msg::CloseMenu)} on_click={close.clone()}>
                                 {icon("x", "w-5 h-5")}
                             </button>
                         </div>
-                        <nav class="flex-1 overflow-y-auto py-4" role="navigation" aria-label="Mobile menu">
+                        <nav class="flex-1 overflow-y-auto py-4" role="navigation" aria-label={ctx.prefs.text(Msg::MobileMenu)}>
                             <div class="px-3 mb-6">
-                                <div class="text-xs font-semibold text-[var(--text-muted)] px-3 mb-2">"Quick Links"</div>
+                                <div class="text-xs font-semibold text-[var(--text-muted)] px-3 mb-2">{ctx.prefs.text(Msg::QuickLinks)}</div>
                                 <a class={radio_class} href={Route::Radio.to_string()} aria-current={radio_current} on_click={close.clone()}>
                                     {icon("radio", "w-5 h-5")}
-                                    <span class="text-sm font-medium">"Radio"</span>
+                                    <span class="text-sm font-medium">{ctx.prefs.text(Msg::NavRadio)}</span>
+                                </a>
+                                {soulseek_link}
+                                <a class="flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-[var(--text-secondary)] hover:text-white hover:bg-white/5"
+                                    href={Route::Stats.to_string()} on_click={close.clone()}>
+                                    <span class="text-sm font-medium">{ctx.prefs.text(Msg::NavStats)}</span>
                                 </a>
                             </div>
                             <div class="px-3">
-                                <div class="text-xs font-semibold text-[var(--text-muted)] px-3 mb-2">"Actions"</div>
+                                <div class="text-xs font-semibold text-[var(--text-muted)] px-3 mb-2">{ctx.prefs.text(Msg::DrawerActions)}</div>
                                 <button class="w-full flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-left text-[var(--text-secondary)] hover:text-white hover:bg-white/5 disabled:opacity-50" on_click={scan} disabled={flag(admin.map(|allowed| !allowed))}>
                                     {icon("refresh-cw", "w-5 h-5")}
-                                    <span class="text-sm font-medium">"Sync Library"</span>
+                                    <span class="text-sm font-medium">{ctx.prefs.text(Msg::SyncLibraryAction)}</span>
                                 </button>
                                 <a class="flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-[var(--text-secondary)] hover:text-white hover:bg-white/5" href={Route::Settings.to_string()} on_click={close}>
                                     {icon("settings", "w-5 h-5")}
-                                    <span class="text-sm font-medium">"Settings"</span>
+                                    <span class="text-sm font-medium">{ctx.prefs.text(Msg::SettingsTitle)}</span>
                                 </a>
                             </div>
                         </nav>
                         <div class="border-t border-white/[0.06] p-3">
+                            {whats_new_entry(&ctx.prefs, &wn, ctx.menu_open.clone(), open_whats_new.clone())}
                             <button class="w-full flex items-center gap-3 px-3 py-3 rounded-lg text-danger-light hover:brightness-125 hover:bg-danger/10 transition-colors duration-200" on_click={sign_out}>
                                 {icon("power", "w-5 h-5")}
-                                <span class="text-sm font-medium">"Logout"</span>
+                                <span class="text-sm font-medium">{ctx.prefs.text(Msg::Logout)}</span>
                             </button>
                         </div>
                     </div>
                 </div>
             }
         }))
+}
+
+#[cfg(test)]
+mod nav_tests {
+    use super::{home_link_class, is_collection};
+    use crate::route::Route;
+
+    const ID: &str = "00000000-0000-0000-0000-000000000001";
+
+    /// Upstream `NAV.home.match` is `["/"]` and `isCurrentNav` never treats `/` as a prefix.
+    #[test]
+    fn the_home_button_is_lit_only_on_home() {
+        for compact in [false, true] {
+            assert!(home_link_class(&Route::Home, compact).contains("bg-white text-black"));
+            for other in [
+                Route::Artists,
+                Route::Album { id: ID.into() },
+                Route::Mix { id: "m".into() },
+                Route::Search,
+                Route::Changelog,
+            ] {
+                let class = home_link_class(&other, compact);
+                assert!(!class.contains("bg-white"), "{other} {class}");
+                assert!(class.contains("bg-[var(--bg-primary)]"), "{other} {class}");
+            }
+        }
+    }
+
+    /// Upstream `NAV.collection.match`: `/collection`, `/library`, `/album`, `/artist`, `/mix` and pages beneath
+    /// them, never `/`.
+    #[test]
+    fn collection_is_lit_on_its_pages_and_not_on_home() {
+        assert!(!is_collection(&Route::Home));
+        for route in [
+            Route::Artists,
+            Route::Albums { artist: None },
+            Route::Tracks { album: None },
+            Route::Album { id: ID.into() },
+            Route::Artist { id: ID.into() },
+            Route::Mix { id: "m".into() },
+        ] {
+            assert!(is_collection(&route), "{route}");
+        }
+        for route in [
+            Route::Search,
+            Route::Radio,
+            Route::Changelog,
+            Route::Playlists,
+        ] {
+            assert!(!is_collection(&route), "{route}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod whats_new_tests {
+    use std::rc::Rc;
+
+    use vertigo::dev::inspect::{DomDebugFragment, log_start};
+
+    use crate::auth::MemoryStorage;
+    use crate::i18n::Locale;
+    use crate::prefs::Prefs;
+    use crate::whats_new::WhatsNew;
+
+    fn link(f: &DomDebugFragment) -> Vec<(String, Option<String>)> {
+        f.map
+            .values()
+            .filter(|n| n.name.as_str() == "a")
+            .map(|n| {
+                (
+                    n.attrs.get(&"href".into()).cloned().unwrap_or_default(),
+                    n.attrs.get(&"aria-label".into()).cloned(),
+                )
+            })
+            .collect()
+    }
+
+    fn texts(f: &DomDebugFragment) -> Vec<String> {
+        f.map.values().filter_map(|n| n.text.clone()).collect()
+    }
+
+    fn buttons(f: &DomDebugFragment, testid: &str) -> usize {
+        f.map
+            .values()
+            .filter(|n| {
+                n.name.as_str() == "button"
+                    && n.attrs
+                        .get(&"data-testid".into())
+                        .is_some_and(|v| v == testid)
+            })
+            .count()
+    }
+
+    /// Upstream's chip is a button: unread news opens the window, otherwise it goes to /changelog.
+    #[test]
+    fn the_version_chip_asks_whats_new_instead_of_linking() {
+        let prefs = Prefs::new(Rc::new(MemoryStorage::default()), None);
+        log_start();
+        let node = super::version_chip(&prefs, &WhatsNew::default(), Rc::new(|| {}));
+        let f = DomDebugFragment::from_log();
+        drop(node);
+        let version = env!("CARGO_PKG_VERSION");
+        assert!(link(&f).is_empty(), "{:?}", link(&f));
+        assert_eq!(buttons(&f, "version-chip"), 1);
+        assert!(texts(&f).contains(&format!("v{version}")));
+    }
+
+    #[test]
+    fn the_phone_menu_entry_asks_whats_new_instead_of_linking() {
+        let prefs = Prefs::new(Rc::new(MemoryStorage::default()), None);
+        prefs.set_locale(Locale::Pl);
+        log_start();
+        let node = super::whats_new_entry(
+            &prefs,
+            &WhatsNew::default(),
+            vertigo::Value::new(true),
+            Rc::new(|| {}),
+        );
+        let f = DomDebugFragment::from_log();
+        drop(node);
+        let version = env!("CARGO_PKG_VERSION");
+        assert!(link(&f).is_empty(), "{:?}", link(&f));
+        assert_eq!(buttons(&f, "drawer-whats-new"), 1);
+        assert!(
+            texts(&f).contains(&format!("Co nowego w v{version}")),
+            "{:?}",
+            texts(&f)
+        );
+    }
 }
 
 #[cfg(test)]
@@ -815,5 +1200,96 @@ mod profile_tests {
         let siblings = super::siblings(&data);
         assert_eq!(siblings.len(), 1);
         assert_eq!(siblings[0].name, "Main");
+    }
+}
+
+#[cfg(test)]
+mod side_panel_tests {
+    use std::rc::Rc;
+
+    use vertigo::dev::inspect::{DomDebugFragment, DomDebugNode, log_start};
+    use vertigo::{DomElement, Value};
+
+    use crate::api::client::ApiClient;
+    use crate::auth::{MemoryStorage, Session};
+    use crate::player::Player;
+    use crate::prefs::Prefs;
+    use crate::ui::{Ctx, Refine};
+
+    fn ctx() -> Ctx {
+        let session = Session::new(Rc::new(MemoryStorage::default()));
+        let client = ApiClient::new(session.token(), || {});
+        let player = Player::new(client.clone(), session.clone());
+        Ctx {
+            client,
+            session,
+            router: vertigo::router::Router::new_history_router(),
+            player,
+            refresh: Value::new(0),
+            playlists_rev: Value::new(0),
+            profiles_rev: Value::new(0),
+            query: Value::new(String::new()),
+            refine: Value::new(Refine::default()),
+            refine_open: Value::new(false),
+            menu_open: Value::new(false),
+            toast: Value::new(None),
+            vibe: Default::default(),
+            home: Default::default(),
+            moods: Default::default(),
+            prefs: Prefs::new(Rc::new(MemoryStorage::default()), None),
+        }
+    }
+
+    fn draw(open: bool) -> DomDebugFragment {
+        let ctx = ctx();
+        log_start();
+        let node = DomElement::new("div").child(super::side_panel(
+            &ctx,
+            Value::new(open),
+            Value::new(false),
+        ));
+        let f = DomDebugFragment::from_log();
+        drop(node);
+        f
+    }
+
+    fn by_id<'a>(f: &'a DomDebugFragment, id: &str) -> &'a DomDebugNode {
+        f.map
+            .values()
+            .find(|n| n.attrs.get(&"id".into()).is_some_and(|v| v == id))
+            .unwrap_or_else(|| panic!("no #{id}"))
+    }
+
+    fn attr(n: &DomDebugNode, name: &'static str) -> String {
+        n.attrs.get(&name.into()).cloned().unwrap_or_default()
+    }
+
+    /// Upstream `UnifiedPanel`: the collapsed box is only as wide as its handle and clips what it holds, so the
+    /// hidden queue never hangs past the screen (where scrolling it into view slides the page and covers the
+    /// rows with the strip).
+    #[test]
+    fn the_collapsed_panel_clips_its_content_to_the_strip() {
+        let f = draw(false);
+        let panel = by_id(&f, "activity-panel");
+        assert!(attr(panel, "class").contains("overflow-hidden"));
+        let style = attr(panel, "style");
+        assert!(style.contains("width: 48px"), "{style}");
+        assert!(!style.contains("translateX"), "{style}");
+        let body = by_id(&f, "activity-panel-body");
+        assert!(attr(body, "style").contains("width: 380px"));
+        assert_eq!(attr(body, "inert"), "true");
+    }
+
+    /// Open, the handle steps aside (upstream hides it) so it never covers the queue rows' left edge.
+    #[test]
+    fn the_open_panel_handle_does_not_cover_the_rows() {
+        let f = draw(true);
+        let panel = by_id(&f, "activity-panel");
+        assert!(attr(panel, "style").contains("width: 380px"));
+        let handle = by_id(&f, "activity-panel-handle");
+        assert!(attr(handle, "class").contains("pointer-events-none"));
+        assert_eq!(attr(handle, "tabindex"), "-1");
+        assert_eq!(attr(handle, "aria-hidden"), "true");
+        assert!(attr(by_id(&f, "activity-panel-body"), "inert").is_empty());
     }
 }

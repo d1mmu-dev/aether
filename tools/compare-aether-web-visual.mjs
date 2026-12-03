@@ -304,7 +304,7 @@ async function main() {
   const QUERY = 'blues'; // matches a track of the seeded library on both frontends
 
   // Each page: how to reach it on each side, plus an optional `act` run after load (identical user action).
-  const typeWeb = `(async()=>{const i=document.querySelector('input');i.focus();i.value=${JSON.stringify(QUERY)};i.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,1500))})()`;
+  const typeWeb = `(async()=>{const i=document.querySelector('header input[type=text]');i.focus();i.value=${JSON.stringify(QUERY)};i.dispatchEvent(new Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,1500))})()`;
   const typeLegacy = `(async()=>{await new Promise(r=>setTimeout(r,1500))})()`;
   // The same user action on both sides: press the first row's Play button, let it load, pause at 0:00.
   const playFirst = `(async()=>{const b=document.querySelector('main button[aria-label=Play]');if(b)b.click();await new Promise(r=>setTimeout(r,2000));const a=document.querySelector('audio');if(a){a.pause();a.currentTime=0}await new Promise(r=>setTimeout(r,500))})()`;
@@ -320,19 +320,23 @@ async function main() {
     { name: 'playlists', legacy: '/playlists', web: '/playlists', auth: true },
     { name: 'playlist', legacy: `/playlist/${pl.id}`, web: `/playlists/${pl.id}`, auth: true },
     { name: 'settings', legacy: '/settings', web: '/settings', auth: true },
-    // M5b: Home root (aether-web: artists collection under the Made For You row, owner 2026-11-22; upstream: the full
-    // Home page), so the whole page differs by decision and the row itself is compared as `home:made-for-you`.
+    // M10: the Home page; upstream also lists sections aether has no backend for yet (popular artists, featured
+    // playlists, podcasts, audiobooks), so the Made For You row is also compared alone as `home:made-for-you`.
     { name: 'home', legacy: '/', web: '/', auth: true,
-      crop: { name: 'made-for-you', legacy: 'section[data-tv-section="made-for-you"]', web: 'section[data-testid="made-for-you"]' } },
+      crop: { name: 'made-for-you', legacy: 'section[data-tv-section="made-for-you"]', web: 'section[data-testid="home-made-for-you"]' } },
     // The page body without the app shell (rail/sidebar widths differ until M10), cut at the viewport's bottom.
     ...(mixId ? [{ name: 'mix', legacy: `/mix/${encodeURIComponent(mixId)}`, web: `/mix?id=${encodeURIComponent(mixId)}`, auth: true,
       crop: { name: 'body', legacy: 'div.min-h-screen:has(> div.page-shell h1)', web: '[data-testid="mix-page"]' } }] : []),
     // The first station section (the gaps between sections are D-282's accepted `.section-stack` spacing).
     { name: 'radio', legacy: '/radio', web: '/radio', auth: true,
       crop: { name: 'quick-start', legacy: 'div.min-h-screen section', web: '[data-testid="radio-page"] section' } },
+    { name: 'album', legacy: `/album/${album.id}`, web: `/album?id=${album.id}`, auth: true },
+    { name: 'artist', legacy: `/artist/${album.artistId ?? album.artist?.id}`, web: `/artist?id=${album.artistId ?? album.artist?.id}`, auth: true },
+    { name: 'stats', legacy: '/stats', web: '/stats', auth: true },
+    { name: 'podcasts', legacy: '/podcasts', web: '/podcasts', auth: true },
+    { name: 'vibe', legacy: '/vibe', web: '/vibe', auth: true },
     { name: 'player', legacy: '/collection?tab=tracks', web: '/collection/tracks', auth: true, actWeb: playFirst, actLegacy: playFirst, note: 'player bar with a track loaded' },
   ].filter((p) => !ONLY || ONLY.includes(p.name));
-  void album;
 
   const rows = [];
   for (const [w, h] of VIEWPORTS) {

@@ -12,13 +12,16 @@ use vertigo::{Computed, DomNode, Reactive, Value, bind, dom, get_driver};
 
 use crate::api::client::ApiClient;
 use crate::auth::{BrowserStorage, Session, effective_route};
-use crate::brand::{DOCUMENT_TITLE, THEME_COLOR};
+use crate::brand::{DOCUMENT_TITLE, favicon_href};
 use crate::pages;
 use crate::player::Player;
+use crate::prefs::Prefs;
 use crate::route::Route;
 use crate::shell;
 use crate::style::stylesheet;
 use crate::ui::{Ctx, Refine};
+
+const REGISTER_WORKER: &str = "if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(function () {}); }";
 
 pub fn render() -> DomNode {
     let session = Session::new(Rc::new(BrowserStorage));
@@ -29,7 +32,8 @@ pub fn render() -> DomNode {
         bind!(session, || {
             session.clear();
         }),
-    );
+    )
+    .with_media(session.clone());
     let player = Player::new(client.clone(), session.clone());
     let ctx = Ctx {
         client,
@@ -45,7 +49,64 @@ pub fn render() -> DomNode {
         menu_open: Value::new(false),
         toast: Value::new(None),
         vibe: Default::default(),
+        home: Default::default(),
+        moods: Default::default(),
+        prefs: Prefs::new(Rc::new(BrowserStorage), Prefs::browser_tag()),
     };
+
+    // Upstream `ServiceWorkerRegistration`: the worker caches cover art and shows the offline page. Browsers
+    // without one, or an insecure origin, simply go on without it.
+    if get_driver().is_browser() {
+        vertigo::js! { window.eval(REGISTER_WORKER) };
+    }
+
+    // Media URLs carry a stream token (D-389): every request makes sure of it, and this keeps it
+    // renewed while the page sits idle (playing, say).
+    if get_driver().is_browser() {
+        get_driver().spawn(bind!(session, async move {
+            loop {
+                session.ensure_media().await;
+                get_driver().sleep(60_000).await;
+            }
+        }));
+    }
+
+    // Profile interface preferences follow the session (D-287): each token change starts a new
+    // preference generation (dropping the previous profile's look at once) and loads the new profile's
+    // settings. The client fences answers of an old token; `apply_profile` fences the generation too.
+    if get_driver().is_browser() {
+        let follow = session
+            .token()
+            .subscribe(bind!(ctx, |token: Option<String>| {
+                // Writes are not allowed inside a subscription: defer them.
+                get_driver().spawn(bind!(ctx, async move {
+                    let generation = ctx.prefs.begin_session(token.is_some());
+                    if token.is_none() {
+                        return;
+                    }
+                    match ctx
+                        .client
+                        .get::<aether_api_types::settings::UserSettings>("/api/settings")
+                        .await
+                    {
+                        Ok(s) => {
+                            ctx.prefs.apply_profile(
+                                generation,
+                                s.ui_locale.as_deref(),
+                                s.ui_theme.as_deref(),
+                            );
+                        }
+                        // A failed read keeps the device/browser fallback and unlocks the selectors;
+                        // a 401 already signs out.
+                        Err(_) => {
+                            ctx.prefs.load_failed(generation);
+                        }
+                    }
+                }));
+            }));
+        // The root lives as long as the page; keep its subscription for that long.
+        std::mem::forget(follow);
+    }
 
     // (requested, effective). On the server there is no session: the requested route is rendered.
     let routes: Computed<(Route, Route)> = {
@@ -61,8 +122,12 @@ pub fn render() -> DomNode {
         })
     };
     // The shell is rebuilt only when switching between a bare page and an app page, not on every navigation.
-    let bare: Computed<bool> = routes
-        .map(|(_, effective)| matches!(effective, Route::Login | Route::Setup | Route::Profiles));
+    let bare: Computed<bool> = routes.map(|(_, effective)| {
+        matches!(
+            effective,
+            Route::Login | Route::Setup | Route::Onboarding | Route::Sync | Route::Profiles
+        )
+    });
 
     // (redirect, page): a page is rebuilt only when it changes, not when only its own state in the
     // URL does (`/vibe` <-> `/vibe?track=`, see `Route::page`).
@@ -78,8 +143,10 @@ pub fn render() -> DomNode {
             match page {
                 Route::Login => pages::login::render(&ctx),
                 Route::Setup => pages::onboarding::render(&ctx),
+                Route::Onboarding => pages::onboarding::integrations(&ctx),
+                Route::Sync => pages::sync::render(&ctx),
                 Route::Profiles => pages::profiles::render(&ctx),
-                Route::Home => pages::mixes::home(&ctx),
+                Route::Home => pages::home::render(&ctx),
                 Route::Artists => pages::artists::render(&ctx),
                 Route::Albums { artist } => pages::albums::render(&ctx, artist),
                 Route::Tracks { album } => pages::tracks::render(&ctx, album),
@@ -93,8 +160,14 @@ pub fn render() -> DomNode {
                 Route::PodcastCategory { id } => pages::podcasts::category(&ctx, id),
                 Route::Vibe { .. } => pages::vibe::render(&ctx),
                 Route::Radio => pages::radio::render(&ctx),
+                Route::Stats => pages::stats::render(&ctx),
+                Route::Soulseek => pages::soulseek::render(&ctx),
+                Route::Identification { .. } => pages::identification::render(&ctx),
                 Route::Mix { id } => pages::mixes::mix_page(&ctx, id),
-                Route::NotFound => pages::not_found(),
+                Route::Album { id } => pages::album::render(&ctx, id),
+                Route::Artist { id } => pages::artist::render(&ctx, id),
+                Route::Changelog => pages::changelog::render(&ctx.prefs, &ctx.client),
+                Route::NotFound => pages::not_found(&ctx.prefs),
             }
         }))
     });
@@ -108,13 +181,28 @@ pub fn render() -> DomNode {
         }
     }));
 
+    let lang = ctx.prefs.locale.to_computed().map(|l| l.id().to_owned());
+    let data_theme = ctx.prefs.theme.to_computed().map(|t| t.id().to_owned());
+    // The browser chrome follows the selected theme's page ground.
+    let theme_color = ctx
+        .prefs
+        .theme
+        .to_computed()
+        .map(|t| t.swatch().0.to_owned());
     dom! {
-        <html lang="en">
+        <html lang={lang} data-theme={data_theme}>
             <head>
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-                <meta name="theme-color" content={THEME_COLOR} />
+                <meta name="theme-color" content={theme_color} />
                 <title>{DOCUMENT_TITLE}</title>
+                <link rel="icon" type="image/svg+xml" href={favicon_href()} />
+                // Upstream `metadata`: the installable app (manifest, iOS home-screen icon and standalone mode).
+                <link rel="manifest" href="/manifest.webmanifest" />
+                <link rel="apple-touch-icon" sizes="180x180" href="/assets/images/apple-touch-icon.png" />
+                <meta name="apple-mobile-web-app-capable" content="yes" />
+                <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+                <meta name="apple-mobile-web-app-title" content={DOCUMENT_TITLE} />
                 <style>{stylesheet()}</style>
             </head>
             <body class="antialiased">

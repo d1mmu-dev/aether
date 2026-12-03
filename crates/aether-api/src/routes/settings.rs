@@ -3,7 +3,8 @@
 //! `POST /settings/cleanup-stale-jobs` is not ported (no job-queue maintenance yet).
 
 use aether_core::profile::AccountId;
-use aether_db::user_settings::{self, Patch, UserSettings};
+use aether_db::user_settings::{self, Patch, UI_LOCALES, UI_THEMES, UserSettings};
+use aether_podcast::country::Country;
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -22,7 +23,9 @@ pub fn routes() -> Router<AppState> {
 /// `userId` is the account (D-242), whichever of its profiles the settings belong to.
 /// `userId` stays the account (upstream's key); `profileId` names the profile whose settings
 /// they are (D-242).
-fn settings_json(s: &UserSettings, account: AccountId) -> Value {
+/// `podcastChartCountry` is the profile's own choice (`null`: none); `podcastChartCountryDefault`
+/// is the server-wide country that applies without one (D-319).
+fn settings_json(s: &UserSettings, account: AccountId, chart_default: Country) -> Value {
     json!({
         "userId": account,
         "profileId": s.profile_id,
@@ -32,6 +35,10 @@ fn settings_json(s: &UserSettings, account: AccountId) -> Value {
         "maxCacheSizeMb": s.max_cache_size_mb,
         "shareLiveListening": s.share_live_listening,
         "podcastAiContent": s.podcast_ai_filter,
+        "uiLocale": s.ui_locale,
+        "uiTheme": s.ui_theme,
+        "podcastChartCountry": s.podcast_chart_country,
+        "podcastChartCountryDefault": chart_default.as_str(),
         "hasListenbrainzToken": false,
         "liveSharingAvailable": false,
     })
@@ -39,7 +46,8 @@ fn settings_json(s: &UserSettings, account: AccountId) -> Value {
 
 async fn read(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>, ApiError> {
     let s = user_settings::get(&state.pool, user.profile).await?;
-    Ok(Json(settings_json(&s, user.account)))
+    let chart_default = state.podcast_catalog.chart_country().await;
+    Ok(Json(settings_json(&s, user.account, chart_default)))
 }
 
 fn issue(path: &str, message: &str) -> Value {
@@ -108,6 +116,36 @@ fn parse(body: &Value) -> Result<Patch, Vec<Value>> {
             "podcastAiContent must be hide or show",
         )),
     }
+    // aether-only (D-287): interface language and theme of this profile; `null` clears the choice.
+    for (key, allowed, slot) in [
+        ("uiLocale", &UI_LOCALES[..], &mut patch.ui_locale),
+        ("uiTheme", &UI_THEMES[..], &mut patch.ui_theme),
+    ] {
+        match obj.get(key) {
+            None => {}
+            Some(Value::Null) => *slot = Some(None),
+            Some(Value::String(v)) if allowed.contains(&v.as_str()) => {
+                *slot = Some(Some(v.clone()))
+            }
+            Some(_) => issues.push(issue(
+                key,
+                &format!("{key} must be null or one of: {}", allowed.join(", ")),
+            )),
+        }
+    }
+    // aether-only (D-319): this profile's podcast chart country, trimmed and lowercased; `null`
+    // returns the profile to the server-wide one.
+    match obj.get("podcastChartCountry") {
+        None => {}
+        Some(Value::Null) => patch.podcast_chart_country = Some(None),
+        Some(v) => match v.as_str().and_then(Country::parse) {
+            Some(country) => patch.podcast_chart_country = Some(Some(country.to_string())),
+            None => issues.push(issue(
+                "podcastChartCountry",
+                "podcastChartCountry must be null or a two-letter country code",
+            )),
+        },
+    }
     // `listenbrainzToken` is accepted (string or null) and ignored (D-103); anything else is
     // still a type error, as upstream.
     match obj.get("listenbrainzToken") {
@@ -137,5 +175,6 @@ async fn save(
         details,
     })?;
     let s = user_settings::upsert(&state.pool, user.profile, patch).await?;
-    Ok(Json(settings_json(&s, user.account)))
+    let chart_default = state.podcast_catalog.chart_country().await;
+    Ok(Json(settings_json(&s, user.account, chart_default)))
 }

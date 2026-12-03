@@ -2,6 +2,7 @@
 
 pub mod cache;
 pub mod catalog;
+pub mod country;
 pub mod ctx;
 pub mod feed;
 pub mod preview;

@@ -3,6 +3,9 @@
  * runs at aether-web build time. */
 @import "tailwindcss" source(none);
 @source "../src";
+/* Owner rule: text is shown as authored. Serde attributes and comments name the lower-casing utility; never emit it
+ * (brace expansion keeps the word itself out of this file, see src/original_case.rs). */
+@source not inline("{lower,}case");
 
 /* Phones, and any screen too short for a header row above the content. */
 @custom-variant compact {
@@ -17,6 +20,10 @@
 /* Up to and INCLUDING 1024px: the legacy bottom-nav chrome (`useIsMobile || useIsTablet`). Tailwind's own
  * `max-[1024px]` compiles to `not all and (min-width:1024px)`, which is false at exactly 1024px. */
 @custom-variant tablet (@media (max-width: 1024px));
+
+/* A device whose pointer can hover (upstream `can-hover`): row actions show on hover or focus there, and stay
+ * visible on touch screens. */
+@custom-variant can-hover (@media (hover: hover));
 
 /* Screens where every row of height counts, such as a phone browser with its toolbars showing. */
 @custom-variant short (@media (max-height: 720px));
@@ -81,6 +88,12 @@
     --animate-slide-in: slide-in 280ms cubic-bezier(0.25, 1, 0.5, 1) both;
     --animate-sweep: sweep 1600ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
     --animate-aether-drift: aether-drift 16s linear infinite;
+
+    /* /sync: an indeterminate stripe crossing the bar (the server gives no percentage). */
+    @keyframes sync-stripe {
+        0% { left: -33%; }
+        100% { left: 100%; }
+    }
 
     @keyframes rise {
         from { opacity: 0; transform: translateY(8px); }
@@ -162,9 +175,9 @@
 
 /* ── Type roles ───────────────────────────────────────────────────────────
  * Six roles cover every piece of text; size, weight and colour carry the
- * hierarchy. Nothing is capitalised: the body sets every page lowercase. Monospace
- * is only for machine strings (codes, tokens, URLs); aligned digits use tabular
- * figures instead. */
+ * hierarchy. Text is shown as written: names keep their tagged case and the
+ * interface its catalogue's. Monospace is only for machine strings (codes,
+ * tokens, URLs); aligned digits use tabular figures instead. */
 @layer components {
     /* The short status kicker above a page title. */
     .t-eyebrow {
@@ -205,10 +218,8 @@
         font-weight: 500;
     }
 
-    /* Machine strings only. <code> gets this for free, below. They keep their
-     * case, since a key or code has to be read exactly. */
+    /* Machine strings only. */
     .t-data {
-        text-transform: none;
         font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
             "Liberation Mono", monospace;
         font-size: 0.75rem;
@@ -378,19 +389,6 @@ body {
     font-family: "Montserrat", -apple-system, BlinkMacSystemFont,
         "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
     min-height: 100vh;
-    /* Every page is lowercase, as in Aether v2. Display only: typed, copied and
-     * submitted text keeps its case. */
-    text-transform: lowercase;
-}
-
-/* Browsers set form controls to text-transform: none; these follow the page. */
-button, input, textarea, select, optgroup, option {
-    text-transform: inherit;
-}
-
-/* Keys, codes and addresses are read exactly, so they keep their case. */
-code, pre, .font-mono {
-    text-transform: none;
 }
 
 /* Keyboard focus ring -- restores visibility removed by Tailwind outline-none.

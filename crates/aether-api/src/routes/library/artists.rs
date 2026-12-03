@@ -18,7 +18,10 @@ use crate::state::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/library/artists", get(list))
-        .route("/library/artists/{id}", get(detail))
+        .route(
+            "/library/artists/{id}",
+            get(detail).delete(super::delete::artist),
+        )
         .route("/library/recently-added", get(recently_added))
 }
 

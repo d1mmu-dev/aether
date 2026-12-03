@@ -167,26 +167,22 @@ fn decode(e: serde_json::Error) -> sqlx::Error {
     sqlx::Error::Decode(Box::new(e))
 }
 
-/// Another album row whose artist's `name_key` is `keys.artist_key`, with `keys.title_key` and
-/// the same `COALESCE(year, -1)`. `year` is the applied year; `None` means the album keeps its
-/// own year (the §19.6 "leave alone" rule), which is then compared.
+/// Another album row whose artist's `name_key` is `keys.artist_key`, with `keys.title_key`. The
+/// year is not part of an album's identity (owner decision 2026-11-26, as upstream's
+/// `artistId_identityKey`): another year of the same artist and title collides too.
 pub async fn find_collision(
     conn: &mut PgConnection,
     album: Uuid,
     keys: &IdentityKeys,
-    year: Option<i32>,
 ) -> sqlx::Result<Option<ConflictAlbum>> {
     let row = sqlx::query!(
         "SELECT al.id, ar.name, al.title, al.year
          FROM albums al JOIN artists ar ON ar.id = al.artist_id
          WHERE ar.name_key = $2 AND al.title_key = $3 AND al.id <> $1
-           AND COALESCE(al.year, -1)
-               = COALESCE($4, (SELECT b.year FROM albums b WHERE b.id = $1), -1)
          ORDER BY al.id LIMIT 1",
         album,
         keys.artist_key,
-        keys.title_key,
-        year
+        keys.title_key
     )
     .fetch_optional(&mut *conn)
     .await?;
@@ -198,24 +194,21 @@ pub async fn find_collision(
     }))
 }
 
-/// Another album of `artist` with this title key and year.
+/// Another album of `artist` with this title key, whatever its year.
 async fn collision_on_artist(
     conn: &mut PgConnection,
     album: Uuid,
     artist: Uuid,
     title_key: &str,
-    year: Option<i32>,
 ) -> sqlx::Result<Option<ConflictAlbum>> {
     let row = sqlx::query!(
         "SELECT al.id, ar.name, al.title, al.year
          FROM albums al JOIN artists ar ON ar.id = al.artist_id
          WHERE al.artist_id = $2 AND al.title_key = $3 AND al.id <> $1
-           AND COALESCE(al.year, -1) = COALESCE($4, -1)
          ORDER BY al.id LIMIT 1",
         album,
         artist,
-        title_key,
-        year
+        title_key
     )
     .fetch_optional(&mut *conn)
     .await?;
@@ -539,7 +532,7 @@ pub async fn apply_identity(
         ids.extend(artist_by_key(conn, &keys.artist_key).await?);
         lock_artists(conn, &ids).await?;
         // Under the locks: no scan can add an album to these artists any more.
-        if let Some(c) = find_collision(conn, album, keys, applied.album.year).await? {
+        if let Some(c) = find_collision(conn, album, keys).await? {
             return Err(IdentityError::Collision(c));
         }
         plan_for_name(conn, album, current, &keys.artist_key).await?
@@ -822,9 +815,7 @@ pub async fn undo_collision(
     )
     .await?;
     match undo_target(plan, current) {
-        Some(artist) => {
-            collision_on_artist(conn, run.album_id, artist, &before.title_key, before.year).await
-        }
+        Some(artist) => collision_on_artist(conn, run.album_id, artist, &before.title_key).await,
         None => Ok(None),
     }
 }
@@ -874,8 +865,7 @@ pub async fn undo_identity(conn: &mut PgConnection, run: &RunRow) -> Result<(), 
         )
         .await?;
         if let Some(artist) = undo_target(plan, current)
-            && let Some(c) =
-                collision_on_artist(conn, album, artist, &before.title_key, before.year).await?
+            && let Some(c) = collision_on_artist(conn, album, artist, &before.title_key).await?
         {
             return Err(IdentityError::Collision(c));
         }

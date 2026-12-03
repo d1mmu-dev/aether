@@ -1,6 +1,7 @@
 use aether_db::settings::{self, SettingsPatch, SystemSettings};
-use aether_db::settings_kv::{self, Key, KvSettings};
+use aether_db::settings_kv::{self, Key, KeyChange, KvSettings};
 use aether_ident::fanart::{self, TestResult};
+use aether_net::slskd::{SlskdApiKey, SlskdCheck, SlskdUrl};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -22,13 +23,28 @@ pub fn routes() -> Router<AppState> {
         .route("/system-settings", get(show).post(update))
         .route("/system-settings/public-config", get(public_config))
         .route("/system-settings/test-fanart", post(test_fanart))
+        .route("/system-settings/test-soulseek", post(test_soulseek))
 }
 
-/// The key-value state. The frontend's `getPublicConfig()` reads `canAcquire`, which aether
-/// currently answers `false` (the acquisition path is M7 work). `AETHER_PUBLIC_URL`, empty when unset
-/// (D-096).
-async fn public_config(State(state): State<AppState>, _user: AuthUser) -> Json<Value> {
-    Json(json!({ "publicUrl": state.public_url.as_deref().unwrap_or(""), "canAcquire": false }))
+/// `AETHER_PUBLIC_URL` (empty when unset, D-096) and the acquisition capabilities. The general
+/// `canAcquire` (upstream's flag for every acquisition flow) stays false: only Soulseek downloads
+/// exist here. `canAcquireSoulseek` (D-304) is true only for the admin on the main profile while
+/// this process runs the download worker and slskd is enabled with an address (M7 Task 4D).
+async fn public_config(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Value>, ApiError> {
+    let soulseek = if state.slskd_downloads && user.is_admin() {
+        let live = aether_db::settings_kv::slskd_connection(&state.pool, &state.cipher).await?;
+        live.enabled && live.url.is_some()
+    } else {
+        false
+    };
+    Ok(Json(json!({
+        "publicUrl": state.public_url.as_deref().unwrap_or(""),
+        "canAcquire": false,
+        "canAcquireSoulseek": soulseek,
+    })))
 }
 
 fn body(settings: SystemSettings) -> Json<Value> {
@@ -54,10 +70,16 @@ async fn show(State(state): State<AppState>, _admin: AdminUser) -> Result<Json<V
         "autoEnrichMetadata": state.identify.enabled(),
         "autoEnrichMetadataLocked": state.identify.locked(),
         "enrichmentConcurrency": kv.enrichment_concurrency,
+        "audioAnalyzerWorkers": kv.analysis_workers.unwrap_or(aether_ident::DEFAULT_ANALYSIS_WORKERS),
         "autotagAutoApply": kv.autotag_auto_apply.as_str(),
         "podcastChartCountry": kv.podcast_chart_country,
         // Upstream's switch for the daily update check (M5b Task 17, D-270).
         "updateChecksEnabled": updates.enabled,
+        // M7 slskd (D-291): off by default; the key is never returned.
+        "soulseekEnabled": kv.soulseek_enabled,
+        "slskdUrl": kv.slskd_url.as_deref().unwrap_or(""),
+        "slskdApiKey": "",
+        "hasSlskdApiKey": kv.slskd_api_key.is_some(),
     })))
 }
 
@@ -65,6 +87,8 @@ async fn show(State(state): State<AppState>, _admin: AdminUser) -> Result<Json<V
 enum Change {
     Secret(Key, Option<String>),
     Plain(Key, Value),
+    /// The slskd URL (`None`: untouched, `Some(None)`: cleared) and key, saved together.
+    Slskd(Option<Option<String>>, KeyChange),
 }
 
 fn invalid(detail: String) -> ApiError {
@@ -88,6 +112,23 @@ fn secret_change(key: Key, value: &Value) -> Result<Option<Change>, ApiError> {
     }
 }
 
+/// The key half of the slskd pair: `null` clears, blank keeps (not a fresh key), anything else
+/// must pass the same `SlskdApiKey` boundary as the connection check.
+fn slskd_key_change(value: &Value) -> Result<KeyChange, ApiError> {
+    let name = Key::SlskdApiKey.name();
+    match value {
+        Value::Null => Ok(KeyChange::Clear),
+        Value::String(s) if s.trim().is_empty() => Ok(KeyChange::Keep),
+        Value::String(s) if s.trim().chars().count() > MAX_SECRET_CHARS => {
+            Err(invalid(format!("{name} is too long")))
+        }
+        Value::String(s) => SlskdApiKey::new(s)
+            .map(|k| KeyChange::Set(k.expose().to_string()))
+            .ok_or_else(|| invalid(format!("{name} is invalid"))),
+        _ => Err(invalid(format!("{name} must be a string or null"))),
+    }
+}
+
 fn changes(
     fields: &Map<String, Value>,
     locked: bool,
@@ -100,13 +141,28 @@ fn changes(
         );
     }
     let mut out = Vec::new();
+    let (mut slskd_url, mut slskd_key) = (None, KeyChange::Keep);
     for key in Key::ALL {
         let Some(value) = fields.get(key.name()) else {
             continue;
         };
         match key {
             Key::AcoustidApiKey | Key::FanartApiKey => out.extend(secret_change(key, value)?),
-            Key::FanartEnabled | Key::AutoEnrichMetadata => {
+            Key::SlskdApiKey => slskd_key = slskd_key_change(value)?,
+            Key::SlskdUrl => {
+                slskd_url = Some(match value {
+                    Value::Null => None,
+                    Value::String(s) if s.trim().is_empty() => None,
+                    Value::String(s) => Some(
+                        SlskdUrl::parse(s)
+                            .map_err(|e| invalid(e.to_string()))?
+                            .as_str()
+                            .to_string(),
+                    ),
+                    _ => return Err(invalid(format!("{} must be a string or null", key.name()))),
+                })
+            }
+            Key::FanartEnabled | Key::AutoEnrichMetadata | Key::SoulseekEnabled => {
                 if !value.is_boolean() {
                     return Err(invalid(format!("{} must be a boolean", key.name())));
                 }
@@ -117,6 +173,18 @@ fn changes(
                 }
                 out.push(Change::Plain(key, value.clone()));
             }
+            Key::AnalysisWorkers => match value.as_u64() {
+                Some(n)
+                    if (1..=aether_db::settings_kv::MAX_ANALYSIS_WORKERS as u64).contains(&n) =>
+                {
+                    out.push(Change::Plain(key, value.clone()))
+                }
+                _ => {
+                    return Err(invalid(
+                        "audioAnalyzerWorkers must be a whole number from 1 to 20".into(),
+                    ));
+                }
+            },
             Key::EnrichmentConcurrency => match value.as_i64() {
                 Some(1..=5) => out.push(Change::Plain(key, value.clone())),
                 _ => {
@@ -135,16 +203,16 @@ fn changes(
             },
             Key::PodcastChartCountry => {
                 let bad = || invalid(format!("{} must be a two-letter country code", key.name()));
-                let s = value.as_str().ok_or_else(bad)?;
-                let normalized = s.trim().to_lowercase();
-                if normalized.chars().count() != 2
-                    || !normalized.chars().all(|c| c.is_ascii_lowercase())
-                {
-                    return Err(bad());
-                }
-                out.push(Change::Plain(key, Value::String(normalized)));
+                let country = value
+                    .as_str()
+                    .and_then(aether_podcast::country::Country::parse)
+                    .ok_or_else(bad)?;
+                out.push(Change::Plain(key, Value::String(country.to_string())));
             }
         }
+    }
+    if slskd_url.is_some() || slskd_key != KeyChange::Keep {
+        out.push(Change::Slskd(slskd_url, slskd_key));
     }
     Ok((registration_open, out))
 }
@@ -170,6 +238,10 @@ async fn update(
         match change {
             Change::Secret(key, value) => {
                 settings_kv::set_secret(&state.pool, &state.cipher, key, value.as_deref()).await?;
+            }
+            Change::Slskd(url, key) => {
+                let url = url.as_ref().map(Option::as_deref);
+                settings_kv::save_slskd(&state.pool, &state.cipher, url, key).await?;
             }
             Change::Plain(key, value) => {
                 settings_kv::set_plain(&state.pool, key, Some(&value)).await?;
@@ -271,5 +343,89 @@ async fn test_fanart(
             Json(json!({ "error": "Fanart.tv did not answer" })),
         )
             .into_response(),
+    })
+}
+
+/// The fields of a `test-soulseek` body that this slice reads (upstream `systemSettings.ts`
+/// `/test-soulseek`: `mode`, `slskdUrl`, `slskdApiKey`; `username`/`password` are p2p-only).
+#[derive(Default)]
+struct SoulseekProbe {
+    mode: Option<String>,
+    url: Option<String>,
+    key: Option<String>,
+}
+
+/// Parses a `test-soulseek` body. Anything but an object of optional strings is a bare 400
+/// that quotes nothing; blank strings count as absent.
+fn soulseek_probe(body: &[u8]) -> Result<SoulseekProbe, ApiError> {
+    let bad = || ApiError::BadRequest("Invalid request".into());
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(SoulseekProbe::default());
+    }
+    let Ok(Value::Object(fields)) = serde_json::from_slice::<Value>(body) else {
+        return Err(bad());
+    };
+    let text = |name: &str| match fields.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.trim().to_string()).filter(|s| !s.is_empty())),
+        Some(_) => Err(bad()),
+    };
+    Ok(SoulseekProbe {
+        mode: text("mode")?,
+        url: text("slskdUrl")?,
+        key: text(Key::SlskdApiKey.name())?,
+    })
+}
+
+/// `POST /system-settings/test-soulseek`, slskd mode only (M7 first slice, D-291): asks the
+/// body's `slskdUrl`, else the stored one, for `GET /api/v0/application`. The body's key is sent
+/// when given; the stored key only to the stored address. Nothing is saved, the integration
+/// switch is not required, and no URL, key or slskd text is echoed.
+async fn test_soulseek(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let probe = soulseek_probe(&body)?;
+    if probe.mode.as_deref().is_some_and(|m| m != "slskd") {
+        return Err(ApiError::BadRequest(
+            "Only slskd can be tested for now".into(),
+        ));
+    }
+    let kv = state.settings.get().await?;
+    let stored_url = kv
+        .slskd_url
+        .as_deref()
+        .and_then(|u| SlskdUrl::parse(u).ok());
+    let url = match probe.url.as_deref() {
+        Some(raw) => SlskdUrl::parse(raw).map_err(|e| ApiError::BadRequest(e.to_string()))?,
+        None => stored_url
+            .clone()
+            .ok_or_else(|| ApiError::BadRequest("slskd URL is required".into()))?,
+    };
+    let key = match probe.key.as_deref() {
+        Some(raw) => Some(
+            SlskdApiKey::new(raw).ok_or_else(|| ApiError::BadRequest("Invalid request".into()))?,
+        ),
+        None if stored_url.as_ref() == Some(&url) => {
+            kv.slskd_api_key.as_deref().and_then(SlskdApiKey::new)
+        }
+        None => None,
+    };
+    let failed = |message: &'static str| ApiError::BadGateway(message).into_response();
+    Ok(match state.net.check_slskd(&url, key.as_ref()).await {
+        SlskdCheck::Connected => Json(json!({
+            "success": true,
+            "message": "Connected to slskd",
+            "isConnected": true,
+        }))
+        .into_response(),
+        SlskdCheck::NotLoggedIn => failed("slskd is not connected to the Soulseek network"),
+        SlskdCheck::Rejected => failed("slskd rejected the API key"),
+        SlskdCheck::NoAnswer => failed("slskd did not answer"),
+        SlskdCheck::Unexpected => failed("slskd answered unexpectedly"),
+        SlskdCheck::Refused | SlskdCheck::Disabled => {
+            return Err(ApiError::Conflict("Outbound connections are turned off"));
+        }
     })
 }

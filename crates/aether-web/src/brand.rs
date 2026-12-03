@@ -6,14 +6,49 @@
 /// The name shown in the title, header, login and onboarding.
 pub const PRODUCT_NAME: &str = "Aether";
 
-/// The document title (the body is lowercase, the tab title follows it).
+/// The document title: the product name written as the wordmark.
 pub const DOCUMENT_TITLE: &str = "aether";
 
-/// The browser chrome colour (`<meta name="theme-color">`): the Midnight Slate page background.
-pub const THEME_COLOR: &str = "#0D1420";
+/// The footer line under the login and onboarding cards: the year and product name are fixed, only the
+/// tagline follows the language.
+pub fn footer(locale: crate::i18n::Locale) -> String {
+    format!(
+        "© 2026 {PRODUCT_NAME}. {}",
+        crate::i18n::Msg::FooterTagline.text(locale)
+    )
+}
 
-/// The footer line under the login and onboarding cards.
-pub const FOOTER: &str = "© 2026 Aether. Your music, your way.";
+/// The tab icon: the Aether "A" with its orbital ring on Midnight Slate.
+pub const FAVICON_SVG: &str = include_str!("../assets/favicon.svg");
+
+/// The favicon as a percent-encoded `data:` URI (allowed by the CSP `img-src data:`),
+/// so the SSR head carries the icon without an extra request.
+pub fn favicon_href() -> String {
+    let mut href = String::from("data:image/svg+xml,");
+    for byte in FAVICON_SVG.trim_end().bytes() {
+        match byte {
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'.'
+            | b'_'
+            | b'~'
+            | b'/'
+            | b':'
+            | b'='
+            | b','
+            | b';'
+            | b'('
+            | b')'
+            | b'!'
+            | b'*'
+            | b'\'' => href.push(byte as char),
+            _ => href.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    href
+}
 
 #[cfg(test)]
 mod tests {
@@ -26,6 +61,16 @@ mod tests {
         ("pages/login.rs", include_str!("pages/login.rs")),
         ("pages/onboarding.rs", include_str!("pages/onboarding.rs")),
     ];
+
+    /// `<meta name="theme-color">` follows the selected theme instead of a fixed Midnight Slate value.
+    #[test]
+    fn browser_chrome_colour_follows_the_theme() {
+        let app = include_str!("app.rs");
+        assert!(app.contains(r#"<meta name="theme-color" content={theme_color} />"#));
+        // Compared without whitespace so rustfmt's line breaks do not matter.
+        let compact: String = app.chars().filter(|c| !c.is_whitespace()).collect();
+        assert!(compact.contains("ctx.prefs.theme.to_computed().map(|t|t.swatch().0"));
+    }
 
     #[test]
     fn branded_views_show_no_legacy_product_name() {
@@ -50,13 +95,18 @@ mod tests {
             assert!(
                 src.contains("PRODUCT_NAME")
                     || src.contains("DOCUMENT_TITLE")
-                    || src.contains("FOOTER"),
+                    || src.contains("brand::footer"),
                 "{file} does not use the brand constants"
             );
         }
         assert_eq!(PRODUCT_NAME, "Aether");
         assert_eq!(DOCUMENT_TITLE, PRODUCT_NAME.to_lowercase());
-        assert!(FOOTER.contains(PRODUCT_NAME));
+        use crate::i18n::Locale;
+        assert_eq!(footer(Locale::En), "© 2026 Aether. Your music, your way.");
+        assert_eq!(
+            footer(Locale::Pl),
+            "© 2026 Aether. Twoja muzyka, na Twój sposób."
+        );
     }
 
     /// Owner-approved Midnight Slate tokens (lowercase hex: Tailwind's minifier lowercases them).
@@ -92,6 +142,61 @@ mod tests {
         ] {
             assert!(css.contains(token), "stylesheet lacks {token}");
         }
+    }
+
+    /// The tab icon is the Aether mark, embedded so the browser makes no extra request.
+    #[test]
+    fn the_favicon_is_an_embedded_svg_data_uri() {
+        let href = favicon_href();
+        let body = href
+            .strip_prefix("data:image/svg+xml,")
+            .expect("not an SVG data URI");
+        for raw in ['#', '<', '>', '"', ' ', '\n'] {
+            assert!(!body.contains(raw), "{raw:?} is not percent-encoded");
+        }
+        assert_eq!(percent_decode(body), FAVICON_SVG.trim_end());
+        assert!(FAVICON_SVG.starts_with("<svg"));
+        assert!(
+            FAVICON_SVG.contains("#8bafd1"),
+            "not the Midnight Slate mark"
+        );
+    }
+
+    /// The icon is self-contained: no tracking, no external fetch.
+    #[test]
+    fn the_favicon_references_nothing_external() {
+        let without_ns = FAVICON_SVG.replace(r#"xmlns="http://www.w3.org/2000/svg""#, "");
+        for external in ["http:", "https:", "//", "href", "url("] {
+            assert!(
+                !without_ns.contains(external),
+                "favicon contains {external}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_document_head_links_the_favicon() {
+        let compact: String = include_str!("app.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(compact.contains(r#"<linkrel="icon"type="image/svg+xml"href={favicon_href()}/>"#));
+    }
+
+    fn percent_decode(s: &str) -> String {
+        let b = s.as_bytes();
+        let mut out = Vec::with_capacity(b.len());
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'%' {
+                out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+                i += 3;
+            } else {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+        String::from_utf8(out).unwrap()
     }
 
     #[test]

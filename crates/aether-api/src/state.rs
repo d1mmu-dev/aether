@@ -81,6 +81,16 @@ pub struct AppState {
     pub identify: IdentifySwitch,
     /// The one outbound HTTP client (spec §7). `Net::disabled()` unless `with_net` is used.
     pub net: Arc<Net>,
+    /// slskd search sessions and bounds (M7, D-292); in memory only.
+    pub soulseek: crate::soulseek::SlskdSearches,
+    /// The process registered the `slskd_download` worker (an explicit completed directory was
+    /// configured). Without it the download routes refuse and `canAcquire` stays false.
+    pub slskd_downloads: bool,
+    /// The Aether-managed local slskd whose Soulseek account may be edited (D-307); `None`: every
+    /// configured instance is external and its account is read-only here.
+    pub slskd_managed: Option<aether_core::config::SlskdManaged>,
+    /// How long a managed account save waits for slskd to reload its file (tests shorten it).
+    pub account_readback: Duration,
     pub podcast_catalog: aether_podcast::catalog::Catalog,
     /// `PREVIEW_RSS_TIMEOUT_MS` (Task 14): how long a podcast preview's feed read may take.
     /// Tests shrink it so a feed host that never answers does not stall the suite.
@@ -135,6 +145,10 @@ impl AppState {
             settings: SettingsCache::new(pool.clone(), cipher.clone()),
             identify: IdentifySwitch::new(false, true),
             net,
+            soulseek: crate::soulseek::SlskdSearches::default(),
+            slskd_downloads: false,
+            slskd_managed: None,
+            account_readback: Duration::from_secs(5),
             pool,
             jwt: Arc::new(JwtKeys::new(session_secret)),
             progress_events: ProgressEvents::new(events.clone()),
@@ -184,6 +198,33 @@ impl AppState {
         self.podcast_catalog =
             aether_podcast::catalog::Catalog::new(net.clone(), self.pool.clone());
         self.net = net;
+        self
+    }
+
+    /// Marks that this process registered the `slskd_download` worker (see `slskd_downloads`).
+    pub fn with_slskd_downloads(mut self, registered: bool) -> Self {
+        self.slskd_downloads = registered;
+        self
+    }
+
+    /// Names the managed local slskd (deployment configuration only, D-307).
+    pub fn with_slskd_managed(
+        mut self,
+        managed: Option<aether_core::config::SlskdManaged>,
+    ) -> Self {
+        self.slskd_managed = managed;
+        self
+    }
+
+    /// Overrides [`AppState::account_readback`] (tests).
+    pub fn with_account_readback(mut self, wait: Duration) -> Self {
+        self.account_readback = wait;
+        self
+    }
+
+    /// Overrides the slskd search bounds (tests: short deadlines).
+    pub fn with_slskd_search_limits(mut self, limits: aether_net::slskd::SearchLimits) -> Self {
+        self.soulseek = crate::soulseek::SlskdSearches::new(limits);
         self
     }
 

@@ -65,6 +65,9 @@ async fn main() -> anyhow::Result<()> {
         .run(&pool)
         .await
         .context("running migrations")?;
+    aether_db::users::backfill_username_keys(&pool)
+        .await
+        .context("filling username keys")?;
 
     let library_root = aether_library::scan::effective_root(&pool, &config.music_path)
         .await
@@ -101,6 +104,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("reading the source pauses")?;
     net.set_concurrency(kv.enrichment_concurrency);
+    let stored_analysis_workers = kv.analysis_workers;
     // Fingerprinting needs ffmpeg; AcoustID can be switched off by env (spec §9.4).
     let ffmpeg = aether_ident::chromaprint::ffmpeg_available().await;
     if !ffmpeg {
@@ -165,7 +169,11 @@ async fn main() -> anyhow::Result<()> {
     let analysis = aether_ident::AnalysisConfig {
         model_dir: config.musicnn_model_dir.clone(),
         disabled: config.disable_musicnn,
-        workers: aether_ident::AnalysisConfig::resolve_workers(config.analysis_workers, cores),
+        // The environment wins over the stored setting (Settings → Library, D-253).
+        workers: aether_ident::AnalysisConfig::resolve_workers(
+            config.analysis_workers.or(stored_analysis_workers),
+            cores,
+        ),
         ..Default::default()
     };
     if config
@@ -303,6 +311,41 @@ async fn main() -> anyhow::Result<()> {
     info!(capabilities = ?vibe.report.capabilities, "vibe asset status");
     let mut registry = aether_server::jobs::Registry::new();
     registry.register_library(library_ctx.clone());
+    // The download worker exists only with an explicit completed-downloads directory that is
+    // valid next to the music root; otherwise no handler is registered, the routes refuse and
+    // `canAcquire` stays false.
+    let mut downloads_registered = false;
+    match config.slskd_completed_dir.as_deref() {
+        None => {}
+        Some(completed) => {
+            match aether_library::slskd::consumer::Config::with_root(
+                completed,
+                library_ctx.root.clone(),
+            ) {
+                Ok(roots) => {
+                    registry.register_slskd_downloads(
+                        aether_library::slskd::transfer::Context {
+                            pool: pool.clone(),
+                            cipher: state.cipher.clone(),
+                            net: state.net.clone(),
+                        },
+                        roots,
+                    );
+                    downloads_registered = true;
+                }
+                Err(error) => {
+                    warn!(%error, "AETHER_SLSKD_COMPLETED_DIR is invalid: slskd downloads stay off")
+                }
+            }
+        }
+    }
+    let state = state
+        .with_slskd_downloads(downloads_registered)
+        .with_slskd_managed(config.slskd_managed.clone());
+    if downloads_registered {
+        // Stopped by the shutdown token.
+        aether_server::jobs::spawn_slskd_settler(pool.clone(), shutdown.clone());
+    }
     let state = state.with_ident(ident_ctx.clone());
     // A moods change drops the cached mixes that depend on the moods (upstream `dropCachedMixes(moodsOnly)`). No
     // receiver while the mood heads are unavailable: then the moods never change. Stopped by the shutdown token.
@@ -384,7 +427,7 @@ async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind(config.bind_addr)
         .await
         .with_context(|| format!("binding {}", config.bind_addr))?;
-    info!(addr = %config.bind_addr, frontend = ?config.frontend_dir, "aether listening");
+    info!(addr = %config.bind_addr, "aether listening");
     let signalled = shutdown.clone();
     let server = axum::serve(
         listener,

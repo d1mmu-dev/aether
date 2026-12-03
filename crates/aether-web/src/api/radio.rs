@@ -9,7 +9,7 @@ use aether_api_types::playback_state::{QueueAlbum, QueueArtist, QueueItem};
 use aether_api_types::radio::{RadioReply, RadioRowReply, RadioTrack};
 
 use super::client::{ApiClient, ApiError};
-use crate::pages::radio::data::group_thousands;
+use crate::i18n::{Locale, RebuildStep, mood_stations_note, sound_rebuild_line};
 use crate::pages::search::encode_query;
 
 /// Tracks a station asks for per batch (upstream `useRadioPlayer`: `stationParams(station, 100)`).
@@ -19,6 +19,12 @@ pub const BATCH_LIMIT: u32 = 100;
 /// `new URLSearchParams({ scope, tz })`; the home row's `scope=home` belongs to the M10 home page).
 pub fn row_path(tz: &str) -> String {
     format!("/api/library/radio/row?scope=all&tz={}", encode_query(tz))
+}
+
+/// The same row with `covers=none` (aether, D-290): every station at once, no cover picked; the page shows its tiles
+/// from it and then asks [`row_path`] for the covers.
+pub fn row_stations_path(tz: &str) -> String {
+    format!("{}&covers=none", row_path(tz))
 }
 
 /// The query a station plays from, in upstream `stationParams` order: `type`, `value` (when it has one), `limit`,
@@ -131,6 +137,11 @@ pub async fn radio_row(client: &ApiClient, tz: &str) -> Result<RadioRowReply, Ap
     client.get(&row_path(tz)).await
 }
 
+/// The row's stations without covers (`covers=none`).
+pub async fn radio_row_stations(client: &ApiClient, tz: &str) -> Result<RadioRowReply, ApiError> {
+    client.get(&row_stations_path(tz)).await
+}
+
 /// The part of `GET /api/enrichment/progress` the radio page reads (upstream `useSoundRebuild`); missing keys read
 /// as nothing owed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
@@ -188,33 +199,24 @@ pub fn sound_rebuild(p: &EnrichmentProgress) -> Option<SoundRebuild> {
     None
 }
 
-/// Upstream `describeSoundRebuild`: one plain line.
-pub fn describe_sound_rebuild(r: SoundRebuild) -> String {
-    let count = |done: i64, total: i64| {
-        format!(
-            "{} of {} songs",
-            group_thousands(done),
-            group_thousands(total)
-        )
+/// Upstream `describeSoundRebuild`: one plain line in `locale`.
+pub fn describe_sound_rebuild(locale: Locale, r: SoundRebuild) -> String {
+    let (step, done, total) = match r {
+        SoundRebuild::Vectors { done, total } => (RebuildStep::Vectors, done, total),
+        SoundRebuild::Moods { done, total } => (RebuildStep::Moods, done, total),
+        SoundRebuild::Map { done, total } => (RebuildStep::Map, done, total),
     };
-    match r {
-        SoundRebuild::Vectors { done, total } => {
-            format!("Building sound vectors: {}.", count(done, total))
-        }
-        SoundRebuild::Moods { done, total } => format!("Scoring moods: {}.", count(done, total)),
-        SoundRebuild::Map { done, total } => {
-            format!("Laying out the map: {}.", count(done, total))
-        }
-    }
+    sound_rebuild_line(locale, step, done, total)
 }
 
 /// The radio page's note under "By Mood" while the sound features are built (not while only the map is laid out).
-pub fn mood_note(rebuild: Option<SoundRebuild>) -> Option<String> {
+/// Written when shown, so it follows the language.
+pub fn mood_note(locale: Locale, rebuild: Option<SoundRebuild>) -> Option<String> {
     match rebuild? {
         SoundRebuild::Map { .. } => None,
-        r => Some(format!(
-            "Mood stations fill in as your sound features are built. {}",
-            describe_sound_rebuild(r)
+        r => Some(mood_stations_note(
+            locale,
+            &describe_sound_rebuild(locale, r),
         )),
     }
 }
@@ -273,27 +275,43 @@ mod tests {
         p.is_fully_complete = true;
         assert_eq!(sound_rebuild(&p), None);
         assert_eq!(
-            describe_sound_rebuild(SoundRebuild::Vectors {
-                done: 1234,
-                total: 5000
-            }),
+            describe_sound_rebuild(
+                Locale::En,
+                SoundRebuild::Vectors {
+                    done: 1234,
+                    total: 5000
+                }
+            ),
             "Building sound vectors: 1,234 of 5,000 songs."
         );
         assert_eq!(
-            describe_sound_rebuild(SoundRebuild::Moods { done: 1, total: 2 }),
+            describe_sound_rebuild(Locale::En, SoundRebuild::Moods { done: 1, total: 2 }),
             "Scoring moods: 1 of 2 songs."
         );
         assert_eq!(
-            mood_note(Some(SoundRebuild::Moods { done: 1, total: 2 })).as_deref(),
+            mood_note(Locale::En, Some(SoundRebuild::Moods { done: 1, total: 2 })).as_deref(),
             Some(
                 "Mood stations fill in as your sound features are built. Scoring moods: 1 of 2 songs."
             )
         );
         assert_eq!(
-            mood_note(Some(SoundRebuild::Map { done: 1, total: 2 })),
+            mood_note(Locale::En, Some(SoundRebuild::Map { done: 1, total: 2 })),
             None
         );
-        assert_eq!(mood_note(None), None);
+        assert_eq!(mood_note(Locale::En, None), None);
+        assert_eq!(
+            mood_note(
+                Locale::Pl,
+                Some(SoundRebuild::Vectors {
+                    done: 3,
+                    total: 12345
+                })
+            )
+            .as_deref(),
+            Some(
+                "Stacje nastrojów pojawiają się w miarę budowania cech brzmienia. Budowanie wektorów brzmienia: 3 z 12\u{a0}345 utworów."
+            )
+        );
         // Unknown keys and a sparse answer still parse.
         let sparse: EnrichmentProgress =
             serde_json::from_str(r#"{"isFullyComplete":true,"other":1}"#).unwrap();
@@ -307,6 +325,10 @@ mod tests {
             "/api/library/radio/row?scope=all&tz=Europe%2FWarsaw"
         );
         assert_eq!(row_path(""), "/api/library/radio/row?scope=all&tz=");
+        assert_eq!(
+            row_stations_path("Europe/Warsaw"),
+            "/api/library/radio/row?scope=all&tz=Europe%2FWarsaw&covers=none"
+        );
     }
 
     #[test]

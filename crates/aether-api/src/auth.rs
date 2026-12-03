@@ -60,14 +60,18 @@ fn is_media_path(path: &str) -> bool {
         || path.starts_with("/api/library/cover-art")
 }
 
-/// The `?token=` value, only on media paths ([`is_media_path`]).
-fn query_token(parts: &Parts) -> Option<String> {
-    // Inside `nest("/api", ..)` the request URI has the prefix stripped; the original keeps it.
-    let path = parts
+/// The request's full path: inside `nest("/api", ..)` the request URI has the prefix stripped;
+/// the original keeps it.
+fn original_path(parts: &Parts) -> &str {
+    parts
         .extensions
         .get::<axum::extract::OriginalUri>()
-        .map_or_else(|| parts.uri.path(), |original| original.0.path());
-    if !is_media_path(path) {
+        .map_or_else(|| parts.uri.path(), |original| original.0.path())
+}
+
+/// The `?token=` value, only on media paths ([`is_media_path`]).
+fn query_token(parts: &Parts) -> Option<String> {
+    if !is_media_path(original_path(parts)) {
         return None;
     }
     let Query(mut params) = Query::<HashMap<String, String>>::try_from_uri(&parts.uri).ok()?;
@@ -93,9 +97,9 @@ pub async fn authenticate(
         return Ok(None);
     };
     match claims.kind() {
-        TokenKind::Refresh => return Ok(None),
-        TokenKind::Stream if !is_media_path(path) => return Ok(None),
-        TokenKind::Access | TokenKind::Stream => {}
+        None | Some(TokenKind::Refresh) => return Ok(None),
+        Some(TokenKind::Stream) if !is_media_path(path) => return Ok(None),
+        Some(TokenKind::Access | TokenKind::Stream) => {}
     }
     let Some(session) =
         users::find_session(&state.pool, claims.account(), claims.profile()).await?
@@ -140,7 +144,8 @@ impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        let path = parts.uri.path();
+        let path = original_path(parts).to_owned();
+        let path = path.as_str();
         // A bad header falls through to a valid `?token=` on media paths, as upstream does.
         if let Some(token) = bearer_token(&parts.headers)
             && let Some(user) = authenticate(state, token, path).await?
@@ -148,6 +153,12 @@ impl FromRequestParts<AppState> for AuthUser {
             return Ok(user);
         }
         let token = query_token(parts).ok_or(ApiError::Unauthorized("Not authenticated"))?;
+        // A URL leaks (history, logs, `Referer`), so only a stream token, which reaches media and
+        // nothing else, is taken from it; an access token in `?token=` is refused (M8, D-389).
+        let stream = state.jwt.decode(&token).ok().and_then(|c| c.kind());
+        if stream != Some(TokenKind::Stream) {
+            return Err(ApiError::Unauthorized("Not authenticated"));
+        }
         authenticate(state, &token, path)
             .await?
             .ok_or(ApiError::Unauthorized("Not authenticated"))

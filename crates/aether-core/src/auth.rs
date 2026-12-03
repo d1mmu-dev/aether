@@ -14,7 +14,9 @@ use crate::profile::{AccountId, ProfileId};
 
 pub const ACCESS_TTL_SECS: i64 = 24 * 3600;
 pub const REFRESH_TTL_SECS: i64 = 30 * 24 * 3600;
-pub const STREAM_TTL_SECS: i64 = 4 * 3600;
+/// Media URLs carry a stream token; a client renews it once less than half is left, so a URL it
+/// hands to `<audio>` stays valid for at least 3 h of seeking.
+pub const STREAM_TTL_SECS: i64 = 6 * 3600;
 
 pub fn hash_password(password: &str) -> String {
     let salt = SaltString::generate(&mut OsRng);
@@ -82,13 +84,15 @@ impl Claims {
             .map_or_else(|| ProfileId::main_of(self.account()), ProfileId::new)
     }
 
-    pub fn kind(&self) -> TokenKind {
-        if self.token_type.as_deref() == Some("refresh") {
-            TokenKind::Refresh
-        } else if self.scope.as_deref() == Some("stream") {
-            TokenKind::Stream
-        } else {
-            TokenKind::Access
+    /// What the token is for, from the exact `type`/`scope` pair this server issues. Any other
+    /// pair (an unknown type or scope, or both set) is `None`: [`JwtKeys::decode`] refuses such a
+    /// token, so it never falls back to a full access token (M8).
+    pub fn kind(&self) -> Option<TokenKind> {
+        match (self.token_type.as_deref(), self.scope.as_deref()) {
+            (None, None) => Some(TokenKind::Access),
+            (Some("refresh"), None) => Some(TokenKind::Refresh),
+            (None, Some("stream")) => Some(TokenKind::Stream),
+            _ => None,
         }
     }
 }
@@ -185,7 +189,9 @@ impl JwtKeys {
     pub fn decode(&self, token: &str) -> Result<Claims, InvalidToken> {
         decode::<Claims>(token, &self.decoding, &self.validation)
             .map(|data| data.claims)
-            .map_err(|_| InvalidToken)
+            .ok()
+            .filter(|claims| claims.kind().is_some())
+            .ok_or(InvalidToken)
     }
 
     /// Stamps `iat`/`exp` (now, now + `ttl_secs`) and signs.
@@ -240,7 +246,7 @@ mod tests {
         assert_eq!(claims.username.as_deref(), Some("ana"));
         assert_eq!(claims.role.as_deref(), Some("admin"));
         assert_eq!(claims.token_version, 3);
-        assert_eq!(claims.kind(), TokenKind::Access);
+        assert_eq!(claims.kind(), Some(TokenKind::Access));
         assert_eq!(claims.exp - claims.iat, ACCESS_TTL_SECS);
     }
 
@@ -250,10 +256,10 @@ mod tests {
         let account = AccountId::new(Uuid::now_v7());
         let main = ProfileId::main_of(account);
         let refresh = keys.decode(&keys.issue_refresh(account, main, 0)).unwrap();
-        assert_eq!(refresh.kind(), TokenKind::Refresh);
+        assert_eq!(refresh.kind(), Some(TokenKind::Refresh));
         assert_eq!(refresh.exp - refresh.iat, REFRESH_TTL_SECS);
         let stream = keys.decode(&keys.issue_stream(account, main, 0)).unwrap();
-        assert_eq!(stream.kind(), TokenKind::Stream);
+        assert_eq!(stream.kind(), Some(TokenKind::Stream));
         assert_eq!(stream.exp - stream.iat, STREAM_TTL_SECS);
     }
 
@@ -342,6 +348,36 @@ mod tests {
             -10,
         );
         assert_eq!(keys.decode(&token), Err(InvalidToken));
+    }
+
+    #[test]
+    fn unknown_type_or_scope_is_rejected_not_read_as_access() {
+        let keys = JwtKeys::new("secret");
+        let claims = |token_type: Option<&str>, scope: Option<&str>| Claims {
+            user_id: Uuid::now_v7(),
+            profile_id: None,
+            username: None,
+            role: None,
+            token_version: 0,
+            token_type: token_type.map(Into::into),
+            scope: scope.map(Into::into),
+            iat: 0,
+            exp: 0,
+        };
+        for (token_type, scope) in [
+            (Some("admin"), None),
+            (None, Some("download")),
+            (Some("refresh"), Some("stream")),
+            (Some(""), None),
+            (None, Some("")),
+        ] {
+            let token = keys.sign(claims(token_type, scope), 60);
+            assert_eq!(
+                keys.decode(&token),
+                Err(InvalidToken),
+                "{token_type:?} {scope:?}"
+            );
+        }
     }
 
     #[test]

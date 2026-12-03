@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM unreadable_files",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c4afcc6ff6016bdd9e21bfb5f3a84abc43a1483b10f92b6fc08ca728636dba42"
+}

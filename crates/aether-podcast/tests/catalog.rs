@@ -11,6 +11,7 @@ use aether_db::podcasts::{self, NewShow};
 use aether_net::testing::{Entry, Recording, Replay};
 use aether_net::{Bases, Net, NetConfig};
 use aether_podcast::catalog::{Catalog, Category, Priority, oldest_episode};
+use aether_podcast::country::Country;
 use aether_podcast::feed::FeedEpisode;
 use aether_podcast::upstream::Upstream;
 use serde_json::{Value, json};
@@ -133,7 +134,7 @@ async fn reads_a_categorys_chart_in_rank_order_with_large_artwork_and_apples_des
 ) {
     let replay = Replay::start(recording()).await;
     let improv = catalog_at(&replay, &pool)
-        .chart(Some(1495), Priority::Interactive)
+        .chart(Some(1495), Country::US, Priority::Interactive)
         .await
         .unwrap();
     assert_eq!(improv.len(), 200);
@@ -151,7 +152,7 @@ async fn reads_a_categorys_chart_in_rank_order_with_large_artwork_and_apples_des
 async fn reads_the_overall_chart_without_a_category(pool: PgPool) {
     let replay = Replay::start(recording()).await;
     let top = catalog_at(&replay, &pool)
-        .chart(None, Priority::Interactive)
+        .chart(None, Country::US, Priority::Interactive)
         .await
         .unwrap();
     assert!(top.len() > 100);
@@ -271,7 +272,7 @@ async fn cancelling_all_joined_callers_removes_the_shared_gate_waiter(pool: PgPo
     .expect("holder did not arrive");
     let first = {
         let c = catalog.clone();
-        tokio::spawn(async move { c.chart(Some(1507), Priority::Background).await })
+        tokio::spawn(async move { c.chart(Some(1507), Country::US, Priority::Background).await })
     };
     let wait_queue = |expected: Vec<bool>| {
         let net = net.clone();
@@ -288,7 +289,10 @@ async fn cancelling_all_joined_callers_removes_the_shared_gate_waiter(pool: PgPo
     wait_queue(vec![false]).await;
     let second = {
         let c = catalog.clone();
-        tokio::spawn(async move { c.chart(Some(1507), Priority::Interactive).await })
+        tokio::spawn(async move {
+            c.chart(Some(1507), Country::US, Priority::Interactive)
+                .await
+        })
     };
     wait_queue(vec![true]).await;
     first.abort();
@@ -301,7 +305,7 @@ async fn cancelling_all_joined_callers_removes_the_shared_gate_waiter(pool: PgPo
     holder.await.unwrap().unwrap();
     tokio::time::timeout(
         Duration::from_secs(10),
-        catalog.chart(Some(1507), Priority::Background),
+        catalog.chart(Some(1507), Country::US, Priority::Background),
     )
     .await
     .expect("fresh request blocked")
@@ -333,7 +337,7 @@ async fn queued_shared_flight_is_promoted_and_cancellation_removes_waiters(pool:
     .expect("holder did not arrive");
     let spawn_chart = |genre, priority| {
         let c = catalog.clone();
-        tokio::spawn(async move { c.chart(Some(genre), priority).await })
+        tokio::spawn(async move { c.chart(Some(genre), Country::US, priority).await })
     };
     let wait_queue = |expected: Vec<bool>| {
         let net = net.clone();
@@ -383,13 +387,17 @@ async fn cached_background_chart_is_not_blocked_by_interactive_load(pool: PgPool
     let replay = Replay::start(recording()).await;
     let catalog = catalog_at(&replay, &pool);
     let cached = catalog
-        .chart(Some(1507), Priority::Background)
+        .chart(Some(1507), Country::US, Priority::Background)
         .await
         .unwrap();
     let held = replay.hold("genre=1495");
     let active = {
         let catalog = catalog.clone();
-        tokio::spawn(async move { catalog.chart(Some(1495), Priority::Interactive).await })
+        tokio::spawn(async move {
+            catalog
+                .chart(Some(1495), Country::US, Priority::Interactive)
+                .await
+        })
     };
     tokio::time::timeout(Duration::from_secs(5), async {
         while !replay.arrived().iter().any(|a| a.contains("genre=1495")) {
@@ -400,7 +408,7 @@ async fn cached_background_chart_is_not_blocked_by_interactive_load(pool: PgPool
     .expect("interactive request never arrived");
     let result = tokio::time::timeout(
         Duration::from_secs(2),
-        catalog.chart(Some(1507), Priority::Background),
+        catalog.chart(Some(1507), Country::US, Priority::Background),
     )
     .await;
     held.release();
@@ -421,7 +429,11 @@ async fn cancelling_interactive_while_queued_unblocks_background(pool: PgPool) {
     let held = replay.hold("genre=1495");
     let active = {
         let catalog = catalog.clone();
-        tokio::spawn(async move { catalog.chart(Some(1495), Priority::Background).await })
+        tokio::spawn(async move {
+            catalog
+                .chart(Some(1495), Country::US, Priority::Background)
+                .await
+        })
     };
     tokio::time::timeout(Duration::from_secs(5), async {
         while !replay.arrived().iter().any(|a| a.contains("genre=1495")) {
@@ -431,7 +443,7 @@ async fn cancelling_interactive_while_queued_unblocks_background(pool: PgPool) {
     .await
     .expect("background holder did not reach Apple");
     {
-        let queued = catalog.chart(Some(1507), Priority::Interactive);
+        let queued = catalog.chart(Some(1507), Country::US, Priority::Interactive);
         tokio::pin!(queued);
         assert!(futures::poll!(&mut queued).is_pending());
     }
@@ -439,7 +451,7 @@ async fn cancelling_interactive_while_queued_unblocks_background(pool: PgPool) {
     active.await.unwrap().unwrap();
     let result = tokio::time::timeout(
         Duration::from_secs(5),
-        catalog.chart(Some(1502), Priority::Background),
+        catalog.chart(Some(1502), Country::US, Priority::Background),
     )
     .await;
     assert!(
@@ -457,7 +469,11 @@ async fn cancelling_queued_chart_allows_a_fresh_request(pool: PgPool) {
     let held = replay.hold("genre=1495");
     let active = {
         let catalog = catalog.clone();
-        tokio::spawn(async move { catalog.chart(Some(1495), Priority::Interactive).await })
+        tokio::spawn(async move {
+            catalog
+                .chart(Some(1495), Country::US, Priority::Interactive)
+                .await
+        })
     };
     tokio::time::timeout(Duration::from_secs(5), async {
         while !replay.arrived().iter().any(|a| a.contains("genre=1495")) {
@@ -467,7 +483,7 @@ async fn cancelling_queued_chart_allows_a_fresh_request(pool: PgPool) {
     .await
     .expect("interactive request did not reach Apple");
     {
-        let queued = catalog.chart(Some(1507), Priority::Background);
+        let queued = catalog.chart(Some(1507), Country::US, Priority::Background);
         tokio::pin!(queued);
         assert!(futures::poll!(&mut queued).is_pending());
     }
@@ -476,7 +492,7 @@ async fn cancelling_queued_chart_allows_a_fresh_request(pool: PgPool) {
     active.await.unwrap().unwrap();
     let fresh = tokio::time::timeout(
         Duration::from_secs(5),
-        catalog.chart(Some(1507), Priority::Background),
+        catalog.chart(Some(1507), Country::US, Priority::Background),
     )
     .await;
     assert!(
@@ -495,7 +511,11 @@ async fn cancel_one_shared_caller_keeps_the_other_alive(pool: PgPool) {
     let held = replay.hold("genre=1495");
     let first = {
         let catalog = catalog.clone();
-        tokio::spawn(async move { catalog.chart(Some(1495), Priority::Interactive).await })
+        tokio::spawn(async move {
+            catalog
+                .chart(Some(1495), Country::US, Priority::Interactive)
+                .await
+        })
     };
     tokio::time::timeout(Duration::from_secs(5), async {
         while !replay.arrived().iter().any(|a| a.contains("genre=1495")) {
@@ -504,7 +524,7 @@ async fn cancel_one_shared_caller_keeps_the_other_alive(pool: PgPool) {
     })
     .await
     .expect("first request did not reach Apple");
-    let joined = catalog.chart(Some(1495), Priority::Interactive);
+    let joined = catalog.chart(Some(1495), Country::US, Priority::Interactive);
     tokio::pin!(joined);
     assert!(futures::poll!(&mut joined).is_pending());
     first.abort();
@@ -521,7 +541,10 @@ async fn cancellation_releases_interactive_flight(pool: PgPool) {
     let held = replay.hold("genre=1495");
     let first = {
         let c = catalog.clone();
-        tokio::spawn(async move { c.chart(Some(1495), Priority::Interactive).await })
+        tokio::spawn(async move {
+            c.chart(Some(1495), Country::US, Priority::Interactive)
+                .await
+        })
     };
     tokio::time::timeout(Duration::from_secs(5), async {
         while !replay.arrived().iter().any(|a| a.contains("genre=1495")) {
@@ -534,7 +557,7 @@ async fn cancellation_releases_interactive_flight(pool: PgPool) {
     assert!(first.await.unwrap_err().is_cancelled());
     let result = tokio::time::timeout(
         Duration::from_secs(5),
-        catalog.chart(Some(1507), Priority::Background),
+        catalog.chart(Some(1507), Country::US, Priority::Background),
     )
     .await;
     held.release();
@@ -552,7 +575,10 @@ async fn asks_apple_once_when_three_ask_for_the_same_chart_while_it_is_on_its_wa
     let held = replay.hold("genre=1495");
     let ask = || {
         let c = catalog.clone();
-        tokio::spawn(async move { c.chart(Some(1495), Priority::Interactive).await })
+        tokio::spawn(async move {
+            c.chart(Some(1495), Country::US, Priority::Interactive)
+                .await
+        })
     };
     let (a, b) = (ask(), ask());
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -586,11 +612,13 @@ async fn asks_again_once_a_request_fails_rather_than_handing_that_failure_to_lat
     rec.0.push(good);
     let replay = Replay::start(rec).await;
     let catalog = catalog_at(&replay, &pool);
-    let first = catalog.chart(Some(1495), Priority::Interactive).await;
+    let first = catalog
+        .chart(Some(1495), Country::US, Priority::Interactive)
+        .await;
     assert!(matches!(first, Err(Upstream::Down(_))), "{first:?}");
     assert_eq!(
         catalog
-            .chart(Some(1495), Priority::Interactive)
+            .chart(Some(1495), Country::US, Priority::Interactive)
             .await
             .unwrap()
             .len(),
@@ -615,12 +643,15 @@ async fn queues_a_category_rows_chart_behind_a_show_pages_lookup_and_every_other
     // A category row (background) asks first, then a person opens a chart.
     let row = {
         let c = catalog.clone();
-        tokio::spawn(async move { c.chart(Some(1502), Priority::Background).await })
+        tokio::spawn(async move { c.chart(Some(1502), Country::US, Priority::Background).await })
     };
     tokio::time::sleep(Duration::from_millis(100)).await;
     let person = {
         let c = catalog.clone();
-        tokio::spawn(async move { c.chart(Some(1507), Priority::Interactive).await })
+        tokio::spawn(async move {
+            c.chart(Some(1507), Country::US, Priority::Interactive)
+                .await
+        })
     };
     tokio::time::sleep(Duration::from_millis(100)).await;
     held.release();
@@ -652,7 +683,7 @@ async fn moves_a_rows_waiting_request_to_the_front_when_a_person_asks_for_the_sa
     tokio::time::sleep(Duration::from_millis(100)).await;
     let spawn_chart = |genre: i32, p: Priority| {
         let c = catalog.clone();
-        tokio::spawn(async move { c.chart(Some(genre), p).await })
+        tokio::spawn(async move { c.chart(Some(genre), Country::US, p).await })
     };
     // Two rows wait behind the page; then a person opens the second row's category.
     let other_row = spawn_chart(1502, Priority::Background);
@@ -691,19 +722,22 @@ async fn lets_a_category_row_share_a_request_a_person_already_started_without_lo
     let held = replay.hold("genre=1495");
     let opened = {
         let c = catalog.clone();
-        tokio::spawn(async move { c.chart(Some(1495), Priority::Interactive).await })
+        tokio::spawn(async move {
+            c.chart(Some(1495), Country::US, Priority::Interactive)
+                .await
+        })
     };
     tokio::time::sleep(Duration::from_millis(100)).await;
     let row = {
         let c = catalog.clone();
-        tokio::spawn(async move { c.chart(Some(1495), Priority::Background).await })
+        tokio::spawn(async move { c.chart(Some(1495), Country::US, Priority::Background).await })
     };
     tokio::time::sleep(Duration::from_millis(100)).await;
     // While the shared load is on its way, another row's chart waits behind it: the load
     // stayed interactive.
     let other = {
         let c = catalog.clone();
-        tokio::spawn(async move { c.chart(Some(1507), Priority::Background).await })
+        tokio::spawn(async move { c.chart(Some(1507), Country::US, Priority::Background).await })
     };
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(asks(&replay, "genre=1507"), 0);
@@ -731,10 +765,12 @@ async fn a_chart_that_comes_back_as_an_error_page_fails_and_the_next_good_reply_
     ]))
     .await;
     let catalog = catalog_at(&replay, &pool);
-    let first = catalog.chart(Some(1495), Priority::Interactive).await;
+    let first = catalog
+        .chart(Some(1495), Country::US, Priority::Interactive)
+        .await;
     assert!(matches!(first, Err(Upstream::Down(_))), "{first:?}");
     let ids: Vec<String> = catalog
-        .chart(Some(1495), Priority::Interactive)
+        .chart(Some(1495), Country::US, Priority::Interactive)
         .await
         .unwrap()
         .into_iter()
@@ -749,12 +785,14 @@ async fn a_chart_that_comes_back_as_an_error_page_fails_and_the_next_good_reply_
     .await;
     let catalog = catalog_at(&replay, &pool);
     assert!(matches!(
-        catalog.chart(Some(1495), Priority::Interactive).await,
+        catalog
+            .chart(Some(1495), Country::US, Priority::Interactive)
+            .await,
         Err(Upstream::Down(_))
     ));
     assert_eq!(
         catalog
-            .chart(Some(1495), Priority::Interactive)
+            .chart(Some(1495), Country::US, Priority::Interactive)
             .await
             .unwrap()[0]
             .itunes_id,
@@ -771,7 +809,7 @@ async fn reads_a_chart_of_one_show_which_apple_sends_as_an_object(pool: PgPool) 
     )]))
     .await;
     let ids: Vec<String> = catalog_at(&replay, &pool)
-        .chart(Some(1495), Priority::Interactive)
+        .chart(Some(1495), Country::US, Priority::Interactive)
         .await
         .unwrap()
         .into_iter()
@@ -846,7 +884,7 @@ async fn fills_missing_categories_for_many_shows_with_one_request_to_apple(pool:
 async fn chart_country_falls_back_to_us(pool: PgPool) {
     let replay = Replay::start(Recording(vec![])).await;
     let catalog = catalog_at(&replay, &pool);
-    assert_eq!(catalog.chart_country().await, "us");
+    assert_eq!(catalog.chart_country().await, Country::US);
     for (stored, used) in [
         (json!("GB"), "gb"),
         (json!("pl"), "pl"),
@@ -862,16 +900,82 @@ async fn chart_country_falls_back_to_us(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-        assert_eq!(catalog.chart_country().await, used, "{stored}");
+        assert_eq!(catalog.chart_country().await.as_str(), used, "{stored}");
     }
     // The chart is asked for in that country.
     sqlx::query("UPDATE settings_kv SET value = '\"gb\"' WHERE key = 'podcastChartCountry'")
         .execute(&pool)
         .await
         .unwrap();
-    let _ = catalog.chart(None, Priority::Interactive).await;
+    let _ = catalog
+        .chart(None, catalog.chart_country().await, Priority::Interactive)
+        .await;
     assert_eq!(
         replay.asked(),
         vec!["GET /gb/rss/toppodcasts/limit=200/json".to_string()]
+    );
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn chart_country_for_prefers_the_profile_then_the_server(pool: PgPool) {
+    use aether_core::profile::ProfileId;
+    use aether_db::user_settings::{self, Patch};
+    let replay = Replay::start(Recording(vec![])).await;
+    let catalog = catalog_at(&replay, &pool);
+    let mut profiles = Vec::new();
+    sqlx::query("UPDATE system_settings SET registration_open = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for name in ["ana", "ben"] {
+        let aether_db::users::Registration::Created(user) =
+            aether_db::users::register(&pool, Uuid::now_v7(), name, "hash")
+                .await
+                .unwrap()
+        else {
+            panic!("registration failed")
+        };
+        profiles.push(user.main_profile());
+    }
+    let (a, b): (ProfileId, ProfileId) = (profiles[0], profiles[1]);
+    let server = async |value: Value| {
+        sqlx::query(
+            "INSERT INTO settings_kv (key, value) VALUES ('podcastChartCountry', $1)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        )
+        .bind(value)
+        .execute(&pool)
+        .await
+        .unwrap();
+    };
+    assert_eq!(catalog.chart_country_for(a).await, Country::US);
+    server(json!("DE")).await;
+    assert_eq!(catalog.chart_country_for(a).await.as_str(), "de");
+    user_settings::upsert(
+        &pool,
+        a,
+        Patch {
+            podcast_chart_country: Some(Some("pl".into())),
+            ..Patch::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(catalog.chart_country_for(a).await.as_str(), "pl");
+    assert_eq!(catalog.chart_country_for(b).await.as_str(), "de");
+    // A malformed server value falls back to `us`; the profile's choice is unaffected.
+    server(json!("usa")).await;
+    assert_eq!(catalog.chart_country_for(b).await, Country::US);
+    assert_eq!(catalog.chart_country_for(a).await.as_str(), "pl");
+    let _ = catalog
+        .chart(
+            Some(1495),
+            catalog.chart_country_for(a).await,
+            Priority::Interactive,
+        )
+        .await;
+    assert_eq!(
+        replay.asked(),
+        vec!["GET /pl/rss/toppodcasts/limit=200/genre=1495/json".to_string()]
     );
 }

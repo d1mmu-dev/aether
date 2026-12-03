@@ -1,0 +1,180 @@
+{
+  "album": {
+    "artist": "Proposed Example",
+    "id": "01a2167e-a93f-75e9-a04b-2bf3942fe934",
+    "title": "Fourth Example Album",
+    "tracks": [
+      {
+        "artist": "Proposed Example",
+        "disc": 1,
+        "duration": 180,
+        "id": "01a2167e-a93f-75e9-a04b-2bf3942fe950",
+        "path": "Proposed Example/Fourth/01 One.flac",
+        "recordingMbid": null,
+        "title": "One",
+        "trackNo": 1
+      },
+      {
+        "artist": "Proposed Example",
+        "disc": 1,
+        "duration": 61,
+        "id": "01a2167e-a93f-75e9-a04b-2bf3942fe951",
+        "path": "Proposed Example/Fourth/02 Bonus.flac",
+        "recordingMbid": null,
+        "title": "Bonus",
+        "trackNo": 2
+      }
+    ],
+    "year": 2001
+  },
+  "candidates": [
+    {
+      "artist": "Proposed Example",
+      "barcode": null,
+      "catalogNumber": "CAT",
+      "country": "XE",
+      "date": "2003-05-01",
+      "distance": 0.0812,
+      "fetchedAt": "2026-10-01T08:00:00Z",
+      "id": "0b000000-0000-4000-8000-000000000001",
+      "label": "Label",
+      "media": [
+        "CD",
+        null
+      ],
+      "origin": "search",
+      "penalties": {
+        "album": 0.05,
+        "year": 0.0312
+      },
+      "recommendation": "medium",
+      "releaseGroupMbid": "6a2d1b3f-2c2c-4c9f-8b62-1d0b3c7f8e21",
+      "releaseMbid": "5f1c0a2e-1b1b-4b8e-9a51-0c9a2b6e7d10",
+      "stale": true,
+      "title": "Fourth Example Album (Remaster)",
+      "trackCount": 3
+    },
+    {
+      "artist": "Proposed Example",
+      "barcode": "0123456789012",
+      "catalogNumber": null,
+      "country": null,
+      "date": null,
+      "distance": 0.2,
+      "fetchedAt": null,
+      "id": "0b000000-0000-4000-8000-000000000002",
+      "label": null,
+      "media": [],
+      "origin": "tag",
+      "penalties": {},
+      "recommendation": "none",
+      "releaseGroupMbid": "6a2d1b3f-2c2c-4c9f-8b62-1d0b3c7f8e21",
+      "releaseMbid": "7b3e2c40-3d3d-4daf-9c73-2e1c4d8f9f32",
+      "stale": false,
+      "title": "Fourth Example Album",
+      "trackCount": 2
+    }
+  ],
+  "conflict": {
+    "albumId": "01a2167e-a93f-75e9-a04b-2bf3942fe960",
+    "artist": "Proposed Example",
+    "title": "Fourth Example Album (Remaster)",
+    "year": null
+  },
+  "error": null,
+  "recommendation": "medium",
+  "selected": {
+    "candidateId": "0b000000-0000-4000-8000-000000000001",
+    "changes": [
+      {
+        "current": "Fourth Example Album",
+        "field": "album",
+        "proposed": "Fourth Example Album (Remaster)",
+        "trackId": null
+      },
+      {
+        "current": "Proposed Example",
+        "field": "albumArtist",
+        "proposed": "Proposed Example",
+        "trackId": null
+      },
+      {
+        "current": 2001,
+        "field": "year",
+        "proposed": 2003,
+        "trackId": null
+      },
+      {
+        "current": false,
+        "field": "compilation",
+        "proposed": false,
+        "trackId": null
+      },
+      {
+        "current": null,
+        "field": "genres",
+        "proposed": [
+          "rock",
+          "progressive rock"
+        ],
+        "trackId": null
+      },
+      {
+        "current": "One",
+        "field": "title",
+        "proposed": "One (Remastered)",
+        "trackId": "01a2167e-a93f-75e9-a04b-2bf3942fe950"
+      },
+      {
+        "current": 1,
+        "field": "trackNo",
+        "proposed": 1,
+        "trackId": "01a2167e-a93f-75e9-a04b-2bf3942fe950"
+      },
+      {
+        "current": "Bonus",
+        "field": "title",
+        "proposed": "Bonus",
+        "trackId": "01a2167e-a93f-75e9-a04b-2bf3942fe951"
+      }
+    ],
+    "extra": [
+      "01a2167e-a93f-75e9-a04b-2bf3942fe951"
+    ],
+    "mapping": [
+      {
+        "distance": 0.01,
+        "local": {
+          "disc": 1,
+          "duration": 180,
+          "title": "One",
+          "trackNo": 1
+        },
+        "release": {
+          "length": 181000,
+          "medium": 1,
+          "position": 1,
+          "recordingMbid": "8c4f3d51-4e4e-4eb0-8d84-3f2d5e9a0a43",
+          "title": "One (Remastered)"
+        },
+        "trackId": "01a2167e-a93f-75e9-a04b-2bf3942fe950"
+      }
+    ],
+    "missing": [
+      {
+        "length": 123000,
+        "medium": 2,
+        "position": 1,
+        "title": "Missing"
+      },
+      {
+        "length": null,
+        "medium": 2,
+        "position": 2,
+        "title": "Untimed"
+      }
+    ]
+  },
+  "state": "proposed",
+  "userMbidKept": true
+}

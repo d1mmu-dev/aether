@@ -76,6 +76,8 @@ pub struct AlbumRow {
     pub user_genres: Vec<String>,
     /// Whether the stored cover came from the MetadataEditor.
     pub user_image: bool,
+    /// Whether the album may have a cover to show (D-385); without one, no cover address.
+    pub has_cover: bool,
 }
 
 impl AlbumRow {
@@ -107,11 +109,14 @@ pub struct TrackRow {
     pub album_artist_name: String,
     pub recording_mbid: Option<Uuid>,
     pub isrc: Option<String>,
+    /// Whether the album may have a cover to show (D-385); without one, no cover address.
+    pub album_has_cover: bool,
 }
 
 pub(crate) const TRACK_SELECT: &str = "SELECT t.id, t.title, t.display_title, t.artist_name, t.duration_secs, t.disc, t.track_no,
         t.codec, t.bitrate, t.year, al.id AS album_id, al.title AS album_title, al.year AS album_year,
-        ar.id AS album_artist_id, ar.name AS album_artist_name, t.recording_mbid, t.isrc
+        ar.id AS album_artist_id, ar.name AS album_artist_name, t.recording_mbid, t.isrc,
+        (al.image_path IS NOT NULL OR al.art_found IS NOT FALSE) AS album_has_cover
     FROM tracks t
     JOIN albums al ON al.id = t.album_id
     JOIN artists ar ON ar.id = al.artist_id
@@ -123,7 +128,8 @@ pub(crate) const ALBUM_SELECT: &str =
         count(t.id) AS track_count, COALESCE(sum(t.duration_secs), 0)::bigint AS duration_secs,
         al.release_mbid, al.release_group_mbid, al.label, al.display_title, al.display_year,
         COALESCE(al.user_genres, '{}') AS user_genres,
-        (al.image_path IS NOT NULL AND al.image_source = 'user') AS user_image
+        (al.image_path IS NOT NULL AND al.image_source = 'user') AS user_image,
+        (al.image_path IS NOT NULL OR al.art_found IS NOT FALSE) AS has_cover
     FROM albums al
     JOIN artists ar ON ar.id = al.artist_id
     JOIN tracks t ON t.album_id = al.id AND t.missing_since IS NULL";

@@ -55,6 +55,8 @@ struct Env {
     server: axum_test::TestServer,
     token: String,
     replay: Replay,
+    state: AppState,
+    user: aether_db::users::User,
 }
 
 async fn env_with(pool: PgPool, rec: Recording) -> Env {
@@ -65,12 +67,14 @@ async fn env_with(pool: PgPool, rec: Recording) -> Env {
         IdentifySwitch::new(false, false),
     ));
     let state: AppState = common::state(pool.clone()).with_net(net);
-    let token = common::user_with_token(&state, "poddisc").await.1;
-    let server = axum_test::TestServer::new(aether_api::router(state)).unwrap();
+    let (user, token) = common::user_with_token(&state, "poddisc").await;
+    let server = axum_test::TestServer::new(aether_api::router(state.clone())).unwrap();
     Env {
         server,
         token,
         replay,
+        state,
+        user,
     }
 }
 
@@ -325,6 +329,141 @@ async fn chart_country_changes_chart_path(pool: PgPool) {
             .asked()
             .contains(&"GET /de/rss/toppodcasts/limit=200/json".to_string())
     );
+}
+
+// ---- D-319: each profile chooses its own chart country; the server-wide one is the default ----
+
+/// The recorded US charts also answered for `countries` (same shows), so a request's path names
+/// the country it was made for.
+fn recording_for(countries: &[&str]) -> Recording {
+    let mut rec = recording();
+    let us: Vec<Entry> = rec
+        .0
+        .iter()
+        .filter(|e| e.url.starts_with("/us/rss/"))
+        .cloned()
+        .collect();
+    for cc in countries {
+        for e in &us {
+            rec.0.push(Entry {
+                url: e.url.replacen("/us/", &format!("/{cc}/"), 1),
+                ..e.clone()
+            });
+        }
+    }
+    rec
+}
+
+/// The chart countries asked of Apple so far, one per chart request, in order.
+fn chart_countries(replay: &Replay) -> Vec<String> {
+    replay
+        .asked()
+        .iter()
+        .filter_map(|a| a.strip_prefix("GET /"))
+        .filter(|path| path.contains("/rss/toppodcasts/"))
+        .map(|path| path[..2].to_string())
+        .collect()
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn every_chart_route_uses_the_requesting_profiles_country(pool: PgPool) {
+    let show = store_dnd(&pool).await;
+    let env = env_with(pool.clone(), recording_for(&["pl", "de"])).await;
+    // The server-wide default (admin) is `de`; the main profile chooses `pl` for itself.
+    env.server
+        .post("/api/system-settings")
+        .authorization_bearer(&env.token)
+        .json(&json!({ "podcastChartCountry": "de" }))
+        .await
+        .assert_status_ok();
+    let saved: Value = env
+        .server
+        .post("/api/settings")
+        .authorization_bearer(&env.token)
+        .json(&json!({ "podcastChartCountry": " PL " }))
+        .await
+        .json();
+    assert_eq!(saved["podcastChartCountry"], "pl");
+    assert_eq!(saved["podcastChartCountryDefault"], "de");
+    podcasts::subscribe(&pool, env.user.main_profile(), show)
+        .await
+        .unwrap();
+    for path in [
+        "/api/podcasts/charts".to_string(),
+        "/api/podcasts/charts?category=1495".to_string(),
+        "/api/podcasts/discover/top".to_string(),
+        "/api/podcasts/discover/genre/1303".to_string(),
+        "/api/podcasts/discover/genres?genres=1502".to_string(),
+        "/api/podcasts/for-you".to_string(),
+        format!("/api/podcasts/{show}/similar"),
+        format!("/api/podcasts/preview/{DND}/similar"),
+    ] {
+        let res = env.get(&path).await;
+        res.assert_status_ok();
+        assert_ne!(res.text(), "[]", "{path}");
+    }
+    let asked = chart_countries(&env.replay);
+    assert!(!asked.is_empty());
+    assert!(asked.iter().all(|cc| cc == "pl"), "{asked:?}");
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_profile_without_a_choice_follows_the_server_default(pool: PgPool) {
+    let env = env_with(pool.clone(), recording_for(&["pl", "de"])).await;
+    let guest = aether_db::profiles::create(
+        &pool,
+        env.user.account(),
+        aether_db::profiles::NewProfile {
+            name: "Guest".into(),
+            kind: aether_core::profile::ProfileKind::Standard,
+            avatar: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let guest_token = env.state.jwt.issue_access(
+        env.user.account(),
+        guest.id,
+        &env.user.username,
+        &env.user.role,
+        env.user.token_version,
+    );
+    env.server
+        .post("/api/system-settings")
+        .authorization_bearer(&env.token)
+        .json(&json!({ "podcastChartCountry": "de" }))
+        .await
+        .assert_status_ok();
+    env.server
+        .post("/api/settings")
+        .authorization_bearer(&env.token)
+        .json(&json!({ "podcastChartCountry": "pl" }))
+        .await
+        .assert_status_ok();
+    let as_guest = |path: &'static str| env.server.get(path).authorization_bearer(&guest_token);
+    let mine: Value = as_guest("/api/settings").await.json();
+    assert_eq!(mine["podcastChartCountry"], Value::Null);
+    assert_eq!(mine["podcastChartCountryDefault"], "de");
+    as_guest("/api/podcasts/charts").await.assert_status_ok();
+    env.get("/api/podcasts/charts").await.assert_status_ok();
+    // Each profile asked for its own country once: no shared answer across countries.
+    assert_eq!(chart_countries(&env.replay), ["de", "pl"]);
+    // Clearing the choice returns the main profile to the server default (already cached).
+    let cleared: Value = env
+        .server
+        .post("/api/settings")
+        .authorization_bearer(&env.token)
+        .json(&json!({ "podcastChartCountry": null }))
+        .await
+        .json();
+    assert_eq!(cleared["podcastChartCountry"], Value::Null);
+    env.get("/api/podcasts/discover/top")
+        .await
+        .assert_status_ok();
+    assert_eq!(chart_countries(&env.replay), ["de", "pl"]);
+    let guest_view: Value = as_guest("/api/settings").await.json();
+    assert_eq!(guest_view["podcastChartCountry"], Value::Null);
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]

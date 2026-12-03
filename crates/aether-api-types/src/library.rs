@@ -54,9 +54,10 @@ pub struct Album {
     pub id: Uuid,
     pub title: String,
     pub year: Option<i32>,
-    /// Bare album id; the cover is `/api/library/cover-art/<coverArt>`.
-    pub cover_url: String,
-    pub cover_art: String,
+    /// Bare album id; the cover is `/api/library/cover-art/<coverArt>`. `None` when the album
+    /// has no picture (D-385).
+    pub cover_url: Option<String>,
+    pub cover_art: Option<String>,
     pub artist_id: Uuid,
     pub artist: AlbumArtistRef,
     pub is_compilation: bool,
@@ -97,10 +98,26 @@ pub struct TrackAlbumRef {
     pub id: Uuid,
     pub title: String,
     pub year: Option<i32>,
-    pub cover_url: String,
-    pub cover_art: String,
+    pub cover_url: Option<String>,
+    pub cover_art: Option<String>,
     pub artist_id: Uuid,
     pub artist: AlbumArtistRef,
+}
+
+/// `GET /library/tracks/:id/stream-info[?quality=]`: what `/stream` with the same `quality`
+/// serves. `format`/`bitrateKbps` describe the served bytes (for a transcode the nominal MP3
+/// target, for the original the file's metadata average); `source*` always describe the file.
+/// Unknown or non-positive values are `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamInfo {
+    /// `original`, `high`, `medium` or `low`: pin it in the stream URL to get these bytes.
+    pub quality: String,
+    pub transcoded: bool,
+    pub format: Option<String>,
+    pub bitrate_kbps: Option<i32>,
+    pub source_format: Option<String>,
+    pub source_bitrate_kbps: Option<i32>,
 }
 
 /// One entry of `GET /library/tracks`.

@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::country::Country;
 use crate::feed::FeedEpisode;
 use crate::upstream::{Upstream, classify};
 
@@ -421,21 +422,34 @@ impl Catalog {
         }
     }
 
-    /// `chartCountry` (`podcastCatalog.ts:134-138`): the setting, lowercase, if it is two
-    /// letters; else `us`.
-    pub async fn chart_country(&self) -> String {
+    /// `chartCountry` (`podcastCatalog.ts:134-138`): the server-wide setting, if it is two letters
+    /// (any case); else `us`. For work done for no profile in particular.
+    pub async fn chart_country(&self) -> Country {
         let stored = aether_db::podcasts::chart_country(&self.0.pool)
             .await
             .unwrap_or_else(|e| {
                 tracing::warn!(error = %e, "could not read podcastChartCountry");
                 None
             });
-        let cc = stored.unwrap_or_else(|| "us".into()).to_lowercase();
-        if cc.len() == 2 && cc.bytes().all(|b| b.is_ascii_lowercase()) {
-            cc
-        } else {
-            "us".into()
-        }
+        stored
+            .as_deref()
+            .and_then(Country::parse)
+            .unwrap_or(Country::US)
+    }
+
+    /// The chart country `profile` sees (D-319): its own choice, else the server-wide setting if it
+    /// is two letters, else `us`.
+    pub async fn chart_country_for(&self, profile: ProfileId) -> Country {
+        let stored = aether_db::podcasts::chart_country_for(&self.0.pool, profile)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "could not read the profile's chart country");
+                None
+            });
+        stored
+            .as_deref()
+            .and_then(Country::parse)
+            .unwrap_or(Country::US)
     }
 
     /// Every podcast category Apple has, top-level and sub-categories, flattened (7 days).
@@ -461,9 +475,9 @@ impl Catalog {
     pub async fn chart(
         &self,
         category: Option<i32>,
+        country: Country,
         priority: Priority,
     ) -> Result<Vec<ChartShow>, Upstream> {
-        let country = self.chart_country().await;
         let genre = category.map_or(String::new(), |c| format!("/genre={c}"));
         let path = format!("/{country}/rss/toppodcasts/limit={CHART_MAX}{genre}/json");
         let req = Req::get(Host::Itunes, &path)
@@ -715,8 +729,12 @@ impl Catalog {
 
     /// Rows from what `profile` follows (`forYou`, `podcastCatalog.ts:360-387`): the categories of
     /// their shows weighed `(sub-category ? 2 : 1) / (position + 1)`, the top three, each that
-    /// category's chart without shows already followed, twelve a row.
-    pub async fn for_you(&self, profile: ProfileId) -> Result<Vec<ForYouRow>, Upstream> {
+    /// category's chart (in `country`) without shows already followed, twelve a row.
+    pub async fn for_you(
+        &self,
+        profile: ProfileId,
+        country: Country,
+    ) -> Result<Vec<ForYouRow>, Upstream> {
         const ROWS: usize = 3;
         const PER_ROW: usize = 12;
         let subs = aether_db::podcasts::followed(&self.0.pool, profile)
@@ -751,7 +769,7 @@ impl Catalog {
         let mut out = Vec::new();
         for (id, _, because) in weight.into_iter().take(ROWS) {
             let shows: Vec<ChartShow> = self
-                .chart(Some(id), Priority::Interactive)
+                .chart(Some(id), country, Priority::Interactive)
                 .await?
                 .into_iter()
                 .filter(|p| !followed.contains(p.itunes_id.as_str()))
@@ -778,18 +796,22 @@ impl Catalog {
 
     /// Shows like this one (`similarShows`): those on its categories' charts, closest category
     /// list first (shared over all, from Apple's full list for each show), then chart order;
-    /// twelve.
+    /// twelve. The charts are `country`'s.
     pub async fn similar(
         &self,
         itunes: Option<&str>,
         category_ids: &[i32],
+        country: Country,
     ) -> Result<Vec<DiscoveryItem>, Upstream> {
         const LIMIT: usize = 12;
         let target: HashSet<i32> = category_ids.iter().copied().collect();
         let mut seen = HashSet::new();
         let mut candidates: Vec<ChartShow> = Vec::new();
         for id in category_ids {
-            for p in self.chart(Some(*id), Priority::Interactive).await? {
+            for p in self
+                .chart(Some(*id), country, Priority::Interactive)
+                .await?
+            {
                 if Some(p.itunes_id.as_str()) == itunes || !seen.insert(p.itunes_id.clone()) {
                     continue;
                 }

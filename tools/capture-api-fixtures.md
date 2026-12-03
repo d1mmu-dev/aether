@@ -25,7 +25,7 @@ Captured against `feature/m-sync-e` source HEAD `6a89022e8149df6709bbeb82e5704d1
 | --- | --- | --- |
 | me_response | GET /api/auth/me | onboarded admin; no `enrichmentSettings` |
 | settings_response | GET /api/settings | signed-in admin |
-| public_config_response | GET /api/system-settings/public-config | default empty public URL, `canAcquire=false` |
+| public_config_response | GET /api/system-settings/public-config | default empty public URL, `canAcquire=false`; `canAcquireSoulseek=false` added by hand in M7 Task 5b (D-304), not recaptured |
 | library_removals_response | GET /api/library/removals | fresh scan; zero removals |
 | playlist_create_response | POST /api/playlists | Road trip |
 | playlist_update_response | PUT /api/playlists/{id} | `reverseOrder=true` |

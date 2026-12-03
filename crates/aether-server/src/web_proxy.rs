@@ -21,6 +21,8 @@ use axum::response::{IntoResponse, Response};
 pub const WEB_ROUTES: &[&str] = &[
     "/login",
     "/setup",
+    "/onboarding",
+    "/sync",
     "/collection",
     "/search",
     "/playlists",
@@ -29,7 +31,13 @@ pub const WEB_ROUTES: &[&str] = &[
     "/podcasts",
     "/vibe",
     "/radio",
+    "/stats",
+    "/soulseek",
+    "/identification",
     "/mix",
+    "/album",
+    "/artist",
+    "/changelog",
 ];
 
 /// Pages matched by the exact path only. `/` is `aether-web`'s home (`Route::new` maps it to the artists
@@ -159,6 +167,8 @@ mod tests {
             "/login",
             "/login/",
             "/setup",
+            "/onboarding",
+            "/sync",
             "/collection",
             "/collection/albums",
             "/collection/tracks",
@@ -171,7 +181,13 @@ mod tests {
             "/podcasts/category",
             "/vibe",
             "/radio",
+            "/stats",
+            "/soulseek",
+            "/identification",
             "/mix",
+            "/album",
+            "/artist",
+            "/changelog",
         ] {
             assert!(is_web_route(ok), "{ok}");
         }
@@ -184,6 +200,17 @@ mod tests {
             "/podcastsx",
             "/vibes",
             "/radios",
+            "/soulseeks",
+            "/identifications",
+            "/albums",
+            "/artists",
+            "/changelogs",
+            "/api/whats-new/changelog",
+            "/albumx",
+            "/api/library/albums",
+            "/api/library/artists",
+            "/api/library/autotag/albums",
+            "/api/soulseek/search",
             "/mixes",
             "/api/mixes",
             "/api/library/radio",

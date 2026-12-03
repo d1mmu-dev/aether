@@ -85,16 +85,58 @@ pub fn mix_item(t: &MixTrack) -> QueueItem {
     }
 }
 
-/// Upstream `formatTotalDuration`: whole minutes, at least one; `N min`, `H hr`, `H hr M min`.
-pub fn total_duration(seconds: i64) -> String {
-    // `Math.round(seconds / 60)`: halves round up.
-    let total = ((seconds.max(0) + 30) / 60).max(1);
-    let (hours, mins) = (total / 60, total % 60);
-    match (hours, mins) {
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} hr"),
-        (h, m) => format!("{h} hr {m} min"),
-    }
+/// `GET /api/mixes/mood/buckets/presets`: the Mood Mixer's moods with how many songs each has.
+pub const PRESETS_PATH: &str = "/api/mixes/mood/buckets/presets";
+
+/// `GET /api/mixes/mood/buckets/<mood>`: a fresh mix of that mood.
+pub fn bucket_path(mood: &str) -> String {
+    format!("/api/mixes/mood/buckets/{}", encode_query(mood))
+}
+
+/// `POST /api/mixes/mood/buckets/<mood>/save`: keeps the mix just played for Home.
+pub fn bucket_save_path(mood: &str) -> String {
+    format!("{}/save", bucket_path(mood))
+}
+
+/// The save's body: the ids actually played, so the saved mix is the one heard (upstream `saveMoodBucketMix`).
+pub fn bucket_save_body(track_ids: &[String]) -> serde_json::Value {
+    serde_json::json!({ "trackIds": track_ids })
+}
+
+/// One preset (upstream `MoodBucketPreset`); the Mood Mixer draws its own names, colours and icons.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoodPreset {
+    pub id: String,
+    pub track_count: i64,
+    /// Library songs whose moods are not analysed yet (the same on every preset).
+    #[serde(default)]
+    pub pending_tracks: i64,
+}
+
+/// A mood's mix (upstream `MoodBucketMix`): only its songs are used.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct MoodBucketMix {
+    #[serde(default)]
+    pub tracks: Vec<MixTrack>,
+}
+
+pub async fn presets(client: &ApiClient) -> Result<Vec<MoodPreset>, ApiError> {
+    client.get(PRESETS_PATH).await
+}
+
+pub async fn bucket(client: &ApiClient, mood: &str) -> Result<MoodBucketMix, ApiError> {
+    client.get(&bucket_path(mood)).await
+}
+
+pub async fn save_bucket(
+    client: &ApiClient,
+    mood: &str,
+    track_ids: &[String],
+) -> Result<serde_json::Value, ApiError> {
+    client
+        .post(&bucket_save_path(mood), &bucket_save_body(track_ids))
+        .await
 }
 
 pub async fn mixes(client: &ApiClient, tz: &str) -> Result<Vec<Mix>, ApiError> {
@@ -188,6 +230,29 @@ mod tests {
     }
 
     #[test]
+    fn mood_mixer_calls_match_upstream() {
+        assert_eq!(PRESETS_PATH, "/api/mixes/mood/buckets/presets");
+        assert_eq!(bucket_path("happy"), "/api/mixes/mood/buckets/happy");
+        assert_eq!(bucket_save_path("sad"), "/api/mixes/mood/buckets/sad/save");
+        assert_eq!(
+            bucket_save_body(&["a".into(), "b".into()]),
+            json!({"trackIds": ["a", "b"]})
+        );
+        let presets: Vec<MoodPreset> = serde_json::from_str(include_str!(
+            "../../../aether-api-types/tests/fixtures/m5b_heads_presets_response.json"
+        ))
+        .unwrap();
+        assert_eq!(presets.len(), 5);
+        assert!(presets.iter().any(|p| p.id == "party"));
+        let mix: MoodBucketMix = serde_json::from_str(include_str!(
+            "../../../aether-api-types/tests/fixtures/m5b_heads_bucket_response.json"
+        ))
+        .unwrap();
+        assert!(!mix.tracks.is_empty());
+        assert!(mix.tracks.iter().all(|t| !t.id.is_empty()));
+    }
+
+    #[test]
     fn a_mix_track_plays_with_its_album_artist_and_cover() {
         let t = track(None);
         let item = mix_item(&t);
@@ -205,15 +270,5 @@ mod tests {
         assert_eq!(album.cover_art, t.album.cover_url);
         assert_eq!(mix_item(&track(Some("Edited"))).title, "Edited");
         assert_eq!(mix_item(&track(Some(""))).title, t.title);
-    }
-
-    #[test]
-    fn the_total_reads_like_upstream() {
-        assert_eq!(total_duration(0), "1 min");
-        assert_eq!(total_duration(29), "1 min");
-        assert_eq!(total_duration(90), "2 min");
-        assert_eq!(total_duration(59 * 60), "59 min");
-        assert_eq!(total_duration(3600), "1 hr");
-        assert_eq!(total_duration(3600 + 5 * 60 + 31), "1 hr 6 min");
     }
 }

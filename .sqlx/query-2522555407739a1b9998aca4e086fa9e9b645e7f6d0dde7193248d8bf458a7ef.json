@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH due AS (\n               SELECT t.id, (t.year IS NOT NULL AND t.year IS DISTINCT FROM b.year) AS conflict\n               FROM tracks t JOIN albums b ON b.id = t.album_id\n               WHERE t.album_id = ANY($1)\n                 AND (t.guessed -> 'yearConflict')\n                     IS DISTINCT FROM to_jsonb(t.year IS NOT NULL AND t.year IS DISTINCT FROM b.year)\n               ORDER BY t.id\n               FOR NO KEY UPDATE OF t)\n           UPDATE tracks t SET guessed = jsonb_set(t.guessed, '{yearConflict}', to_jsonb(due.conflict)),\n                               updated_at = now()\n           FROM due WHERE due.id = t.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2522555407739a1b9998aca4e086fa9e9b645e7f6d0dde7193248d8bf458a7ef"
+}

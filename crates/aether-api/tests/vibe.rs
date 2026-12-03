@@ -757,6 +757,11 @@ async fn map_shape_one_scale_sorted_rows_and_readings(pool: PgPool) {
     let b = mapped(&pool, "B", [4.0, 6.0, 10.0]).await;
     sqlx::query("INSERT INTO track_clap_readings (track_id,embedded_at,instrumentalness,acousticness,valence_raw,arousal_raw) SELECT track_id,created_at,0.3,0.4,0.75,0.6 FROM track_embeddings WHERE track_id=$1")
         .bind(a.track).execute(&pool).await.unwrap();
+    // The scan found no picture for these albums (D-385).
+    sqlx::query("UPDATE albums SET art_found = false")
+        .execute(&pool)
+        .await
+        .unwrap();
     // Spec §4.4: the map needs the feel probe; without it stale layouts are hidden.
     let state = with_assets(common::state(pool), true, false);
     let (_, token) = common::user_with_token(&state, "listener").await;
@@ -878,4 +883,142 @@ async fn map_gzip_cache_tracks_content_not_just_layout_version(pool: PgPool) {
         serde_json::from_reader(flate2::read::GzDecoder::new(versioned.as_bytes().as_ref()))
             .unwrap();
     assert_eq!(data["computedAt"], "2026-01-02T03:04:05.678Z");
+}
+
+async fn map_get(
+    srv: &TestServer,
+    token: &str,
+    encoding: &str,
+    extra: &[(&'static str, &str)],
+) -> axum_test::TestResponse {
+    let mut req = srv
+        .get("/api/vibe/map")
+        .authorization_bearer(token)
+        .add_header("accept-encoding", encoding.to_owned());
+    for (name, value) in extra {
+        req = req.add_header(*name, (*value).to_owned());
+    }
+    req.await
+}
+
+fn weak_validator(res: &axum_test::TestResponse) -> String {
+    let etag = res.header("etag").to_str().unwrap().to_owned();
+    let (len, hash) = etag
+        .strip_prefix("W/\"")
+        .and_then(|e| e.strip_suffix('"'))
+        .and_then(|e| e.split_once('-'))
+        .unwrap();
+    assert_eq!(
+        usize::from_str_radix(len, 16).unwrap(),
+        res.as_bytes().len(),
+        "{etag}"
+    );
+    assert_eq!(hash.len(), 27, "{etag}");
+    etag
+}
+
+/// D-185 / Express 4 `res.send`: a weak validator over the exact bytes of each representation, and `fresh` 0.5.2.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn map_weak_validators_follow_the_bytes_of_each_representation(pool: PgPool) {
+    let s = mapped(&pool, "Before", [0.0; 3]).await;
+    let state = with_assets(common::state(pool.clone()), true, false);
+    let (_, token) = common::user_with_token(&state, "listener").await;
+    let srv = TestServer::new(aether_api::router(state)).unwrap();
+    let plain = map_get(&srv, &token, "identity", &[]).await;
+    plain.assert_status_ok();
+    let plain_tag = weak_validator(&plain);
+    let gzip = map_get(&srv, &token, "gzip", &[]).await;
+    gzip.assert_header("content-encoding", "gzip");
+    let gzip_tag = weak_validator(&gzip);
+    assert_ne!(plain_tag, gzip_tag);
+    for (encoding, tag) in [("identity", &plain_tag), ("gzip", &gzip_tag)] {
+        let strong = tag.trim_start_matches("W/");
+        for inm in [tag.as_str(), strong, &format!("\"x\", {tag}"), "*"] {
+            let res = map_get(&srv, &token, encoding, &[("if-none-match", inm)]).await;
+            res.assert_status(axum::http::StatusCode::NOT_MODIFIED);
+            assert!(res.as_bytes().is_empty(), "{encoding} {inm}");
+            res.assert_header("etag", tag.as_str());
+            res.assert_header("vary", "Accept-Encoding");
+        }
+        // End-to-end reload and an unsupported Last-Modified comparison stay full responses.
+        for extra in [
+            [
+                ("if-none-match", tag.as_str()),
+                ("cache-control", "max-age=0, no-cache"),
+            ],
+            [
+                ("if-none-match", tag.as_str()),
+                ("if-modified-since", "Wed, 21 Oct 2015 07:28:00 GMT"),
+            ],
+        ] {
+            map_get(&srv, &token, encoding, &extra)
+                .await
+                .assert_status_ok();
+        }
+        map_get(
+            &srv,
+            &token,
+            encoding,
+            &[("if-modified-since", "Wed, 21 Oct 2015 07:28:00 GMT")],
+        )
+        .await
+        .assert_status_ok();
+    }
+    // A validator never crosses representations.
+    map_get(
+        &srv,
+        &token,
+        "identity",
+        &[("if-none-match", gzip_tag.as_str())],
+    )
+    .await
+    .assert_status_ok();
+    map_get(
+        &srv,
+        &token,
+        "gzip",
+        &[("if-none-match", plain_tag.as_str())],
+    )
+    .await
+    .assert_status_ok();
+    // Negotiation still answers before a conditional or a read.
+    let bad = map_get(&srv, &token, "gzip;q=bogus", &[("if-none-match", "*")]).await;
+    bad.assert_status(axum::http::StatusCode::BAD_REQUEST);
+    assert!(bad.maybe_header("etag").is_none());
+    map_get(&srv, &token, "identity;q=0", &[("if-none-match", "*")])
+        .await
+        .assert_status(axum::http::StatusCode::NOT_ACCEPTABLE);
+    sqlx::query("UPDATE tracks SET title='After' WHERE id=$1")
+        .bind(s.track)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (encoding, old) in [("identity", &plain_tag), ("gzip", &gzip_tag)] {
+        let changed = map_get(&srv, &token, encoding, &[("if-none-match", old.as_str())]).await;
+        changed.assert_status_ok();
+        assert_ne!(&weak_validator(&changed), old);
+    }
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn computing_map_carries_its_express_validator(pool: PgPool) {
+    mapped(&pool, "Pending", [0.0; 3]).await;
+    sqlx::query("DELETE FROM matching_map")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let state = with_assets(common::state(pool), true, false);
+    let (_, token) = common::user_with_token(&state, "listener").await;
+    let srv = TestServer::new(aether_api::router(state)).unwrap();
+    let res = map_get(&srv, &token, "gzip", &[]).await;
+    res.assert_status(axum::http::StatusCode::ACCEPTED);
+    res.assert_header("etag", "W/\"12-01nyK7ccFq4YSQ339mOKoKcOqPM\"");
+    map_get(
+        &srv,
+        &token,
+        "gzip",
+        &[("if-none-match", "W/\"12-01nyK7ccFq4YSQ339mOKoKcOqPM\"")],
+    )
+    .await
+    .assert_status(axum::http::StatusCode::NOT_MODIFIED);
 }

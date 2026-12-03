@@ -206,6 +206,11 @@ async fn all_random_300_sample(pool: PgPool) {
     songs.push(song("gone0").artist("a0").missing());
     songs.push(song("gone1").artist("a1").missing());
     let e = env(pool, &songs).await;
+    // The scan found no picture for any album (D-385).
+    sqlx::query("UPDATE albums SET art_found = false")
+        .execute(&e.pool)
+        .await
+        .unwrap();
     let gone = [e.t("gone0"), e.t("gone1")];
     for (limit, want) in [
         (None, 50),
@@ -272,7 +277,7 @@ async fn all_random_300_sample(pool: PgPool) {
     );
     assert_eq!(row["artist"]["name"], json!(artist));
     assert_eq!(row["album"]["title"], json!(artist));
-    // No cover image stored: no cover token (D-265).
+    // No cover image stored and no picture found: no cover token (D-265, D-385).
     assert_eq!(row["album"]["coverArt"], Value::Null);
 }
 

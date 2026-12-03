@@ -49,7 +49,9 @@ const PLAYABLE: &str = "t.missing_since IS NULL";
 /// The album's year as upstream's `getEffectiveYear` reads it, without aether's absent original year.
 const YEAR: &str = "COALESCE(a.display_year, a.year)";
 /// The album's cover token (D-265): its id when a cover image is stored.
-const COVER: &str = "CASE WHEN a.image_path IS NOT NULL THEN a.id::text END";
+/// The album id when the album may have a cover to show (D-385).
+const COVER: &str =
+    "CASE WHEN (a.image_path IS NOT NULL OR a.art_found IS NOT FALSE) THEN a.id::text END";
 /// The analysis stage done (upstream `analysisStatus = 'completed'`).
 const ANALYSED: &str = "EXISTS (SELECT 1 FROM track_stages s WHERE s.track_id = t.id AND s.stage = 'analysis' AND s.status = 'done')";
 

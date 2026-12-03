@@ -2,8 +2,8 @@
 //!
 //! Login, setup (onboarding), the library browse root with its albums / tracks drill-downs, search,
 //! playlists (list and detail), settings and podcasts (home, a followed show or an Apple preview,
-//! a category's chart), the vibe map, radio, and the Home root `/` (the artists collection with the "Made for you"
-//! mixes above it) with a mix's page `/mix?id=<mix id>`.
+//! a category's chart), the vibe map, radio, Soulseek downloads, and the Home page `/` with a mix's page
+//! `/mix?id=<mix id>`.
 
 use std::fmt;
 
@@ -11,9 +11,13 @@ use std::fmt;
 pub enum Route {
     Login,
     Setup,
+    /// `/onboarding`: the first-run integrations step after the account is made (upstream step 2).
+    Onboarding,
+    /// `/sync`: the first library scan after setup (upstream `app/sync`).
+    Sync,
     Profiles,
-    /// `/`: the artists collection with the "Made for you" mixes above it (owner 2026-11-22: no separate Home page
-    /// until M10).
+    /// `/`: the Home page (greeting, Library radio, Continue listening, Recently added, Made for you,
+    /// Recommended; upstream `app/page.tsx`).
     Home,
     /// `/collection`: the browse root (artists).
     Artists,
@@ -56,11 +60,32 @@ pub enum Route {
     },
     /// `/radio`: every station (upstream `app/radio/page.tsx`).
     Radio,
+    /// `/stats`: read-only listening totals and rankings for the current profile.
+    Stats,
+    /// `/soulseek`: Soulseek search and downloads through slskd (admin on the main profile; the page
+    /// itself checks, the route is only signed-in).
+    Soulseek,
+    /// `/identification`, optionally `?album=<uuid>`: the administrator's read-only review of stored
+    /// metadata identification proposals (admin on the main profile; the page itself checks).
+    Identification {
+        album: Option<String>,
+    },
     /// `/mix?id=<mix id>`: one Home mix (upstream `app/mix/[id]/page.tsx`). Mix ids are generated per day and
     /// profile (`deep-cuts-2026-11-22`, `genre-<uuid>-<day>`, `your-mood-mix-<ms>`), not UUIDs.
     Mix {
         id: String,
     },
+    /// `/album?id=<uuid>`: one library album (upstream `app/album/[id]/page.tsx`).
+    Album {
+        id: String,
+    },
+    /// `/artist?id=<uuid>`: one library artist (upstream `app/artist/[id]/page.tsx`).
+    Artist {
+        id: String,
+    },
+    /// `/changelog`: every release, newest first (upstream `app/changelog/page.tsx`). Its fragment
+    /// (`/changelog#<version>`) is a deep link the page reads itself.
+    Changelog,
     NotFound,
 }
 
@@ -70,6 +95,7 @@ impl Route {
     pub fn page(&self) -> Route {
         match self {
             Route::Vibe { .. } => Route::Vibe { track: None },
+            Route::Identification { .. } => Route::Identification { album: None },
             other => other.clone(),
         }
     }
@@ -106,6 +132,8 @@ impl Route {
             },
             "/login" => Route::Login,
             "/setup" => Route::Setup,
+            "/onboarding" => Route::Onboarding,
+            "/sync" => Route::Sync,
             "/profiles" => Route::Profiles,
             "/collection/albums" => {
                 param("artist").map_or(Route::NotFound, |artist| Route::Albums { artist })
@@ -118,7 +146,21 @@ impl Route {
             "/settings" => Route::Settings,
             "/podcasts" => Route::Podcasts,
             "/radio" => Route::Radio,
+            "/stats" => Route::Stats,
+            "/changelog" => Route::Changelog,
+            "/soulseek" => Route::Soulseek,
+            "/identification" => {
+                param("album").map_or(Route::NotFound, |album| Route::Identification { album })
+            }
             "/vibe" => param("track").map_or(Route::NotFound, |track| Route::Vibe { track }),
+            "/album" => match param("id") {
+                Ok(Some(id)) => Route::Album { id },
+                _ => Route::NotFound,
+            },
+            "/artist" => match param("id") {
+                Ok(Some(id)) => Route::Artist { id },
+                _ => Route::NotFound,
+            },
             "/podcasts/show" => match (param("id"), raw(query, "itunesId")) {
                 (Ok(Some(id)), _) => Route::PodcastShow { id },
                 (Ok(None), Some(itunes)) if is_number(itunes) => Route::PodcastPreview {
@@ -172,6 +214,8 @@ impl fmt::Display for Route {
         match self {
             Route::Login => f.write_str("/login"),
             Route::Setup => f.write_str("/setup"),
+            Route::Onboarding => f.write_str("/onboarding"),
+            Route::Sync => f.write_str("/sync"),
             Route::Profiles => f.write_str("/profiles"),
             Route::Home => f.write_str("/"),
             Route::Artists => f.write_str("/collection"),
@@ -190,7 +234,14 @@ impl fmt::Display for Route {
             Route::Vibe { track: None } => f.write_str("/vibe"),
             Route::Vibe { track: Some(id) } => write!(f, "/vibe?track={id}"),
             Route::Radio => f.write_str("/radio"),
+            Route::Stats => f.write_str("/stats"),
+            Route::Soulseek => f.write_str("/soulseek"),
+            Route::Identification { album: None } => f.write_str("/identification"),
+            Route::Identification { album: Some(id) } => write!(f, "/identification?album={id}"),
             Route::Mix { id } => write!(f, "/mix?id={id}"),
+            Route::Album { id } => write!(f, "/album?id={id}"),
+            Route::Artist { id } => write!(f, "/artist?id={id}"),
+            Route::Changelog => f.write_str("/changelog"),
             Route::NotFound => f.write_str("/404"),
         }
     }
@@ -204,7 +255,43 @@ impl From<String> for Route {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stats_is_an_authenticated_page() {
+        for url in ["/stats", "/stats/", "/stats?period=30d"] {
+            let route = Route::new(url);
+            assert_eq!(route.to_string(), "/stats");
+            assert!(route.requires_auth());
+        }
+    }
+
     use super::*;
+
+    #[test]
+    fn identification_is_an_authenticated_page_with_an_optional_album() {
+        for url in ["/identification", "/identification/", "/identification?q=x"] {
+            let route = Route::new(url);
+            assert_eq!(route, Route::Identification { album: None }, "{url}");
+            assert_eq!(route.to_string(), "/identification");
+            assert!(route.requires_auth());
+        }
+        let selected = Route::new(&format!("/identification?album={ID}"));
+        assert_eq!(
+            selected,
+            Route::Identification {
+                album: Some(ID.into())
+            }
+        );
+        assert_eq!(selected.to_string(), format!("/identification?album={ID}"));
+        // Choosing another album keeps the same page mounted (its list, filter and page survive).
+        assert_eq!(selected.page(), Route::Identification { album: None });
+        for bad in [
+            "/identification?album=../x",
+            "/identification?album=%2F",
+            "/identifications",
+        ] {
+            assert_eq!(Route::new(bad), Route::NotFound, "{bad}");
+        }
+    }
 
     const ID: &str = "01a1aad3-f0c4-710b-b701-36f9f6b6972e";
 
@@ -220,6 +307,8 @@ mod tests {
         vec![
             ("/login", Route::Login),
             ("/setup", Route::Setup),
+            ("/onboarding", Route::Onboarding),
+            ("/sync", Route::Sync),
             ("/collection", Route::Artists),
             ("/collection/albums", Route::Albums { artist: None }),
             ("/collection/tracks", Route::Tracks { album: None }),
@@ -228,6 +317,7 @@ mod tests {
             ("/settings", Route::Settings),
             ("/podcasts", Route::Podcasts),
             ("/radio", Route::Radio),
+            ("/soulseek", Route::Soulseek),
         ]
     }
 
@@ -400,6 +490,57 @@ mod tests {
     }
 
     #[test]
+    fn album_and_artist_pages_take_a_uuid_query_param() {
+        let album = Route::Album { id: ID.into() };
+        assert_eq!(album.to_string(), format!("/album?id={ID}"));
+        assert_eq!(Route::new(&format!("/album?id={ID}")), album);
+        assert_eq!(Route::new(&format!("/album/?id={ID}#x")), album);
+        let artist = Route::Artist { id: ID.into() };
+        assert_eq!(artist.to_string(), format!("/artist?id={ID}"));
+        assert_eq!(Route::new(&format!("/artist?x=1&id={ID}")), artist);
+        for route in [&album, &artist] {
+            assert!(route.requires_auth(), "{route}");
+            assert_eq!(&route.page(), route, "{route}");
+            assert_eq!(&Route::from(route.to_string()), route);
+        }
+        for url in [
+            "/album",
+            "/album?id=",
+            "/album?id=<script>",
+            "/album?id=a/b",
+            "/album?id=%2F",
+            "/album/x",
+            "/albums",
+            "/artist",
+            "/artist?id=",
+            "/artist?id=../x",
+            "/artist?id=zażółć",
+            "/artists",
+        ] {
+            assert_eq!(Route::new(url), Route::NotFound, "{url}");
+        }
+    }
+
+    #[test]
+    fn changelog_is_a_guarded_page_whose_fragment_stays_in_the_page() {
+        for url in [
+            "/changelog",
+            "/changelog/",
+            "/changelog#1.11.0",
+            "/changelog?x=1",
+        ] {
+            assert_eq!(Route::new(url), Route::Changelog, "{url}");
+        }
+        assert_eq!(Route::Changelog.to_string(), "/changelog");
+        assert_eq!(Route::from(Route::Changelog.to_string()), Route::Changelog);
+        assert_eq!(Route::Changelog.page(), Route::Changelog);
+        assert!(Route::Changelog.requires_auth());
+        for url in ["/changelogs", "/changelog/1.11.0", "/whats-new"] {
+            assert_eq!(Route::new(url), Route::NotFound, "{url}");
+        }
+    }
+
+    #[test]
     fn radio_page_is_guarded_and_takes_no_params() {
         assert_eq!(Route::new("/radio/"), Route::Radio);
         assert_eq!(Route::new("/radio?x=1"), Route::Radio);
@@ -407,6 +548,18 @@ mod tests {
         assert_eq!(Route::Radio.page(), Route::Radio);
         assert!(Route::Radio.requires_auth());
         assert_eq!(Route::new("/radio/stations"), Route::NotFound);
+    }
+
+    #[test]
+    fn soulseek_page_is_guarded_and_takes_no_params() {
+        assert_eq!(Route::new("/soulseek/"), Route::Soulseek);
+        assert_eq!(Route::new("/soulseek?q=x"), Route::Soulseek);
+        assert_eq!(Route::Soulseek.to_string(), "/soulseek");
+        assert_eq!(Route::Soulseek.page(), Route::Soulseek);
+        assert!(Route::Soulseek.requires_auth());
+        for url in ["/soulseek/search", "/soulseek/downloads", "/soulseeks"] {
+            assert_eq!(Route::new(url), Route::NotFound, "{url}");
+        }
     }
 
     #[test]

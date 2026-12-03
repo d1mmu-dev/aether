@@ -17,19 +17,21 @@ The Docker image builds aether-web with `vertigo build aether-web --dest-dir /sr
 (`rustup target add wasm32-unknown-unknown`). The plan named vertigo 0.6.3 and a nightly requirement; both
 turned out stale: `vertigo-macro` 0.6.x/0.6.4 fails on current nightly (`Span::source_file` was removed from
 `proc_macro`) and `vertigo-cli` < 0.12 has no library target, which the in-process SSR design (spec §3) needs.
-vertigo/vertigo-macro/vertigo-cli **0.13.4** build for `wasm32-unknown-unknown` on both stable and
-nightly (verified with a scratch crate on `cargo +stable` and the default nightly 1.96), so no nightly is
-required and the workspace toolchain is not changed. `vertigo build` needs `wasm-opt` (binaryen) on `PATH`:
+vertigo/vertigo-macro/vertigo-cli **0.14.5** (upgraded from 0.13.4): `aether-web` builds for
+`wasm32-unknown-unknown` on stable and nightly (verified on the local nightly 1.96 and stable 1.100), so no nightly
+is required. The embedded SSR in `aether-server` links `vertigo-cli` 0.14.5, whose wasmtime 50 needs Rust 1.97+
+(`aether-server`'s `rust-version`; the rest of the workspace keeps 1.85). `vertigo build` needs `wasm-opt` (binaryen) on `PATH`:
 Arch `pacman -S binaryen`, or without root download a release from
 <https://github.com/WebAssembly/binaryen/releases> and put `bin/wasm-opt` on `PATH`. Check the whole setup with
 `tools/verify-wasm-toolchain.sh`. Install the CLI matching the library version:
-`cargo install vertigo-cli --version 0.13.4 --locked`.
+`cargo install vertigo-cli --version 0.14.5 --locked`.
 
 **Build.** `tools/verify-aether-web-build.sh` runs `vertigo build` in this crate and checks the output in `build/`
 (gitignored): `index.json` (manifest; `vertigo serve` renders the HTML from it), a hashed `aether_web.<hash>.wasm`
-and a hashed `wasm_run.<hash>.js`. vertigo 0.13 writes no static `index.html` and no unhashed `wasm_run.js`.
+and a hashed `wasm_run.<hash>.js`, plus brotli copies (`*.br`, vertigo-cli 0.14.5; `--precompress false` skips them).
+vertigo writes no static `index.html` and no unhashed `wasm_run.js`.
 Set `VERTIGO=/path/to/vertigo` to pick a CLI that is not first on `PATH`; keep it at the same version as the
-`vertigo` crate (`=0.13.4` in `Cargo.toml`).
+`vertigo` crate (`=0.14.5` in `Cargo.toml`).
 
 ## Aether brand and Midnight Slate theme (D-284)
 
@@ -62,6 +64,16 @@ next rebrand stage (`docs/superpowers/plans/2026-11-23-aether-rebrand.md`).
   explicit dismissal; lists never contain it and it is never persisted. Copy selects the read-only
   field and uses the browser's copy command (also on HTTP); a denied copy offers manual selection.
   This is a aether-only Settings extension, not a claim of upstream visual parity.
+- Settings › Soulseek (via slskd) (M7 Task 5a, D-302) appears, and requests `/api/system-settings`, only
+  for an admin on the main profile. It edits the enable switch, origin URL and a write-only API key (blank
+  keeps it, an explicit Remove toggle clears it), re-reads the stored state after every save for the
+  saved-key indicator and tests the edited address with only a freshly typed key. slskd mode only.
+- `/soulseek` (M7 Task 5b, D-304): admin main profile only (sidebar `07`, phone drawer, a link on `/search`);
+  controls need the server's narrow `canAcquireSoulseek` (the general `canAcquire` stays false). One bounded
+  search at a time (discarded on a new search or when leaving the page), one-file download into explicit,
+  editable `<artist>/<album>/` folders checked as typed, the server's stored recent requests with cancel and
+  `needs_reconcile` settlement (failed/cancelled only). A missing POST answer is an unknown outcome, never
+  retried automatically. Verified against a mocked API only; real slskd acceptance is separate.
 - A successful switch pauses audio, retires outstanding API work, replaces both stored credentials
   in one serialized `aether-web.session` record (`token`, `refresh`, `generation`) and replaces the document at `/`. This deliberately discards the
   old queue, podcast marks, search/form state, Resources and timers rather than reusing profile caches.
@@ -93,7 +105,7 @@ next rebrand stage (`docs/superpowers/plans/2026-11-23-aether-rebrand.md`).
 `vertigo build` shells out to `rustup` and `wasm-opt`, so both must be on `PATH`.
 
 ```sh
-MUSIC_PATH=$HOME/Music VERTIGO=~/.local/opt/vertigo-cli-0.13.4/bin/vertigo tools/run-aether-web-dev.sh
+MUSIC_PATH=$HOME/Music VERTIGO=~/.local/opt/vertigo-cli-0.14.5/bin/vertigo tools/run-aether-web-dev.sh
 # then open http://127.0.0.1:4444
 ```
 
@@ -136,8 +148,8 @@ itself (`http://127.0.0.1:$PORT`), so `/api/...` reaches the real API.
 names. Everything else (`/api`, `/rest`, `/podcasts`, other files of the build directory, non-`GET` methods,
 unknown paths) goes to `aether-server`'s normal routing and 404 and never reaches the SSR server; this is
 tested (`crates/aether-server/tests/web_ssr_embed.rs`). A page task adds its route to the one constant
-`WEB_ROUTES`. When the embedded SSR is on, a aether-web route wins over the legacy export (`AETHER_FRONTEND_DIR`)
-for the same path (`/`, `/setup`, ...); the rest of that export keeps being served.
+`WEB_ROUTES`. There is no legacy static export any more (D-169: removed in M10); an unmatched path is a
+bare 404.
 
 **Liveness: crash and restart.** `aether-server` starts the SSR server first and waits until it accepts
 connections (the first start compiles the wasm: seconds) before it opens its own port; a bad build
@@ -147,7 +159,7 @@ bind included) or just returns without a shutdown having been requested, `aether
 the API up while `aether-web` answers 5xx. Tests: `a_panicking_ssr_task_...`, `a_failing_ssr_task_...`,
 `an_ssr_task_that_just_returns_...`, `the_process_exits_non_zero_when_the_ssr_server_cannot_start` (real binary).
 
-**Try it.** `MUSIC_PATH=$HOME/Music VERTIGO=~/.local/opt/vertigo-cli-0.13.4/bin/vertigo
+**Try it.** `MUSIC_PATH=$HOME/Music VERTIGO=~/.local/opt/vertigo-cli-0.14.5/bin/vertigo
 tools/run-aether-web-dev.sh --ssr` builds aether-web, starts `aether-server` with the embedded SSR and serves
 <http://127.0.0.1:3030/> (single origin; no vertigo dev server; `SSR_PORT` picks the loopback port). Check it
 with `curl -s http://127.0.0.1:3030/login` (the sign-in form is in the markup) and
@@ -177,9 +189,12 @@ token: `localStorage` record `aether-web.session` (the legacy Next.js app uses `
 - **Playlists** (`pages/playlists/`): list with a create form (creating opens the new playlist), detail with
   play all, rename, two-step delete and per-track remove. Every change refetches the playlist (no optimistic
   edits). Every track list (tracks, search, playlist) has a "＋ Playlist" picker (`tracklist.rs`); adding a
-  track that is already there answers 200 with `duplicated`, shown as "Already in <name>". Reordering and
-  hidden playlists are not in the UI (the detail page can toggle public/private).
-- **Settings** (`pages/settings.rs`, `pages/settings/{profiles,apps}.rs`): username and role from
+  track that is already there answers 200 with `duplicated`, shown as "Already in <name>". Owners reorder
+  tracks with up/down buttons (also in reversed display order); every move is persisted and refetched.
+  Hide/restore is per profile, with a "Show hidden playlists" list toggle. Hidden playlists are omitted
+  from the sidebar and add picker; the picker offers only writable playlists. Public playlists of other
+  profiles remain playable/readable but have no edit controls. Share links (M8) and drag reordering are not provided.
+- **Settings** (`pages/settings.rs`, `pages/settings/{profiles,apps,soulseek,playback}.rs`): You/Library/Sources hash tabs over implemented sections; administrative tabs require admin+main. Profile playback quality has four choices and explicit Save, applies to the next stream and never restarts current audio. The admin-main Users tab lists accounts and creates them with an explicit role, then deletes other accounts only after exact-name confirmation. Existing-role editing has no backend route; 2FA remains M8. Library now shows processing state, seven stage counters and paged failures, with pause/resume and confirmed stop/sync/retry. Reads are serialized and polled only while mounted; unknown command outcomes are not automatically retried. The fifth Server tab configures update checks and Fanart artwork/credentials, with separate stored/draft probes and explicit secret removal; blank key input preserves the stored key. Public address and stored database root are read-only, and this API cannot report effective MUSIC_PATH. Library maintenance now offers the existing 1–5 metadata-request concurrency setting and six rebuild steps with typed confirmation and explicit dependency warnings. CPU/GPU worker counts are separate and not changed by this setting. Refile, missing cleanup/worker APIs and full settings-parity gates stay open in M10. Username and role from
   `GET /auth/me`, main-only password/profile management, the per-profile podcast AI preference and
   current-profile app tokens (M-PROF, described above). Password changes revoke old tokens and return
   a new pair, which replaces the stored session; the audio element of a track that is already playing
@@ -337,12 +352,16 @@ What is on the page:
 `/radio` (sidebar item 02 "Radio", the phone menu's "Quick Links"). Reference: upstream `frontend/app/radio/page.tsx`,
 `features/home/radioData.ts`, `features/home/components/StationCard.tsx`, `lib/station-refill.ts` at the external
 checkout's `b927e307` (these page files are identical to the M5b backend reference `9450c94b`; the player context,
-query hooks and sidebar changed there, with the same radio behaviour; D-282). One request,
-`GET /api/library/radio/row?scope=all&tz=<browser zone>`, names every station with today's cover; the page shows
+query hooks and sidebar changed there, with the same radio behaviour; D-282). The stations come first from
+`GET /api/library/radio/row?scope=all&tz=<browser zone>&covers=none` (aether, D-290: no cover picked, so it answers
+at once even when the server's covers are cold) and their tiles are playable straight away; then one request for the
+full row, `GET /api/library/radio/row?scope=all&tz=<browser zone>` (today's covers), lends each shown tile its cover,
+matched by type/value and nothing else. Until it answers, or when it fails (no error, no retry), a tile keeps its colour
+wash; a covers answer for an older visit, a Retry or another profile's document is dropped. The page shows
 "Quick Start" (Shuffle All, Workout, Discovery, Favorites: the ones the server lists), "By Mood", "By Genre" and
 "By Decade" (a section without stations is left out), the station total in the header and upstream's footer line. While
-the row loads each section shows six pulsing placeholders; a failed row shows "Could not load the stations." with Retry
-and is asked again every 30 s while the page is open.
+the stations load each section shows six pulsing placeholders; failed stations show "Could not load the stations." with
+Retry and are asked again every 30 s while the page is open.
 
 A tile starts its station: `GET /api/library/radio?type=&value=&limit=100&tz=&seed=` (one seed per station; once a reply
 carries `next`, the next batch asks `offset=<next>`), checks upstream's minimum songs (Shuffle All 10, Discovery 20,
@@ -368,6 +387,14 @@ API on the real WASM in headless Chrome (private evidence, wiring only), then on
 library (stations, refill at the queue end, shuffle rule, profile switch; private evidence).
 
 ## Made for you and mix pages (M5b Phase F Task 23, D-283)
+
+Home radio pages: six tiles per page, two columns on phones, three on tablets, existing single-row carousel on desktop. One set of station controls. Browser 9/9 with a controlled 14-station row (including final partial page), Home tests 11, SSR 12/12. Daily cache and page indicators remain open.
+
+S6b: station shuffle materializes each batch in playback order. Enabling shuffle during playback leaves past/current entries alone. Disabling it keeps the visible queue and leaves new batches in server order. Ordinary queue shuffle unchanged. Server-ordered stations may cycle after exhausting their catalogue.
+
+**Current M10 update (D-368):** the historical baseline below is superseded by the Home/Mood Mixer/cache/source-playback slices and the save handoff. Save200/409 opens the resulting `/playlists/<id>` even after leaving the mix (including a late response), remains locked through its one-second delay, and refuses the handoff after sign-out/session-token change. Failed writes never redirect or automatically retry. Home Refresh already uses POST then GET; the POST reply is not the displayed list. Browser17/17 used intercepted writes (no real playlist created), with native mix4/API4/refresh1 and requiredSSR12. Remaining radio/no-repeat-shuffle and other S6 gaps stay open.
+
+**Historical baseline (2026-11-22/23):**
 
 aether-web has no Home page yet (owner 2026-11-22: a proper Home is M10), so `/` shows the **Made For You** row above the
 existing artists collection; `/collection` stays the collection alone, and the logo, the top bar's home button and the
@@ -482,8 +509,9 @@ The owner placed these outside M9; they are omitted, not stubbed:
   success and its button is not disabled while the fields are incomplete (so the validation messages can show).
 - Refine's sort value is kept across tabs; a sort a tab does not offer (e.g. "year" on tracks) falls back to name on the
   server and no option is highlighted.
-- Cover art, generated gradients and font anti-aliasing differ by a few pixels; text is lowercase through the copied
-  `body { text-transform: lowercase }`.
+- Cover art, generated gradients and font anti-aliasing differ by a few pixels. Text is shown as written (owner
+  decision): the legacy `body { text-transform: lowercase }` is not copied, so artist, album and track names keep
+  their tagged case and the interface uses the sentence case of its catalogue.
 - Styles are a precompiled Tailwind v4 sheet (`assets/aether-base.css` -> `assets/aether.css`, regenerated by
   `tools/gen-aether-web-css.mjs`; **run it whenever classes in `src/` change; `--check` runs in the compare script, the
   e2e and CI (aether-web job; both install the three exact npm packages in an isolated directory with
@@ -494,5 +522,5 @@ The owner placed these outside M9; they are omitted, not stubbed:
 
 Licences of the copied assets are in `assets/NOTICE.md` (Montserrat: OFL 1.1; icons: lucide ISC; logo: project GPL-3.0).
 
-The e2e (`tools/verify-aether-web-e2e.mjs`) turns `text-transform` off in the page it drives so it can compare the
-real text, and finds controls by `aria-label` (`Play`, `Pause`, `Next track`, `Sync library`, `Logout`).
+The e2e (`tools/verify-aether-web-e2e.mjs`) compares the page's real text and finds controls by `aria-label` (`Play`,
+`Pause`, `Next track`, `Sync library`, `Logout`).

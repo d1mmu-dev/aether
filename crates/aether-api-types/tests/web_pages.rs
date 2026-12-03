@@ -187,7 +187,10 @@ fn settings_and_change_password_round_trip() {
 fn captured_sync_routes_have_the_expected_wire_contract() {
     let public: Value =
         serde_json::from_str(include_str!("fixtures/public_config_response.json")).unwrap();
-    assert_eq!(public, json!({"publicUrl":"", "canAcquire":false}));
+    assert_eq!(
+        public,
+        json!({"publicUrl":"", "canAcquire":false, "canAcquireSoulseek":false})
+    );
     let removals: Value =
         serde_json::from_str(include_str!("fixtures/library_removals_response.json")).unwrap();
     assert_eq!(removals, json!({"count":0, "removals":[]}));

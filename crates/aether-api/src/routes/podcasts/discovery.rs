@@ -147,9 +147,10 @@ async fn answer_chart(
     {
         return Err(ApiError::NotFound("No such podcast category"));
     }
+    let country = state.podcast_catalog.chart_country_for(profile).await;
     let shows = state
         .podcast_catalog
-        .chart(category, page.priority)
+        .chart(category, country, page.priority)
         .await
         .map_err(apple_failure)?;
     let offset = page.offset as usize;
@@ -239,6 +240,7 @@ async fn discover_genres(
         .await
         .map_err(apple_failure)?;
     let known: std::collections::HashSet<i32> = known.into_iter().map(|c| c.id).collect();
+    let country = state.podcast_catalog.chart_country_for(user.profile).await;
     let mut seen = std::collections::HashSet::new();
     let mut out = serde_json::Map::new();
     for id in ids {
@@ -247,7 +249,7 @@ async fn discover_genres(
         }
         let shows = state
             .podcast_catalog
-            .chart(Some(id), Priority::Interactive)
+            .chart(Some(id), country, Priority::Interactive)
             .await
             .map_err(apple_failure)?;
         let top: Vec<_> = shows.into_iter().take(PER_CATEGORY).collect();
@@ -269,9 +271,10 @@ async fn for_you(
     RawQuery(raw): RawQuery,
 ) -> Result<Labelled, ApiError> {
     let filter = AiFilter::resolve(&state, user.profile, raw.as_deref()).await?;
+    let country = state.podcast_catalog.chart_country_for(user.profile).await;
     let rows = state
         .podcast_catalog
-        .for_you(user.profile)
+        .for_you(user.profile, country)
         .await
         .map_err(apple_failure)?;
     let mut hidden = 0;
@@ -298,9 +301,10 @@ async fn similar(
     let show = aether_db::podcasts::show_by_id(&state.pool, id)
         .await?
         .ok_or_else(missing)?;
+    let country = state.podcast_catalog.chart_country_for(user.profile).await;
     let items = state
         .podcast_catalog
-        .similar(show.itunes_id.as_deref(), &show.category_ids)
+        .similar(show.itunes_id.as_deref(), &show.category_ids, country)
         .await
         .map_err(apple_failure)?;
     labelled(&state, &items, filter).await
@@ -325,9 +329,10 @@ async fn preview_similar(
         .await
         .map_err(apple_failure)?;
     let show = shows.remove(&itunes_id).ok_or_else(missing)?;
+    let country = state.podcast_catalog.chart_country_for(user.profile).await;
     let items = state
         .podcast_catalog
-        .similar(Some(&itunes_id), &show.category_ids)
+        .similar(Some(&itunes_id), &show.category_ids, country)
         .await
         .map_err(apple_failure)?;
     labelled(&state, &items, filter).await

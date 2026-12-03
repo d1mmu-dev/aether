@@ -60,6 +60,7 @@ async fn register(
             "Username must be 3 to 50 characters".into(),
         ));
     }
+    users::check_new_username(&username).map_err(|e| ApiError::Invalid(e.into()))?;
     if body.password.chars().count() < 6 {
         return Err(ApiError::Invalid(
             "Password must be at least 6 characters".into(),

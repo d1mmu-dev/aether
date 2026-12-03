@@ -93,9 +93,10 @@ async fn cover_art_serves_resized_folder_image(pool: PgPool) {
     let (_, token) = common::user_with_token(&state, "ana").await;
     let server = axum_test::TestServer::new(aether_api::router(state)).unwrap();
 
+    let media = common::media_token(&server, &token).await;
     let res = server
         .get(&format!(
-            "/api/library/cover-art/{album}?size=100&token={token}"
+            "/api/library/cover-art/{album}?size=100&token={media}"
         ))
         .await;
     res.assert_status_ok();
@@ -118,6 +119,59 @@ async fn cover_art_serves_resized_folder_image(pool: PgPool) {
         .authorization_bearer(&token)
         .await;
     bad.assert_status(StatusCode::BAD_REQUEST);
+}
+
+/// D-385: once the cover route finds no picture, lists send no cover address for the album; a
+/// picture found later brings it back.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn lists_leave_out_a_cover_the_route_could_not_find(pool: PgPool) {
+    let music = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(music.path().join("A/B")).unwrap();
+    let album = album_with_track(&pool, "A/B/01.mp3").await;
+    let state = common::state(pool)
+        .with_data_dir(data.path().into())
+        .with_library_root(music.path().into());
+    let (_, token) = common::user_with_token(&state, "ana").await;
+    let server = axum_test::TestServer::new(aether_api::router(state)).unwrap();
+    let covers = async || {
+        let albums: serde_json::Value = server
+            .get("/api/library/albums")
+            .authorization_bearer(&token)
+            .await
+            .json();
+        let tracks: serde_json::Value = server
+            .get("/api/library/tracks")
+            .authorization_bearer(&token)
+            .await
+            .json();
+        (
+            albums["albums"][0]["coverArt"].clone(),
+            tracks["tracks"][0]["album"]["coverArt"].clone(),
+        )
+    };
+    let id = serde_json::Value::String(album.to_string());
+    // Not looked at yet: the address is sent.
+    assert_eq!(covers().await, (id.clone(), id.clone()));
+
+    let url = format!("/api/library/cover-art/{album}");
+    server
+        .get(&url)
+        .authorization_bearer(&token)
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    assert_eq!(
+        covers().await,
+        (serde_json::Value::Null, serde_json::Value::Null)
+    );
+
+    std::fs::write(music.path().join("A/B/cover.png"), png(40, 40)).unwrap();
+    server
+        .get(&url)
+        .authorization_bearer(&token)
+        .await
+        .assert_status_ok();
+    assert_eq!(covers().await, (id.clone(), id));
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
@@ -986,13 +1040,11 @@ mod remote_proxy {
         )
         .await;
         let url = e.url("/cover.jpg");
-        // No Authorization header: the session comes from `?token=`.
+        // No Authorization header: the session comes from a stream token in `?token=`.
+        let media = crate::common::media_token(&e.server, &e.token).await;
         let res = e
             .server
-            .get(&format!(
-                "/api/library/cover-art?url={url}&token={}",
-                e.token
-            ))
+            .get(&format!("/api/library/cover-art?url={url}&token={media}"))
             .await;
         res.assert_status_ok();
     }

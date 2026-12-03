@@ -10,6 +10,8 @@ use std::rc::Rc;
 use aether_api_types::vibe::{MapResponse, MapTrack, SearchTrack};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::i18n::Msg;
+
 /// The five moods, in upstream's fixed order (`MOOD_KEYS`).
 pub const MOOD_KEYS: [&str; 5] = [
     "moodHappy",
@@ -19,16 +21,17 @@ pub const MOOD_KEYS: [&str; 5] = [
     "moodParty",
 ];
 
-/// Human name for a backend mood key (`moodLabel`); anything unknown reads as "No single mood".
-pub fn mood_label(key: &str) -> &'static str {
+/// Human name for a backend mood key (`moodLabel`); anything unknown reads as "No single mood". Only the
+/// shown name is translated: the key itself (API value, colour, lit layer) never changes.
+pub fn mood_label(key: &str) -> Msg {
     match key {
-        "moodHappy" => "Upbeat",
-        "moodSad" => "Melancholic",
-        "moodRelaxed" => "Calm",
-        "moodAggressive" => "Intense",
-        "moodParty" => "Energetic",
-        "unanalyzed" => "Not analysed yet",
-        _ => "No single mood",
+        "moodHappy" => Msg::MoodUpbeat,
+        "moodSad" => Msg::MoodMelancholic,
+        "moodRelaxed" => Msg::MoodCalm,
+        "moodAggressive" => Msg::MoodIntense,
+        "moodParty" => Msg::MoodEnergetic,
+        "unanalyzed" => Msg::MoodUnanalyzed,
+        _ => Msg::MoodNone,
     }
 }
 
@@ -162,34 +165,6 @@ pub fn found_tracks(by_name: Vec<Found>, by_sound: &[SearchTrack], limit: usize)
     found
 }
 
-/// Side of the square map drawing (SVG user units) and the margin kept free around the points.
-pub const MAP_SIZE: f64 = 1000.0;
-const MAP_MARGIN: f64 = 30.0;
-
-/// A map position (`x`, `y` in 0..1 around 0.5) in the drawing: seen from above, `y` up.
-pub fn project(x: f64, y: f64) -> (f64, f64) {
-    let span = MAP_SIZE - 2.0 * MAP_MARGIN;
-    let at = |v: f64| MAP_MARGIN + v.clamp(0.0, 1.0) * span;
-    (at(x), MAP_SIZE - at(y))
-}
-
-/// One SVG path drawing a circle of radius `r` around each point (two arcs per circle), so a layer
-/// of thousands of lit points is one element instead of one per point.
-pub fn circles_path(points: &[(f64, f64)], r: f64) -> String {
-    use std::fmt::Write;
-    let mut d = String::with_capacity(points.len() * 40);
-    for (x, y) in points {
-        let _ = write!(
-            d,
-            "M{:.1} {:.1}a{r} {r} 0 1 0 {d2} 0a{r} {r} 0 1 0 -{d2} 0",
-            x - r,
-            y,
-            d2 = 2.0 * r
-        );
-    }
-    d
-}
-
 /// The selected track's moods above zero, strongest first, each with its bar width in percent of
 /// the strongest (`TrackPanel`).
 pub fn mood_bars(moods: &BTreeMap<String, f64>) -> Vec<(String, f64)> {
@@ -282,8 +257,86 @@ pub fn sound_failure(status: Option<u32>, message: String) -> SoundFailure {
     }
 }
 
+/// Blend's two columns (upstream `VibeAlchemy`: "More like" / "Less like").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Column {
+    Add,
+    Subtract,
+}
+
+/// The server's cap on each column (`'add' may contain at most 10 tracks`).
+pub const BLEND_MAX: usize = 10;
+
+/// The tracks picked for a blend, as (id, shown title), in pick order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Picks {
+    pub add: Vec<(String, String)>,
+    pub subtract: Vec<(String, String)>,
+}
+
+impl Picks {
+    pub fn column(&self, c: Column) -> &[(String, String)] {
+        match c {
+            Column::Add => &self.add,
+            Column::Subtract => &self.subtract,
+        }
+    }
+
+    /// Adds a track to `c`. A track already in the other column moves (the server refuses one track on both
+    /// sides as cancelling out); a full column or a repeat changes nothing. `true` when something changed.
+    pub fn pick(&mut self, c: Column, id: &str, title: &str) -> bool {
+        let (to, from) = match c {
+            Column::Add => (&mut self.add, &mut self.subtract),
+            Column::Subtract => (&mut self.subtract, &mut self.add),
+        };
+        if to.iter().any(|(i, _)| i == id) || to.len() >= BLEND_MAX {
+            return false;
+        }
+        from.retain(|(i, _)| i != id);
+        to.push((id.to_owned(), title.to_owned()));
+        true
+    }
+
+    pub fn remove(&mut self, id: &str) {
+        self.add.retain(|(i, _)| i != id);
+        self.subtract.retain(|(i, _)| i != id);
+    }
+
+    /// Blend needs at least one "more like" track (upstream disables the button otherwise).
+    pub fn ready(&self) -> bool {
+        !self.add.is_empty()
+    }
+
+    pub fn ids(&self, c: Column) -> Vec<String> {
+        self.column(c).iter().map(|(i, _)| i.clone()).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn blend_picks_move_between_columns_cap_and_ignore_repeats() {
+        use super::{BLEND_MAX, Column, Picks};
+        let mut p = Picks::default();
+        assert!(!p.ready());
+        assert!(p.pick(Column::Add, "a", "A"));
+        assert!(!p.pick(Column::Add, "a", "A"));
+        assert!(p.ready());
+        assert!(p.pick(Column::Subtract, "a", "A"));
+        assert_eq!(
+            (p.add.len(), p.ids(Column::Subtract)),
+            (0, vec!["a".to_owned()])
+        );
+        assert!(!p.ready());
+        for i in 0..BLEND_MAX {
+            assert!(p.pick(Column::Add, &i.to_string(), "t"));
+        }
+        assert!(!p.pick(Column::Add, "full", "t"));
+        p.remove("0");
+        p.remove("a");
+        assert_eq!((p.add.len(), p.subtract.len()), (BLEND_MAX - 1, 0));
+    }
+
     use super::*;
     use serde_json::json;
 
@@ -307,14 +360,31 @@ mod tests {
 
     #[test]
     fn moods_have_upstream_names_and_colours() {
-        assert_eq!(mood_label("moodHappy"), "Upbeat");
-        assert_eq!(mood_label("moodSad"), "Melancholic");
-        assert_eq!(mood_label("moodRelaxed"), "Calm");
-        assert_eq!(mood_label("moodAggressive"), "Intense");
-        assert_eq!(mood_label("moodParty"), "Energetic");
-        assert_eq!(mood_label("unanalyzed"), "Not analysed yet");
-        assert_eq!(mood_label("neutral"), "No single mood");
-        assert_eq!(mood_label("whatever"), "No single mood");
+        use crate::i18n::Locale::{En, Pl};
+        let en = |k: &str| mood_label(k).text(En);
+        assert_eq!(en("moodHappy"), "Upbeat");
+        assert_eq!(en("moodSad"), "Melancholic");
+        assert_eq!(en("moodRelaxed"), "Calm");
+        assert_eq!(en("moodAggressive"), "Intense");
+        assert_eq!(en("moodParty"), "Energetic");
+        assert_eq!(en("unanalyzed"), "Not analysed yet");
+        assert_eq!(en("neutral"), "No single mood");
+        assert_eq!(en("whatever"), "No single mood");
+        let pl: Vec<&str> = MOOD_KEYS.iter().map(|k| mood_label(k).text(Pl)).collect();
+        assert_eq!(
+            pl,
+            [
+                "Radosny",
+                "Melancholijny",
+                "Spokojny",
+                "Intensywny",
+                "Energiczny"
+            ]
+        );
+        assert_eq!(
+            mood_label("unanalyzed").text(Pl),
+            "Jeszcze nieprzeanalizowany"
+        );
         assert_eq!(mood_rgb("moodHappy"), (240, 178, 90));
         assert_eq!(mood_rgb("unanalyzed"), (96, 96, 104));
         assert_eq!(mood_rgb("whatever"), (163, 163, 163));
@@ -410,29 +480,6 @@ mod tests {
         assert_eq!(ids, [("a", Via::Name), ("b", Via::Name), ("c", Via::Sound)]);
         assert_eq!(got[2].title, "Sc");
         assert_eq!(got[2].artist, "Snd");
-    }
-
-    #[test]
-    fn projection_keeps_a_margin_and_puts_y_up() {
-        assert_eq!(project(0.0, 0.0), (30.0, 970.0));
-        assert_eq!(project(1.0, 1.0), (970.0, 30.0));
-        assert_eq!(project(0.5, 0.5), (500.0, 500.0));
-        // Out-of-range values stay inside the drawing.
-        assert_eq!(project(-1.0, 2.0), (30.0, 30.0));
-    }
-
-    #[test]
-    fn circles_path_draws_two_arcs_per_point() {
-        assert_eq!(circles_path(&[], 6.0), "");
-        assert_eq!(
-            circles_path(&[(500.0, 250.5)], 6.0),
-            "M494.0 250.5a6 6 0 1 0 12 0a6 6 0 1 0 -12 0"
-        );
-        let two = circles_path(&[(10.0, 20.0), (30.04, 40.06)], 6.0);
-        assert_eq!(
-            two,
-            "M4.0 20.0a6 6 0 1 0 12 0a6 6 0 1 0 -12 0M24.0 40.1a6 6 0 1 0 12 0a6 6 0 1 0 -12 0"
-        );
     }
 
     #[test]

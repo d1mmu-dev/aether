@@ -1,29 +1,16 @@
 # Aether
 
-This project is a fork of [Chevron7Locked/kima-hub](https://github.com/Chevron7Locked/kima-hub),
-ported to the Rust language.
+Aether is a self-hosted music server inspired by
+[Chevron7Locked's kima-hub](https://github.com/Chevron7Locked/kima-hub).
 
-Aether is a self-hosted music server. It replaces the Node/TypeScript backend and the Python analyzers with a single Rust
-`aether` binary plus Postgres, and replaces the upstream Next.js frontend with `aether-web`, a Rust/WASM
-frontend (vertigo) that `aether` renders on the server. `aether-web` is the only frontend: no Next.js or Node
-runs in the Docker image, the production server or CI. The repository does not bundle the upstream Next.js app
-(removed 2026-11-18, D-180): visual/functional comparisons use an external, freshly pulled kima-hub checkout
-(`tools/prepare-kima-hub-reference.sh`, `tools/run-aether-web-visual.sh`, configured by `AETHER_UPSTREAM_REFERENCE`). The target look is the upstream kima-hub v1.12.3 UI (after the M-SYNC milestone); `aether-web`
-does not match it yet, see [`crates/aether-web/README.md`](crates/aether-web/README.md). Every difference from upstream is logged in
-[`docs/DIVERGENCES.md`](docs/DIVERGENCES.md). Licensed under GPL-3.0-only, like upstream.
-
-## Renamed from kima-rs (D-285)
-
-Until 2026-11-23 this project was called kima-rs (repository `kima-rs-hub`). Every own technical name moved to
-Aether in one step, with no compatibility layer: crates `aether-*`, binary `aether`, environment variables
-`AETHER_*` (the old `KIMA_*` names are not read), browser storage `aether-web.*` (users sign in once again),
-the Subsonic server/player identity `Aether`, the `x-aether-ai-hidden` header, Docker service/image/volume
-`aether`/`aether:dev`/`aether_data`, the bundled database role/database `aether`, temporary and private paths
-(`.aether-snapshots`, `.aether-tag-*`, `/opt/aether`). An existing installation therefore needs its environment
-renamed and starts with a fresh Docker volume; nothing migrates old Kima data automatically. Unchanged on purpose:
-the applied database migrations (including the `kima:profile_*` error hints they raise), the settings-encryption
-key derivation label (changing it would make stored secrets unreadable), upstream kima-hub names, paths, pins and
-licences, captured fixtures and the historical plans and ledger.
+It combines a single Rust `aether` binary and Postgres with `aether-web`, a Rust/WASM
+frontend (Vertigo) rendered on the server. `aether-web` is the only frontend: no Next.js or Node
+runs in the Docker image, the production server or CI. Functional and visual comparisons use an
+external kima-hub checkout (`tools/prepare-kima-hub-reference.sh`, `tools/run-aether-web-visual.sh`,
+configured by `AETHER_UPSTREAM_REFERENCE`); see [`crates/aether-web/README.md`](crates/aether-web/README.md)
+and [`docs/DIVERGENCES.md`](docs/DIVERGENCES.md) for implementation details and differences.
+Licensed under GPL-3.0-only; see [`LICENSE`](LICENSE) and the
+[third-party notices for bundled web assets](crates/aether-web/assets/NOTICE.md).
 
 ## Status
 
@@ -280,7 +267,7 @@ M6a's jobs; audiobooks and the stream's CORS headers wait for M6b.
 
 ## Local development
 
-Requirements: Rust 1.85+ with the `wasm32-unknown-unknown` target, `vertigo-cli` 0.13.4 and `wasm-opt` (for
+Requirements: Rust 1.97+ with the `wasm32-unknown-unknown` target, `vertigo-cli` 0.14.5 and `wasm-opt` (for
 `aether-web`, see [`crates/aether-web/README.md`](crates/aether-web/README.md)), Docker (for the dev database). Node.js is
 needed only for the stale-CSS check and the visual comparison tooling, never to run or build the product. Building or testing `aether-ml` (and `aether-ident`, which links it) needs libsoxr development files (Debian/Ubuntu: `libsoxr-dev`; Arch: `soxr`).
 
@@ -329,7 +316,6 @@ New in aether:
 | `AETHER_DATA_DIR` | `/data` | State directory. Holds `secrets.json` (mode 0600), which stores the generated secrets. |
 | `AETHER_WEB_BUILD_DIR` | unset (set to `/srv/aether/web` in the Docker image) | `vertigo build` output of `aether-web`. Setting it turns on the embedded server-side rendering of the web UI; unset means the server serves the API only. |
 | `AETHER_WEB_SSR_PORT` | `3031` | Loopback port of the embedded SSR server (never exposed). |
-| `AETHER_FRONTEND_DIR` | unset | Directory of a legacy static export (Next.js era). Not set in the image and no longer produced by any build (the bundled Next.js app was removed in 2026-11, D-180); the server option itself is unchanged. |
 | `AETHER_BIND_HOST` | `0.0.0.0` | Address to bind. |
 | `AETHER_WATCH_MODE` | `auto` | Library watching: `auto` (native events, fall back to polling), `poll` or `off`. |
 | `AETHER_WATCH_POLL_SECS` | `60` | Poll interval in seconds (must be > 0) for `poll` mode and the `auto` fallback. |
@@ -348,6 +334,7 @@ New in aether:
 | `AETHER_NET_DENY_REAL` | unset | `1` makes any outbound request to a host other than this machine panic. Set in CI so no test reaches the network. |
 | `AETHER_TRANSCODE_CACHE_MB` | `2048` | Size cap of the transcode cache under `AETHER_DATA_DIR`, in MB. |
 | `AETHER_ARTWORK_CACHE_MB` | `512` | Size cap of the cover-art cache under `AETHER_DATA_DIR/artwork`, in MB. The oldest albums are dropped first. `0` means nothing is kept, so every request rebuilds. |
+| `AETHER_SLSKD_COMPLETED_DIR` | unset | Absolute directory where slskd completes downloads (`<dir>/<batch id>/<file>`). Unset: no download worker is registered. Must exist and not overlap the music root. |
 | `AETHER_VIBE_ASSET_DIR` | unset | Directory with the private vibe assets `feel_probe.json` and `mood_heads.json` (see [Vibe engine](#vibe-engine-m5)). Unset, missing or unpinned files turn off only the vibe capabilities. |
 | `TZ` | unset (UTC) | Server time zone (standard C library variable). The day of the daily mixes follows it; set `TZ=Europe/Warsaw` so mixes roll over at local midnight (M5b, owner Q11 = A). |
 | `AETHER_VIBE_EXACT_MAX` | `200000` | Vibe text search scans exactly up to this many eligible tracks and uses the HNSW index above it (D-184). A whole number; `0` always uses the index; anything else stops startup. |

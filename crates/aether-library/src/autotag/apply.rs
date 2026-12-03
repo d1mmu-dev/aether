@@ -888,7 +888,7 @@ impl Job<'_> {
             return Err(AutotagError::Refused(SYMLINK_NOTE.to_string()));
         }
         if !applied.mbids_only
-            && let Some(c) = adb::find_collision(&mut tx, album, keys, applied.album.year).await?
+            && let Some(c) = adb::find_collision(&mut tx, album, keys).await?
         {
             return Err(AutotagError::Refused(c.message()));
         }

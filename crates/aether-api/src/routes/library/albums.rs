@@ -15,9 +15,10 @@ use crate::error::ApiError;
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/library/albums", get(list))
-        .route("/library/albums/{id}", get(detail))
+    Router::new().route("/library/albums", get(list)).route(
+        "/library/albums/{id}",
+        get(detail).delete(super::delete::album),
+    )
 }
 
 #[derive(Deserialize)]

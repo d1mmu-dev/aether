@@ -69,6 +69,9 @@ pub struct ApiClient {
     token: Computed<Option<String>>,
     on_unauthorized: Rc<dyn Fn()>,
     active: Rc<Cell<bool>>,
+    /// Whose media token every request makes sure of first, so a page never renders a media
+    /// URL without one (D-389).
+    media: Option<crate::auth::Session>,
 }
 
 impl ApiClient {
@@ -77,7 +80,13 @@ impl ApiClient {
             token,
             on_unauthorized: Rc::new(on_unauthorized),
             active: Rc::new(Cell::new(true)),
+            media: None,
         }
+    }
+
+    pub fn with_media(mut self, session: crate::auth::Session) -> Self {
+        self.media = Some(session);
+        self
     }
 
     /// Freeze every clone before a document replacement. Obsolete futures never return to
@@ -130,6 +139,17 @@ impl ApiClient {
             .await
     }
 
+    /// A POST with a body whose answer `decode` reads (for refusals that carry a code).
+    pub async fn post_with<B: Serialize, T>(
+        &self,
+        path: &str,
+        body: &B,
+        decode: fn(u32, JsJson) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        self.send_with(FetchMethod::POST, path, Some(body), decode)
+            .await
+    }
+
     async fn send<B: Serialize, T: DeserializeOwned>(
         &self,
         method: FetchMethod,
@@ -146,6 +166,9 @@ impl ApiClient {
         body: Option<&B>,
         decode: fn(u32, JsJson) -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
+        if let Some(session) = &self.media {
+            session.ensure_media().await;
+        }
         let token = vertigo::transaction(|c| self.token.get(c));
         if !self.accepts_response(&token) {
             return std::future::pending().await;
@@ -266,6 +289,7 @@ mod tests {
         let creds = Credentials {
             username: "a".into(),
             password: "b".into(),
+            token: None,
         };
         let signed_in = build_request(
             FetchMethod::POST,

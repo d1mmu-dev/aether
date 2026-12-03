@@ -13,6 +13,10 @@ pub struct Credentials {
     pub username: String,
     #[serde(default)]
     pub password: String,
+    /// Sign-in only: the second-factor code (an authenticator code or a recovery code) for an
+    /// account with 2FA on (D-391).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
 }
 
 /// The `user` object inside login and register responses.
@@ -35,6 +39,50 @@ pub struct LoginResponse {
     /// The profile the tokens act as: the account's main profile (aether-only, D-242).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<Profile>,
+}
+
+/// `POST /auth/login` for an account with 2FA on, sent without a code: ask for one (D-391).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TwoFactorRequired {
+    #[serde(rename = "requires2FA")]
+    pub requires_2fa: bool,
+}
+
+/// Either answer of `POST /auth/login`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LoginReply {
+    SignedIn(Box<LoginResponse>),
+    CodeNeeded(TwoFactorRequired),
+}
+
+/// `GET /auth/2fa/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TwoFactorStatus {
+    pub enabled: bool,
+}
+
+/// `POST /auth/2fa/setup`: the new secret as text and as a QR code (an SVG data URL).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TwoFactorSetup {
+    pub secret: String,
+    pub qr_code: String,
+}
+
+/// Body of `POST /auth/2fa/enable` (`token` only), `/disable` and `/recovery-codes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TwoFactorProof {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    pub token: String,
+}
+
+/// `POST /auth/2fa/enable` and `/recovery-codes`: the codes, shown once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryCodes {
+    pub recovery_codes: Vec<String>,
 }
 
 /// `POST /onboarding/register` (no refresh token is issued).

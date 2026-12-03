@@ -594,6 +594,15 @@ async fn mix_track_rows_carry_every_upstream_column(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    // The scan found no picture for the second album (D-385).
+    sqlx::query(
+        "UPDATE albums SET art_found = false
+         WHERE id = (SELECT album_id FROM tracks WHERE id = $1)",
+    )
+    .bind(second)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let res = e
         .server

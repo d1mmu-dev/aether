@@ -10,6 +10,9 @@ rust-version.workspace = true
 rand.workspace = true
 flate2 = "1"
 sha2.workspace = true
+sha1.workspace = true
+qrcode.workspace = true
+base64.workspace = true
 md-5.workspace = true
 hex.workspace = true
 form_urlencoded.workspace = true
@@ -51,3 +54,4 @@ lofty.workspace = true
 aether-net = { workspace = true, features = ["testing"] }
 base64.workspace = true
 jsonwebtoken.workspace = true
+tracing-subscriber.workspace = true
