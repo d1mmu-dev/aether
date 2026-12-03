@@ -12,6 +12,7 @@ use tower_http::trace::TraceLayer;
 use tracing::Span;
 
 pub mod jobs;
+mod pwa;
 pub mod web_proxy;
 pub mod web_ssr;
 
@@ -50,10 +51,13 @@ pub fn app_with_web(
     web_proxy: Option<std::sync::Arc<web_proxy::WebProxy>>,
 ) -> Router {
     // Upstream's `/library` page became `/collection` (Next.js redirect): keep old links working.
-    let mut web = aether_api::router(state.clone()).route(
-        "/library",
-        axum::routing::get(|| async { axum::response::Redirect::permanent("/collection") }),
-    );
+    let mut web = aether_api::router(state.clone())
+        .route(
+            "/library",
+            axum::routing::get(|| async { axum::response::Redirect::permanent("/collection") }),
+        )
+        // The installable-app files (manifest, service worker, icons, offline page).
+        .merge(pwa::router());
     if let Some(proxy) = web_proxy {
         web = web_proxy::layer(web, proxy);
     }

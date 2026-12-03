@@ -21,6 +21,8 @@ use crate::shell;
 use crate::style::stylesheet;
 use crate::ui::{Ctx, Refine};
 
+const REGISTER_WORKER: &str = "if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(function () {}); }";
+
 pub fn render() -> DomNode {
     let session = Session::new(Rc::new(BrowserStorage));
     let router: Router<Route> = Router::new_history_router();
@@ -49,6 +51,12 @@ pub fn render() -> DomNode {
         home: Default::default(),
         prefs: Prefs::new(Rc::new(BrowserStorage), Prefs::browser_tag()),
     };
+
+    // Upstream `ServiceWorkerRegistration`: the worker caches cover art and shows the offline page. Browsers
+    // without one, or an insecure origin, simply go on without it.
+    if get_driver().is_browser() {
+        vertigo::js! { window.eval(REGISTER_WORKER) };
+    }
 
     // Profile interface preferences follow the session (D-287): each token change starts a new
     // preference generation (dropping the previous profile's look at once) and loads the new profile's
@@ -176,6 +184,12 @@ pub fn render() -> DomNode {
                 <meta name="theme-color" content={theme_color} />
                 <title>{DOCUMENT_TITLE}</title>
                 <link rel="icon" type="image/svg+xml" href={favicon_href()} />
+                // Upstream `metadata`: the installable app (manifest, iOS home-screen icon and standalone mode).
+                <link rel="manifest" href="/manifest.webmanifest" />
+                <link rel="apple-touch-icon" sizes="180x180" href="/assets/images/apple-touch-icon.png" />
+                <meta name="apple-mobile-web-app-capable" content="yes" />
+                <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+                <meta name="apple-mobile-web-app-title" content={DOCUMENT_TITLE} />
                 <style>{stylesheet()}</style>
             </head>
             <body class="antialiased">

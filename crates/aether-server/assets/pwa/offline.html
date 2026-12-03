@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aether - Offline</title>
+  <style>
+    body { margin: 0; background: #0d1420; color: #fff; font-family: system-ui, -apple-system, sans-serif;
+      display: flex; align-items: center; justify-content: center; min-height: 100vh; text-align: center; }
+    svg { width: 48px; height: 48px; margin: 0 auto 16px; opacity: 0.5; display: block; }
+    p { color: rgba(255,255,255,0.4); font-size: 14px; margin: 6px 0; }
+    .sub { font-size: 12px; color: rgba(255,255,255,0.2); }
+    button { margin-top: 20px; padding: 8px 20px; background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.12); color: rgba(255,255,255,0.5); border-radius: 8px;
+      font-size: 13px; cursor: pointer; transition: background 0.15s; }
+    button:hover { background: rgba(255,255,255,0.14); }
+  </style>
+</head>
+<body>
+  <div>
+    <svg role="img" aria-label="Aether" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0d1420"/><path d="M32 9 54 55H43L32 30 21 55H10Z" fill="#8bafd1"/><ellipse cx="32" cy="40" rx="25" ry="7" fill="none" stroke="#dfe7ef" stroke-width="3" transform="rotate(-14 32 40)"/></svg>
+    <p>You're offline</p>
+    <p class="sub">Check your connection and try again</p>
+    <button onclick="window.location.reload()">Try again</button>
+  </div>
+</body>
+</html>
