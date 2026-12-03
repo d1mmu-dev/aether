@@ -59,6 +59,28 @@ pub async fn run(ctx: &LibraryCtx, target: Target, keep_files: bool) -> Result<D
     })
 }
 
+/// Files that only accompany songs (D-382): covers and images, rip notes, playlists, cue sheets,
+/// checksums, rip logs and desktop clutter.
+const COMPANIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "webp", "bmp", "txt", "nfo", "sfv", "m3u", "m3u8", "cue", "log",
+    "md5", "ffp", "accurip", "db", "ini", "ds_store",
+];
+
+/// The folder holds only companion files: no song, no subfolder, nothing else.
+fn only_companions(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().all(|e| {
+        let name = e.file_name();
+        let name = name.to_string_lossy().to_lowercase();
+        let ext = name.rsplit_once('.').map_or("", |(_, x)| x);
+        e.file_type().is_ok_and(|t| t.is_file())
+            && !crate::tags::is_audio(Path::new(&name))
+            && COMPANIONS.contains(&ext)
+    })
+}
+
 /// Unlinks the files at `paths` (library-relative) and then each folder they leave empty, up to
 /// (not including) `root`. Returns the files unlinked; failures are logged, never undo the delete.
 pub fn unlink(root: &Path, paths: &[String]) -> usize {
@@ -84,12 +106,21 @@ pub fn unlink(root: &Path, paths: &[String]) -> usize {
             dir = d.parent();
         }
     }
-    // Deepest first, so a folder emptied by its emptied subfolder goes too. `remove_dir` only
-    // removes an empty folder; one still holding a cover or other files stays.
+    // Deepest first, so a folder emptied by its emptied subfolder goes too. A folder left with no
+    // song loses its companion files (covers, rip notes, playlists, checksums) first; one holding
+    // anything else stays.
     let mut folders: Vec<_> = folders.into_iter().collect();
     folders.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
     for d in folders {
-        let _ = std::fs::remove_dir(root.join(d));
+        let dir = root.join(d);
+        if only_companions(&dir) {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if entry.file_type().is_ok_and(|t| t.is_file()) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+        let _ = std::fs::remove_dir(&dir);
     }
     removed
 }
@@ -131,9 +162,53 @@ mod tests {
             "sibling album stays, so does its artist folder"
         );
         assert!(
-            r.join("B/Three/cover.jpg").exists(),
-            "a folder with other files stays"
+            !r.join("B").exists(),
+            "a cover alone does not keep a folder"
         );
+    }
+
+    #[test]
+    fn companions_go_only_when_no_song_or_other_file_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let r = root.path();
+        for d in ["A/One", "A/Two", "A/Three"] {
+            std::fs::create_dir_all(r.join(d)).unwrap();
+        }
+        for f in [
+            "A/One/1.flac",
+            "A/One/cover.jpg",
+            "A/One/rip.nfo",
+            "A/One/x.sfv",
+            "A/One/list.m3u",
+            "A/Two/1.flac",
+            "A/Two/2.flac",
+            "A/Two/cover.jpg",
+            "A/Three/1.flac",
+            "A/Three/my notes.odt",
+        ] {
+            std::fs::write(r.join(f), b"x").unwrap();
+        }
+        unlink(
+            r,
+            &[
+                "A/One/1.flac".into(),
+                "A/Two/1.flac".into(),
+                "A/Three/1.flac".into(),
+            ],
+        );
+        assert!(
+            !r.join("A/One").exists(),
+            "only companions left: the folder goes"
+        );
+        assert!(
+            r.join("A/Two/cover.jpg").exists(),
+            "a song stays, so its cover stays"
+        );
+        assert!(
+            r.join("A/Three/my notes.odt").exists(),
+            "an unknown file keeps the folder"
+        );
+        assert!(r.join("A").exists());
     }
 
     #[cfg(unix)]
