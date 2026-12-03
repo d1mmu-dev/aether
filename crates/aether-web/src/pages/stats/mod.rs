@@ -166,7 +166,7 @@ impl Page {
 }
 
 const TAB: &str = "shrink-0 whitespace-nowrap border-b-[1.5px] py-2.5 text-sm transition-colors rounded-t focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)] aria-selected:border-brand aria-selected:text-[var(--text-primary)]";
-const PERIOD: &str = "py-1 text-sm border-b-[1.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)] aria-pressed:text-[var(--text-primary)] aria-pressed:border-brand";
+const PERIOD: &str = "whitespace-nowrap py-1 text-sm border-b-[1.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 border-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)] aria-pressed:text-[var(--text-primary)] aria-pressed:border-brand";
 
 pub fn render(ctx: &Ctx) -> DomNode {
     let page = Page {
