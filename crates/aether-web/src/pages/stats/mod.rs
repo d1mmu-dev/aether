@@ -5,6 +5,7 @@
 //! open chapter is mounted. Analysis-dependent chapters (brightness & energy, keys, energy by hour, library vs
 //! played) wait for M-STATS S2 and do not appear while the server sends nothing for them.
 
+mod clock;
 mod figures;
 
 use std::cell::Cell;
@@ -60,6 +61,7 @@ pub enum Chapter {
     #[default]
     Overview,
     Played,
+    Rhythm,
     Unplayed,
     Other,
 }
@@ -69,6 +71,7 @@ impl Chapter {
         match self {
             Chapter::Overview => "overview",
             Chapter::Played => "played",
+            Chapter::Rhythm => "rhythm",
             Chapter::Unplayed => "unplayed",
             Chapter::Other => "also",
         }
@@ -78,16 +81,21 @@ impl Chapter {
         match self {
             Chapter::Overview => Msg::StatsChapterOverview,
             Chapter::Played => Msg::StatsChapterPlayed,
+            Chapter::Rhythm => Msg::StatsChapterRhythm,
             Chapter::Unplayed => Msg::StatsChapterUnplayed,
             Chapter::Other => Msg::StatsChapterOther,
         }
     }
 
     /// The chapters a reply has: the listening ones only with plays in the period.
-    pub fn shown(has_plays: bool) -> Vec<Chapter> {
+    pub fn shown(has_plays: bool, has_peak: bool) -> Vec<Chapter> {
         let mut all = vec![Chapter::Overview];
         if has_plays {
             all.push(Chapter::Played);
+            // "By hour" also needs the busiest hour.
+            if has_peak {
+                all.push(Chapter::Rhythm);
+            }
         }
         all.extend([Chapter::Unplayed, Chapter::Other]);
         all
@@ -95,8 +103,8 @@ impl Chapter {
 
     /// The open chapter: the one asked for if this reply has it, else the first (upstream falls back when a
     /// period change removes a chapter).
-    pub fn pick(wanted: Chapter, has_plays: bool) -> Chapter {
-        if Chapter::shown(has_plays).contains(&wanted) {
+    pub fn pick(wanted: Chapter, has_plays: bool, has_peak: bool) -> Chapter {
+        if Chapter::shown(has_plays, has_peak).contains(&wanted) {
             wanted
         } else {
             Chapter::Overview
@@ -107,10 +115,15 @@ impl Chapter {
 impl From<String> for Chapter {
     fn from(hash: String) -> Self {
         let hash = hash.trim_start_matches('#');
-        [Chapter::Played, Chapter::Unplayed, Chapter::Other]
-            .into_iter()
-            .find(|c| c.id() == hash)
-            .unwrap_or_default()
+        [
+            Chapter::Played,
+            Chapter::Rhythm,
+            Chapter::Unplayed,
+            Chapter::Other,
+        ]
+        .into_iter()
+        .find(|c| c.id() == hash)
+        .unwrap_or_default()
     }
 }
 
@@ -275,8 +288,11 @@ fn chapters(
     wanted: &Router<Chapter>,
 ) -> DomNode {
     let has_plays = stats.listening.plays > 0;
-    let list = Chapter::shown(has_plays);
-    let open = wanted.route.map(move |w| Chapter::pick(w, has_plays));
+    let has_peak = stats.listening.peak.is_some();
+    let list = Chapter::shown(has_plays, has_peak);
+    let open = wanted
+        .route
+        .map(move |w| Chapter::pick(w, has_plays, has_peak));
     let tabs: Vec<DomNode> = list
         .iter()
         .map(|&chapter| {
@@ -320,6 +336,7 @@ fn chapters(
         let content = match chapter {
             Chapter::Overview => figures::overview(&ctx, &stats),
             Chapter::Played => top_lists(&ctx, &stats.listening, &stats.period),
+            Chapter::Rhythm => rhythm(&ctx, &stats),
             Chapter::Unplayed => figures::unplayed(&ctx, &stats),
             Chapter::Other => figures::other(&ctx, &stats),
         };
@@ -338,6 +355,26 @@ fn chapters(
                 {..tabs}
             </div>
             {panel}
+        </div>
+    }
+}
+
+/// "Busiest hour: …" over the listening clock (upstream `rhythm` chapter).
+fn rhythm(ctx: &Ctx, stats: &StatsResponse) -> DomNode {
+    let claim = match &stats.listening.peak {
+        Some(p) => {
+            let (d, h) = (p.weekday, p.hour);
+            ctx.prefs.format(move |l| i18n::stats_busiest(l, d, h))
+        }
+        None => ctx.prefs.format(|_| String::new()),
+    };
+    dom! {
+        <div class="flex flex-col gap-8">
+            <div class="flex flex-wrap items-baseline justify-between gap-x-10 gap-y-2 border-b border-white/[0.08] pb-4">
+                <h2 class="text-2xl md:text-3xl leading-[1.2] font-light tracking-[-0.02em] text-[var(--text-primary)]" data-stats="busiest">{claim}</h2>
+                <p class="text-sm text-[var(--text-secondary)] max-w-[42ch] lg:text-right">{ctx.prefs.text(Msg::StatsClockNote)}</p>
+            </div>
+            {clock::clock(ctx, &stats.listening, &stats.period)}
         </div>
     }
 }
@@ -488,23 +525,35 @@ mod tests {
     #[test]
     fn chapters_follow_the_plays_and_the_hash() {
         assert_eq!(
-            Chapter::shown(false),
+            Chapter::shown(false, false),
             [Chapter::Overview, Chapter::Unplayed, Chapter::Other]
         );
         assert_eq!(
-            Chapter::shown(true),
+            Chapter::shown(true, true),
             [
                 Chapter::Overview,
                 Chapter::Played,
+                Chapter::Rhythm,
                 Chapter::Unplayed,
                 Chapter::Other
             ]
         );
+        assert!(!Chapter::shown(true, false).contains(&Chapter::Rhythm));
         assert_eq!(Chapter::from("#played".to_owned()), Chapter::Played);
         assert_eq!(Chapter::from("also".to_owned()), Chapter::Other);
         assert_eq!(Chapter::from("nonsense".to_owned()), Chapter::Overview);
         // A period without plays has no "most played": the page falls back to the overview.
-        assert_eq!(Chapter::pick(Chapter::Played, false), Chapter::Overview);
-        assert_eq!(Chapter::pick(Chapter::Unplayed, false), Chapter::Unplayed);
+        assert_eq!(
+            Chapter::pick(Chapter::Played, false, false),
+            Chapter::Overview
+        );
+        assert_eq!(
+            Chapter::pick(Chapter::Rhythm, true, false),
+            Chapter::Overview
+        );
+        assert_eq!(
+            Chapter::pick(Chapter::Unplayed, false, false),
+            Chapter::Unplayed
+        );
     }
 }

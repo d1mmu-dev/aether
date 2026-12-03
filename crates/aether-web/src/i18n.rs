@@ -89,6 +89,11 @@ catalogue! {
     StatsChapterPlayed => ("Most played", "Najczęściej grane"),
     StatsChapterUnplayed => ("Unplayed", "Niegrane"),
     StatsChapterOther => ("Other stats", "Inne statystyki"),
+    StatsChapterRhythm => ("By hour", "Według godzin"),
+    StatsClockNote => ("Plays by day and hour · local time", "Odtworzenia według dnia i godziny · czas lokalny"),
+    StatsClockGrid => ("Plays by day and hour. Arrow keys move, Enter opens an hour", "Odtworzenia według dnia i godziny. Strzałki przesuwają, Enter otwiera godzinę"),
+    StatsBusiestHours => ("Busiest hours", "Najbardziej aktywne godziny"),
+    StatsNoPlays => ("No plays", "Brak odtworzeń"),
     StatsLoadFailed => ("Couldn't load stats", "Nie udało się wczytać statystyk"),
     StatsTryAgain => ("Try again", "Spróbuj ponownie"),
     StatsNoPlaysYet => ("No plays yet", "Jeszcze nic nie odtworzono"),
@@ -2724,6 +2729,82 @@ pub fn stats_audiobook_lines(
         ));
     }
     lines
+}
+
+/// The listening clock's claim: "Busiest hour: Monday 8am".
+pub fn stats_busiest(locale: Locale, weekday: i32, hour: i32) -> String {
+    let when = stats_when(locale, weekday, hour);
+    match locale {
+        Locale::En => format!("Busiest hour: {when}"),
+        Locale::Pl => format!("Najwięcej słuchasz: {when}"),
+    }
+}
+
+/// A clock row label, Monday-first rows (weekday 0 = Sunday).
+pub fn stats_weekday_short(locale: Locale, weekday: i32) -> &'static str {
+    const EN: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const PL: [&str; 7] = ["Nd", "Pn", "Wt", "Śr", "Cz", "Pt", "So"];
+    let d = weekday.rem_euclid(7) as usize;
+    match locale {
+        Locale::En => EN[d],
+        Locale::Pl => PL[d],
+    }
+}
+
+/// "3 plays" (grouped).
+pub fn stats_plays(locale: Locale, n: i64) -> String {
+    counted_grouped(
+        locale,
+        n,
+        ("play", "plays"),
+        ("odtworzenie", "odtworzenia", "odtworzeń"),
+    )
+}
+
+/// A clock cell's label: "Monday 8am: 3 plays" / "Monday 8am: no plays".
+pub fn stats_cell_label(locale: Locale, weekday: i32, hour: i32, n: i64) -> String {
+    let when = stats_when(locale, weekday, hour);
+    if n == 0 {
+        match locale {
+            Locale::En => format!("{when}: no plays"),
+            Locale::Pl => format!("{when}: brak odtworzeń"),
+        }
+    } else {
+        format!("{when}: {}", stats_plays(locale, n))
+    }
+}
+
+/// The clock caption under the grid: "3 plays · 15.8% of all plays · busiest · click for tracks".
+pub fn stats_clock_caption(locale: Locale, n: i64, total: i64, peak: bool, opened: bool) -> String {
+    if n == 0 {
+        return Msg::StatsNoPlays.text(locale).to_owned();
+    }
+    let share = if total > 0 {
+        n as f64 / total as f64 * 100.0
+    } else {
+        0.0
+    };
+    let share = match locale {
+        Locale::En => format!("{share:.1}% of all plays"),
+        Locale::Pl => format!(
+            "{}% wszystkich odtworzeń",
+            format!("{share:.1}").replace('.', ",")
+        ),
+    };
+    let mut parts = vec![stats_plays(locale, n), share];
+    if peak && !opened {
+        parts.push(match locale {
+            Locale::En => "busiest".to_owned(),
+            Locale::Pl => "najwięcej".to_owned(),
+        });
+    }
+    parts.push(match (locale, opened) {
+        (Locale::En, false) => "click for tracks".to_owned(),
+        (Locale::En, true) => "click again to close".to_owned(),
+        (Locale::Pl, false) => "kliknij, by zobaczyć utwory".to_owned(),
+        (Locale::Pl, true) => "kliknij ponownie, by zamknąć".to_owned(),
+    });
+    parts.join(" · ")
 }
 
 /// "100% complete".
