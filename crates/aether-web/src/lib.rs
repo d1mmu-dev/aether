@@ -1,5 +1,6 @@
 //! aether-web: Aether's Rust/WASM frontend (vertigo). See README.md.
 
+mod alerts;
 mod api;
 mod app;
 mod auth;

@@ -405,6 +405,17 @@ catalogue! {
     ),
     /// The change-password success (200); the server's body is not shown.
     PasswordChanged => ("Password changed successfully", "Hasło zostało zmienione"),
+    Notifications => ("Notifications", "Powiadomienia"),
+    NoAlerts => ("No alerts: you're all caught up", "Brak powiadomień: wszystko przeczytane"),
+    MarkAsRead => ("Mark as read", "Oznacz jako przeczytane"),
+    MarkAllAsRead => ("Mark all as read", "Oznacz wszystkie jako przeczytane"),
+    ClearAll => ("Clear all", "Wyczyść wszystkie"),
+    NewAlert => ("New: ", "Nowe: "),
+    View => ("View", "Pokaż"),
+    DownloadComplete => ("Download complete", "Pobieranie zakończone"),
+    DownloadFailed => ("Download failed", "Pobieranie nieudane"),
+    EnrichmentFailuresTitle => ("Enrichment failures", "Błędy wzbogacania danych"),
+    UnreadableSecretHint => ("The stored value could not be decrypted, so it counts as not set. Restore the server's settings key, or enter the value again in Settings.", "Zapisanej wartości nie da się odszyfrować, więc liczy się jako nieustawiona. Przywróć klucz ustawień serwera albo wpisz wartość ponownie w Ustawieniach."),
     TwoFactorTitle => ("Two-factor sign-in", "Logowanie dwuetapowe"),
     TwoFactorOn => ("On: sign-in asks for a code from your authenticator app", "Włączone: logowanie wymaga kodu z aplikacji uwierzytelniającej"),
     TwoFactorOff => ("Off", "Wyłączone"),
@@ -3349,6 +3360,167 @@ pub fn soulseek_results(locale: Locale, total: usize, shown: usize) -> String {
         Locale::En => format!("{total} {}", if total == 1 { "file" } else { "files" }),
         Locale::Pl if shown < total => format!("Pokazano {shown} z {total} plików"),
         Locale::Pl => pl_count(n, "plik", "pliki", "plików"),
+    }
+}
+
+// ---- notifications (M8, D-393) ----------------------------------------------------------------------------------
+
+/// The bell's accessible name, with the unread count.
+pub fn notifications_label(locale: Locale, unread: i64) -> String {
+    let n = whole(unread);
+    match (locale, n) {
+        (Locale::En, 0) => "Notifications".into(),
+        (Locale::En, n) => format!("Notifications ({n} unread)"),
+        (Locale::Pl, 0) => "Powiadomienia".into(),
+        (Locale::Pl, n) => format!("Powiadomienia (nieprzeczytane: {n})"),
+    }
+}
+
+/// The panel's header: `3 alerts · 1 new`.
+pub fn alerts_count(locale: Locale, total: usize, unread: usize) -> String {
+    let t = total as u64;
+    let head = match (locale, pl_plural(t)) {
+        (Locale::En, _) => format!("{t} {}", if t == 1 { "alert" } else { "alerts" }),
+        (Locale::Pl, PlPlural::One) => format!("{t} powiadomienie"),
+        (Locale::Pl, PlPlural::Few) => format!("{t} powiadomienia"),
+        (Locale::Pl, PlPlural::Many) => format!("{t} powiadomień"),
+    };
+    match (locale, unread) {
+        (_, 0) => head,
+        (Locale::En, u) => format!("{head} · {u} new"),
+        (Locale::Pl, u) => format!("{head} · nowe: {u}"),
+    }
+}
+
+fn files(locale: Locale, n: i64) -> String {
+    let n = whole(n);
+    match (locale, pl_plural(n)) {
+        (Locale::En, _) => format!("{n} {}", if n == 1 { "file" } else { "files" }),
+        (Locale::Pl, PlPlural::One) => format!("{n} plik"),
+        (Locale::Pl, PlPlural::Few) => format!("{n} pliki"),
+        (Locale::Pl, PlPlural::Many) => format!("{n} plików"),
+    }
+}
+
+fn failure_reason(locale: Locale, reason: &str) -> String {
+    match (locale, reason) {
+        (Locale::Pl, "remote_rejected") => "źródło odmówiło".into(),
+        (Locale::Pl, "remote_failed") => "błąd po stronie źródła".into(),
+        (Locale::Pl, "timed_out") => "przekroczono czas".into(),
+        (Locale::Pl, "source_missing") => "brak pliku u źródła".into(),
+        (Locale::Pl, "destination_exists") => "plik już istnieje".into(),
+        (Locale::Pl, "ingest_failed") => "nie udało się dodać do biblioteki".into(),
+        (Locale::Pl, "settings_changed") => "zmieniono ustawienia".into(),
+        (Locale::Pl, "manual") => "przerwano ręcznie".into(),
+        (Locale::Pl, _) => "błąd".into(),
+        (Locale::En, r) => r.replace('_', " "),
+    }
+}
+
+/// A Soulseek download alert's line: `Post by Bjork: 3 files added to your library`.
+pub fn download_alert(
+    locale: Locale,
+    done: bool,
+    album: &str,
+    artist: &str,
+    n: i64,
+    reason: Option<&str>,
+) -> String {
+    let count = files(locale, n);
+    let few = matches!(pl_plural(whole(n)), PlPlural::Few);
+    match (locale, done) {
+        (Locale::En, true) => format!("{album} by {artist}: {count} added to your library"),
+        (Locale::En, false) => format!(
+            "{album} by {artist}: {count} could not be downloaded ({})",
+            failure_reason(locale, reason.unwrap_or("failed"))
+        ),
+        (Locale::Pl, true) => format!(
+            "{album} – {artist}: {count} {} do biblioteki",
+            if n == 1 {
+                "dodany"
+            } else if few {
+                "dodane"
+            } else {
+                "dodanych"
+            }
+        ),
+        (Locale::Pl, false) => format!(
+            "{album} – {artist}: nie udało się pobrać ({count}; {})",
+            failure_reason(locale, reason.unwrap_or("failed"))
+        ),
+    }
+}
+
+/// The enrichment failures alert's line, from its counts.
+pub fn enrichment_failures(locale: Locale, total: i64, parts: &[(&str, i64)]) -> String {
+    let named: Vec<String> = parts
+        .iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(k, n)| {
+            let (one, many) = match (locale, *k) {
+                (Locale::En, "artist") => ("artist", "artists"),
+                (Locale::En, "track") => ("track", "tracks"),
+                (Locale::En, "audio") => ("audio analysis", "audio analyses"),
+                (Locale::En, "vibe") => ("vibe embedding", "vibe embeddings"),
+                (Locale::En, "scan") => ("fingerprint", "fingerprints"),
+                (Locale::En, _) => ("podcast", "podcasts"),
+                (Locale::Pl, "artist") => ("wykonawcy", "wykonawcy"),
+                (Locale::Pl, "track") => ("utwory", "utwory"),
+                (Locale::Pl, "audio") => ("analizy dźwięku", "analizy dźwięku"),
+                (Locale::Pl, "vibe") => ("wektory brzmienia", "wektory brzmienia"),
+                (Locale::Pl, "scan") => ("odciski", "odciski"),
+                (Locale::Pl, _) => ("podcasty", "podcasty"),
+            };
+            match locale {
+                // English counts first, as the server writes it: `2 tracks`.
+                Locale::En => format!("{n} {}", if *n == 1 { one } else { many }),
+                // Polish names the kind first, so one plural form fits every count: `utwory 2`.
+                Locale::Pl => format!("{many} {n}"),
+            }
+        })
+        .collect();
+    let t = whole(total);
+    match locale {
+        Locale::En => format!(
+            "{t} {} could not be enriched: {}.",
+            if t == 1 { "item" } else { "items" },
+            named.join(", ")
+        ),
+        Locale::Pl => format!(
+            "Nie udało się wzbogacić {t} {}: {}.",
+            "pozycji",
+            named.join(", ")
+        ),
+    }
+}
+
+/// `The slskd API key cannot be read`.
+pub fn unreadable_secret(locale: Locale, key: &str) -> String {
+    match (locale, key) {
+        (Locale::En, "acoustidApiKey") => "The AcoustID API key cannot be read".into(),
+        (Locale::En, "fanartApiKey") => "The fanart.tv API key cannot be read".into(),
+        (Locale::En, "slskdApiKey") => "The slskd API key cannot be read".into(),
+        (Locale::En, _) => "A stored secret cannot be read".into(),
+        (Locale::Pl, "acoustidApiKey") => "Nie można odczytać klucza API AcoustID".into(),
+        (Locale::Pl, "fanartApiKey") => "Nie można odczytać klucza API fanart.tv".into(),
+        (Locale::Pl, "slskdApiKey") => "Nie można odczytać klucza API slskd".into(),
+        (Locale::Pl, _) => "Nie można odczytać zapisanego sekretu".into(),
+    }
+}
+
+/// How long ago, from seconds: `just now`, `5 min ago`, `3 h ago`, `2 days ago`.
+pub fn time_ago(locale: Locale, secs: i64) -> String {
+    let secs = secs.max(0);
+    let (m, h, d) = (secs / 60, secs / 3600, secs / 86_400);
+    match locale {
+        Locale::En if m < 1 => "just now".into(),
+        Locale::En if h < 1 => format!("{m} min ago"),
+        Locale::En if d < 1 => format!("{h} h ago"),
+        Locale::En => format!("{d} {} ago", if d == 1 { "day" } else { "days" }),
+        Locale::Pl if m < 1 => "przed chwilą".into(),
+        Locale::Pl if h < 1 => format!("{m} min temu"),
+        Locale::Pl if d < 1 => format!("{h} godz. temu"),
+        Locale::Pl => format!("{d} {} temu", if d == 1 { "dzień" } else { "dni" }),
     }
 }
 

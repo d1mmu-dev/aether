@@ -63,6 +63,8 @@ pub struct Ctx {
     pub home: crate::pages::home_cache::Shared,
     /// The library's mood summary for the collection band and card dots, kept across visits.
     pub moods: crate::library_moods::Shared,
+    /// The notification bell's count, list and panel (D-393), shared by both top bars.
+    pub alerts: crate::alerts::Shared,
     /// Interface language and theme (device-level in this slice).
     pub prefs: crate::prefs::Prefs,
 }

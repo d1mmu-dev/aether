@@ -362,6 +362,8 @@ async fn main() -> anyhow::Result<()> {
     // The day's radio covers are picked ahead for recent listeners (upstream's `radio-covers` cycle: first after 60 s,
     // then 5 min after each run); stopped by the shutdown token.
     aether_api::radio::spawn_radio_covers(state.clone(), shutdown.clone());
+    // Administrator alerts (D-393): enrichment failures and unreadable stored secrets, every 5 min.
+    aether_api::alerts::spawn(state.clone(), shutdown.clone());
     registry.register_autotag(ident_ctx.clone());
     // The mood snapshot follows the statistics between cycles (every 30 s); stopped by the shutdown token.
     let mood_snapshots =

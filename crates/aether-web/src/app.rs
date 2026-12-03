@@ -51,6 +51,7 @@ pub fn render() -> DomNode {
         vibe: Default::default(),
         home: Default::default(),
         moods: Default::default(),
+        alerts: Default::default(),
         prefs: Prefs::new(Rc::new(BrowserStorage), Prefs::browser_tag()),
     };
 

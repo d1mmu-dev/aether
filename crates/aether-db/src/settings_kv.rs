@@ -179,6 +179,32 @@ fn warn_undecryptable(key: Key) {
     }
 }
 
+/// Every secret key and whether `cipher` opens it; one not stored counts as readable (D-393: an
+/// admin alert while one is not).
+pub async fn secrets_readable(pool: &PgPool, cipher: &Cipher) -> sqlx::Result<Vec<(Key, bool)>> {
+    let rows: Vec<(String, Vec<u8>)> =
+        sqlx::query_as("SELECT key, secret_enc FROM settings_kv WHERE secret_enc IS NOT NULL")
+            .fetch_all(pool)
+            .await?;
+    Ok(Key::ALL
+        .into_iter()
+        .filter(|k| k.is_secret())
+        .map(|key| {
+            let readable =
+                rows.iter()
+                    .find(|(name, _)| name == key.name())
+                    .is_none_or(|(_, blob)| {
+                        cipher
+                            .decrypt(blob, &key.aad())
+                            .ok()
+                            .and_then(|b| String::from_utf8(b).ok())
+                            .is_some()
+                    });
+            (key, readable)
+        })
+        .collect())
+}
+
 pub async fn load(pool: &PgPool, cipher: &Cipher) -> sqlx::Result<KvSettings> {
     let rows = sqlx::query!("SELECT key, value, secret_enc FROM settings_kv")
         .fetch_all(pool)

@@ -14,6 +14,7 @@ mod library;
 mod library_watch;
 mod maintenance;
 mod mixes;
+pub(crate) mod notifications;
 mod onboarding;
 mod playback_state;
 mod playlists;
@@ -68,6 +69,7 @@ pub fn router(state: AppState) -> Router {
         .merge(podcasts::routes())
         .merge(profiles::routes())
         .merge(settings::routes())
+        .merge(notifications::routes())
         .merge(vibe::routes())
         .merge(mixes::routes())
         .merge(whats_new::routes())

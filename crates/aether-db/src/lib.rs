@@ -23,6 +23,7 @@ pub mod library;
 pub mod lyrics;
 pub mod mixes;
 pub mod ml;
+pub mod notifications;
 pub mod organizer;
 pub mod playback;
 pub mod playlists;

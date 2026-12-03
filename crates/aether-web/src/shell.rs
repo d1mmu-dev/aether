@@ -166,6 +166,7 @@ fn route_of(ctx: &Ctx) -> Computed<Route> {
 
 /// The whole signed-in frame around `page`.
 pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
+    crate::alerts::start(ctx);
     let route = route_of(ctx);
     let panel_open = Value::new(false);
     // The phone / tablet queue sheet, and the clear-queue dialog both queue views open.
@@ -198,6 +199,7 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
             {shortcut_listener(ctx)}
             {top_bar_desktop(ctx, route.clone(), version_chip(&ctx.prefs, &wn, open_whats_new.clone()))}
             {top_bar_mobile(ctx, route.clone())}
+            {crate::alerts::panel(ctx)}
             {drawer(ctx, &wn, open_whats_new)}
             <div class="flex-1 flex gap-2 p-2 pt-0 overflow-hidden tablet:contents">
                 {sidebar(ctx, route.clone())}
@@ -443,6 +445,7 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>, version_chip: DomNode) -> 
                 </form>
             </div>
             <div class="w-72 flex items-center justify-end gap-2 px-2">
+                {crate::alerts::bell(ctx, false)}
                 <button on_click={scan} disabled={flag(scan_disabled)} class={sync_class}
                     aria-label={ctx.prefs.text(Msg::SyncLibrary)} title={ctx.prefs.text(Msg::SyncLibrary)} name="scan">
                     {spin}
@@ -478,6 +481,7 @@ fn top_bar_mobile(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                         class="w-full h-11 pl-10 pr-3 bg-[var(--bg-hover)] hover:bg-(--border-subtle) border-2 border-transparent focus:border-white/20 rounded-full text-sm text-white placeholder-gray-400 transition-all duration-200 outline-none" />
                 </div>
             </form>
+            {crate::alerts::bell(ctx, true)}
             {profile_switcher(ctx)}
         </header>
     }
@@ -1236,6 +1240,7 @@ mod side_panel_tests {
             vibe: Default::default(),
             home: Default::default(),
             moods: Default::default(),
+            alerts: Default::default(),
             prefs: Prefs::new(Rc::new(MemoryStorage::default()), None),
         }
     }
