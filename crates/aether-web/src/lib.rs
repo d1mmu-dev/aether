@@ -11,6 +11,7 @@ mod i18n;
 mod icons;
 #[rustfmt::skip]
 mod icons_data;
+mod library_delete;
 mod lyrics;
 mod media_session;
 mod metadata_editor;

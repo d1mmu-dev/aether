@@ -275,11 +275,14 @@ fn row_grid(album_column: bool) -> &'static str {
     }
 }
 
+/// Upstream `TracksList`'s trash button (shown on hover like the other row actions).
+const ROW_DELETE: &str = "w-10 h-10 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-danger hover:bg-danger/10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all duration-150 border border-transparent hover:border-danger/30 touch-reveal";
+
 const ROW_ACTION: &str = "w-10 h-10 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all duration-150 border border-transparent hover:border-white/20";
 
 /// The collection page's rows: `# | cover, title, artist | album | actions, duration`.
 pub fn library_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
-    library_rows_with(ctx, tracks, Vec::new(), true, None)
+    library_rows_with(ctx, tracks, Vec::new(), true, None, true)
 }
 
 /// [`library_rows`] with section headers (the album page's discs): each `(index, node)` goes before row
@@ -291,8 +294,10 @@ pub fn library_rows_with(
     headers: Vec<(usize, DomNode)>,
     album_column: bool,
     source: Option<crate::player::QueueSource>,
+    deletable: bool,
 ) -> DomNode {
     let grid = row_grid(album_column);
+    let admin = deletable.then(|| crate::metadata_editor::can_edit(ctx));
     let tracks = Rc::new(tracks);
     let rows: Vec<DomNode> = tracks
         .iter()
@@ -342,6 +347,20 @@ pub fn library_rows_with(
             let len = format_time(t.duration as f64);
             let queue = queue_button(ctx, t, ROW_ACTION);
             let add = add_to_playlist(ctx, t.id.to_string(), ROW_ACTION);
+            let trash = if let Some(admin) = &admin {
+                crate::library_delete::button(
+                    ctx,
+                    admin,
+                    crate::library_delete::Item {
+                        kind: crate::library_delete::Kind::Track,
+                        id: t.id.to_string(),
+                        title: t.title.clone(),
+                    },
+                    ROW_DELETE,
+                )
+            } else {
+                dom! { <span class="hidden" /> }
+            };
             let cover = cover_box(ctx, t, 80, "relative w-11 h-11 bg-(--bg-tertiary) rounded border border-white/10 flex items-center justify-center overflow-hidden shrink-0");
             let badge = quality_badge(ctx, t);
             // Narrow rows leave no room beside the actions: the badge gets its own line there.
@@ -370,6 +389,7 @@ pub fn library_rows_with(
                     <div class="flex items-center gap-1" on_click={stop_row_tap}>
                         {queue}
                         {add}
+                        {trash}
                         <span class="text-sm tabular-nums font-bold text-[var(--text-muted)] w-12 text-right">{len}</span>
                     </div>
                     <div class="col-span-full md:hidden pl-11 -mt-2">{mobile_badge}</div>

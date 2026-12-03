@@ -91,6 +91,25 @@ catalogue! {
     StatsChapterOther => ("Other stats", "Inne statystyki"),
     StatsChapterRhythm => ("By hour", "Według godzin"),
     StatsOpen => ("Open stats", "Otwórz statystyki"),
+    DeleteTrackTitle => ("Delete song", "Usuń utwór"),
+    DeleteAlbumTitle => ("Delete album", "Usuń album"),
+    DeleteArtistTitle => ("Delete artist", "Usuń wykonawcę"),
+    DeleteFilesToo => ("Also delete the files from disk", "Usuń również pliki z dysku"),
+    DeleteKeepNote => (
+        "The files stay on disk and scans skip them. Bring them back under Settings → Library.",
+        "Pliki zostają na dysku, a skanowanie je pomija. Przywrócisz je w Ustawienia → Biblioteka.",
+    ),
+    DeleteFilesWarning => ("The files are deleted for good. This can't be undone.", "Pliki zostaną usunięte na zawsze. Tego nie da się cofnąć."),
+    Deleting => ("Deleting", "Usuwanie"),
+    DeleteFailed => ("Could not delete. Try again.", "Nie udało się usunąć. Spróbuj ponownie."),
+    HiddenTitle => ("Kept on disk, hidden from the library", "Zostawione na dysku, ukryte w bibliotece"),
+    HiddenHint => (
+        "Songs deleted from the library without their files. Bring one back to read it in the next scan.",
+        "Utwory usunięte z biblioteki bez plików. Przywrócony utwór wróci przy najbliższym odczycie.",
+    ),
+    HiddenNone => ("Nothing hidden", "Nic nie jest ukryte"),
+    HiddenBringBack => ("Bring back", "Przywróć"),
+    HiddenBrought => ("Coming back with the next read", "Wróci przy najbliższym odczycie"),
     StatsChapterCleanup => ("Play history cleanup", "Porządki w historii"),
     FalseIntro => (
         "Finds plays logged for tracks you skipped, recorded before version 1.10.1",
@@ -3052,6 +3071,42 @@ pub fn false_rule(
         (Locale::Pl, Some(r), None) => format!("Liczy się po {}", clock(r)),
         (Locale::Pl, Some(r), Some(s)) => {
             format!("Najkrótsze {} · liczy się po {}", clock(s), clock(r))
+        }
+    }
+}
+
+/// The delete dialog's sentence: what leaves the library.
+pub fn delete_body(locale: Locale, song: bool, title: &str) -> String {
+    match (locale, song) {
+        (Locale::En, true) => format!(
+            "\u{201c}{title}\u{201d} leaves the library, with its plays, likes and playlist places unless another copy of it stays."
+        ),
+        (Locale::En, false) => format!(
+            "\u{201c}{title}\u{201d} leaves the library with all its songs, their plays, likes and playlist places unless another copy stays."
+        ),
+        (Locale::Pl, true) => format!(
+            "\u{201e}{title}\u{201d} zniknie z biblioteki razem z odtworzeniami, polubieniami i miejscami na playlistach, chyba że zostaje inna kopia."
+        ),
+        (Locale::Pl, false) => format!(
+            "\u{201e}{title}\u{201d} zniknie z biblioteki ze wszystkimi utworami, ich odtworzeniami, polubieniami i miejscami na playlistach, chyba że zostaje inna kopia."
+        ),
+    }
+}
+
+pub fn deleted_item(locale: Locale, title: &str) -> String {
+    match locale {
+        Locale::En => format!("Deleted \u{201c}{title}\u{201d}"),
+        Locale::Pl => format!("Usunięto \u{201e}{title}\u{201d}"),
+    }
+}
+
+pub fn delete_queued(locale: Locale, title: &str) -> String {
+    match locale {
+        Locale::En => {
+            format!("\u{201c}{title}\u{201d} is deleted after the library scan in progress")
+        }
+        Locale::Pl => {
+            format!("\u{201e}{title}\u{201d} zostanie usunięty po trwającym skanowaniu biblioteki")
         }
     }
 }

@@ -468,6 +468,7 @@ fn album_body(
             headers,
             false,
             Some(crate::player::QueueSource::Album(album.id.to_string())),
+            false,
         )
     };
     let actions = if detail.tracks.is_empty() {
@@ -480,6 +481,7 @@ fn album_body(
         <div class="flex items-center gap-2 shrink-0">
             {edited_mark(ctx, album.has_user_overrides)}
             {album_editor(ctx, album, reload)}
+            {crate::library_delete::button(ctx, &crate::metadata_editor::can_edit(ctx), crate::library_delete::Item { kind: crate::library_delete::Kind::Album, id: album.id.to_string(), title: title.clone() }, crate::library_delete::HERO_BUTTON)}
         </div>
     };
     let root = tint_scope(DomElement::new("div").attr_static("data-state", "ready"), cover.as_deref())
