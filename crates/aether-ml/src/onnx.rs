@@ -1146,6 +1146,9 @@ impl BoundedSessionPool {
         if let Some(dir) = cuda.and_then(|c| c.cuda_lib_dir.as_deref()) {
             provider::preload_cuda(dir).map_err(OnnxError::SessionBuilder)?;
         }
+        if cuda.is_some() {
+            provider::check_driver().map_err(OnnxError::SessionBuilder)?;
+        }
         let mut sessions = Vec::with_capacity(pool_size);
         for _ in 0..pool_size {
             let builder = session_builder(threads, cuda)?;

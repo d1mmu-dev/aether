@@ -82,6 +82,29 @@ impl ActiveProvider {
     }
 }
 
+/// The NVIDIA driver's user-space library, mapped into containers by the NVIDIA runtime.
+const DRIVER: &str = "libcuda.so.1";
+
+/// Fails when the NVIDIA driver cannot be loaded. ONNX Runtime's CUDA provider crashes the process
+/// (SIGSEGV) instead of returning an error when the driver is missing, e.g. a GPU image started
+/// without a GPU, so this runs before any CUDA session is built. Checked once per process.
+pub(super) fn check_driver() -> Result<(), String> {
+    static DRIVER_LOADED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    DRIVER_LOADED.get_or_init(|| load_driver(DRIVER)).clone()
+}
+
+fn load_driver(name: &str) -> Result<(), String> {
+    // SAFETY: the NVIDIA driver library's initialisers have no preconditions on this process.
+    match unsafe { libloading::Library::new(name) } {
+        // CUDA loads it again later: keep it mapped instead of unloading it now.
+        Ok(library) => {
+            std::mem::forget(library);
+            Ok(())
+        }
+        Err(e) => Err(format!("no NVIDIA driver ({name}): {e}")),
+    }
+}
+
 /// Preloads the CUDA/cuDNN libraries from `dir` once per process; later calls return the
 /// first result (a different directory is not retried).
 pub(super) fn preload_cuda(dir: &std::path::Path) -> Result<(), String> {
@@ -106,6 +129,15 @@ pub(super) fn preload_cuda(dir: &std::path::Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_driver_is_an_error_naming_it() {
+        let err = load_driver("libaether-no-such-driver.so.1").unwrap_err();
+        assert!(
+            err.starts_with("no NVIDIA driver (libaether-no-such-driver.so.1): "),
+            "{err}"
+        );
+    }
 
     #[test]
     fn active_provider_serializes_with_tag() {

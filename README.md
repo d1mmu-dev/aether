@@ -169,6 +169,21 @@ never run automatically; use it only when you want that.
 A real-model end-to-end run on 30 generated tracks passed (`docs/testing/vibe-e2e.md`); the 20-real-track parity and
 recall gates have not been run.
 
+### GPU image
+
+Audio analysis (the CLAP audio encoder) can run on an NVIDIA GPU. Build the GPU image and start it with the GPU
+override (linux/amd64 only; the host needs an NVIDIA driver for CUDA 12 and the NVIDIA Container Toolkit):
+
+```sh
+AETHER_MODELS_DIR=/path/to/models docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+```
+
+The image bundles ONNX Runtime GPU 1.22 with the CUDA 12 and cuDNN 9 libraries it needs (the image is about 6 GB, the CPU
+image 1.4 GB), each pinned by SHA-256 in `scripts/provision-ort-gpu.py`; their licences are in `/opt/aether/gpu/notices`.
+The models are not in the image: `AETHER_MODELS_DIR` must hold the CLAP model in `clap/` and the vibe assets in
+`vibe/`. Without a usable GPU the server runs the analysis on the CPU and says why in its log (`cpu_fallback`).
+`AETHER_ONNX_PROVIDER=cpu` forces the CPU.
+
 **CLAP audio speed (D-252).** Unset values are chosen from the CPU cores and the provider; out-of-range values or
 combinations that cannot be admitted stop the server with the allowed range in the message.
 

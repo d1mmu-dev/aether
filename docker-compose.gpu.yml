@@ -1,0 +1,19 @@
+# GPU image: CLAP audio analysis on an NVIDIA GPU (linux/amd64, CUDA 12, driver 525 or newer).
+# Needs the NVIDIA Container Toolkit on the host (`nvidia-ctk runtime configure --runtime=docker`).
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+# The models are private and not in the image: mount your own copy read-only (README, "GPU image").
+services:
+  aether:
+    build:
+      context: .
+      args:
+        AETHER_GPU: "1"
+    image: aether:gpu
+    gpus: all
+    volumes:
+      - ${AETHER_MODELS_DIR:-./models}:/models:ro
+    environment:
+      - AETHER_CLAP_MODEL_DIR=/models/clap
+      - AETHER_VIBE_ASSET_DIR=/models/vibe
+      # 8 GB cards: leave room for the desktop. Unset = no limit.
+      # - AETHER_CUDA_MEM_LIMIT_MIB=4096

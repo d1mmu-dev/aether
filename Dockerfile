@@ -7,6 +7,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl python3 ca
 COPY scripts/acquire-ort.sh scripts/provision-ort.py /scripts/
 RUN mkdir -p /opt/aether && sh /scripts/acquire-ort.sh /opt/aether/ort
 
+# GPU build only (`--build-arg AETHER_GPU=1`): ONNX Runtime GPU 1.22 with the CUDA 12 / cuDNN 9 libraries
+# it needs, each checked against a pinned SHA-256 (scripts/provision-ort-gpu.py). The CPU build gets an
+# empty directory, so one Dockerfile serves both images (the legacy builder builds every stage).
+FROM debian:bookworm-slim AS gpu-runtime
+ARG AETHER_GPU=0
+COPY scripts/acquire-ort-gpu.sh scripts/provision-ort-gpu.py /scripts/
+RUN if [ "$AETHER_GPU" = 1 ]; then \
+        apt-get update && apt-get install -y --no-install-recommends curl python3 ca-certificates \
+        && rm -rf /var/lib/apt/lists/* \
+        && mkdir -p /opt/aether && sh /scripts/acquire-ort-gpu.sh /opt/aether/gpu; \
+    else \
+        mkdir -p /opt/aether/gpu; \
+    fi
+
 FROM debian:bookworm-slim AS soxr-runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc libc6-dev make cmake patch curl ca-certificates xz-utils binutils \
@@ -60,7 +74,9 @@ RUN apt-get update \
  && useradd --system --home /data --shell /usr/sbin/nologin aether
 COPY --from=ort-runtime /opt/aether/ort /opt/aether/ort
 COPY --from=soxr-runtime /opt/aether/soxr /opt/aether/soxr
-RUN chown -R root:root /opt/aether && chmod -R a-w /opt/aether/ort /opt/aether/soxr
+# Empty in the CPU image. In the GPU image the entrypoint selects it (docker/entrypoint.sh).
+COPY --from=gpu-runtime /opt/aether/gpu /opt/aether/gpu
+RUN chown -R root:root /opt/aether && chmod -R a-w /opt/aether/ort /opt/aether/soxr /opt/aether/gpu
 ENV ORT_DYLIB_PATH=/opt/aether/ort/libonnxruntime.so.1.22.0
 ENV LD_LIBRARY_PATH=/opt/aether/soxr/lib
 COPY --from=backend /src/target/release/aether /usr/local/bin/aether

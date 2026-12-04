@@ -81,6 +81,7 @@ SQL
     # Extensions a non-superuser cannot create; the migrations then find them present.
     pg_sql aether <<'SQL'
 CREATE EXTENSION IF NOT EXISTS unaccent;
+CREATE EXTENSION IF NOT EXISTS vector;
 SQL
     export DATABASE_URL="postgres://aether:${PGPASS}@127.0.0.1:5432/aether"
     unset PGPASS
@@ -100,6 +101,18 @@ if [ -n "${AETHER_SNAPSHOT_DIR:-}" ]; then
     elif ! { install -d -m 0700 -o aether -g aether "$AETHER_SNAPSHOT_DIR" \
         && chown -h aether:aether "$AETHER_SNAPSHOT_DIR" && chmod 0700 "$AETHER_SNAPSHOT_DIR"; }; then
         echo "aether-entrypoint: could not prepare $AETHER_SNAPSHOT_DIR (read-only mount?); embeddings will be disabled" >&2
+    fi
+fi
+
+# GPU image: run the CLAP audio encoder on CUDA with the bundled GPU ONNX Runtime, unless the operator
+# chose otherwise. Without a visible GPU the server falls back to the CPU and says so in its log.
+if [ -e /opt/aether/gpu/ort/libonnxruntime.so ]; then
+    if [ "${ORT_DYLIB_PATH:-}" = /opt/aether/ort/libonnxruntime.so.1.22.0 ]; then
+        export ORT_DYLIB_PATH=/opt/aether/gpu/ort/libonnxruntime.so
+    fi
+    export AETHER_ONNX_PROVIDER="${AETHER_ONNX_PROVIDER:-cuda}"
+    if [ "$AETHER_ONNX_PROVIDER" = cuda ]; then
+        export AETHER_CUDA_LIB_DIR="${AETHER_CUDA_LIB_DIR:-/opt/aether/gpu/cuda}"
     fi
 fi
 

@@ -487,6 +487,7 @@ dependencies = [
  "aether-test-support",
  "ebur128",
  "libc",
+ "libloading",
  "ort",
  "rubato",
  "rustfft",
