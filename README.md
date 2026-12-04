@@ -184,6 +184,21 @@ The models are not in the image: `AETHER_MODELS_DIR` must hold the CLAP model in
 `vibe/`. Without a usable GPU the server runs the analysis on the CPU and says why in its log (`cpu_fallback`).
 `AETHER_ONNX_PROVIDER=cpu` forces the CPU.
 
+### Remote machine learning
+
+Like Immich's machine-learning server, the audio analysis can run on another machine, typically one with a GPU.
+Start the ML server there (it needs only the CLAP model, no library and no database):
+
+```sh
+AETHER_MODELS_DIR=/path/to/models docker compose -f docker-compose.ml.yml up -d --build
+# or, without Docker: AETHER_CLAP_MODEL_DIR=/path/to/models/clap aether ml   (port AETHER_ML_PORT, default 3033)
+```
+
+Then list `http://<that-machine>:3033` in **Settings → Library → Remote machine learning**, one URL per line. The hub
+sends each track's analysis to the first server that answers and tries the next one when it fails; with none
+answering it analyses locally (its GPU, else the CPU), shows the error next to the URL and alerts the administrators
+until the server is back. The server has no sign-in, as in Immich: keep its port on a trusted network.
+
 **CLAP audio speed (D-252).** Unset values are chosen from the CPU cores and the provider; out-of-range values or
 combinations that cannot be admitted stop the server with the allowed range in the message.
 

@@ -397,6 +397,7 @@ dependencies = [
  "pathfinding",
  "percent-encoding",
  "regex",
+ "reqwest",
  "rusty-chromaprint",
  "serde",
  "serde_json",

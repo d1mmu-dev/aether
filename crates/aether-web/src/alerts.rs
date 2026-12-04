@@ -175,6 +175,13 @@ pub fn wording(locale: Locale, n: &Notification) -> (String, Option<String>) {
                 );
             }
         }
+        _ if text("remoteMl").is_some() => {
+            let (url, error) = (text("remoteMl").unwrap_or(""), text("error").unwrap_or(""));
+            return (
+                Msg::text(Msg::RemoteMlUnavailableTitle, locale).to_owned(),
+                Some(format!("{url}: {}", i18n::remote_ml_error(locale, error))),
+            );
+        }
         _ => {
             if let Some(secret) = text("secret") {
                 return (
@@ -416,6 +423,18 @@ mod tests {
         assert_eq!(
             wording(Locale::Pl, &secret).0,
             "Nie można odczytać klucza API slskd"
+        );
+        let ml = alert(
+            "error",
+            json!({"remoteMl": "http://gpu:3033", "error": "cannot connect"}),
+            Some("remote-ml:http://gpu:3033"),
+        );
+        assert_eq!(
+            wording(Locale::Pl, &ml),
+            (
+                "Serwer uczenia maszynowego niedostępny".into(),
+                Some("http://gpu:3033: Nie działa: nie można się połączyć. Do tego czasu analiza działa na tym serwerze.".into())
+            )
         );
         // Anything else: the server's text as it is.
         let other = alert("system", json!({}), Some("client:x"));

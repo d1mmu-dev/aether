@@ -12,6 +12,7 @@ use tower_http::trace::TraceLayer;
 use tracing::Span;
 
 pub mod jobs;
+pub mod ml_server;
 mod pwa;
 pub mod web_proxy;
 pub mod web_ssr;

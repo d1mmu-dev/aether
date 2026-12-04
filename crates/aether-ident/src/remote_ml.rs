@@ -1,0 +1,351 @@
+//! The hub's side of remote machine learning (M12, D-395), modelled on Immich's
+//! `MachineLearningRepository`: an ordered list of server URLs from Settings, a health check of each
+//! every [`CHECK_EVERY`], and inference sent to the first healthy server; a server that fails is
+//! marked unhealthy and the next one is tried. Unlike Immich, when no remote server answers the hub
+//! computes locally (its GPU, else the CPU), so analysis never stops; the error stays visible in
+//! Settings and as an administrator alert until the server answers again.
+
+use std::sync::RwLock;
+use std::time::Duration;
+
+use aether_ml::clap::CLAP_EMBEDDING_DIM;
+use aether_ml::onnx::OnnxModel;
+use aether_ml::remote::{self, Info};
+use reqwest::Url;
+use serde::Serialize;
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
+
+/// How often every server is checked.
+pub const CHECK_EVERY: Duration = Duration::from_secs(30);
+/// How long a health check waits.
+const PING_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long one inference request waits (five windows on a busy CPU server stay well below it).
+const INFER_TIMEOUT: Duration = Duration::from_secs(120);
+/// The most servers a hub lists.
+pub const MAX_URLS: usize = 10;
+
+/// A server's state as the last check or request left it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Health {
+    /// Not checked yet: tried like a healthy one.
+    Unknown,
+    Ok,
+    Error,
+}
+
+/// One listed server, as Settings shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerStatus {
+    pub url: String,
+    pub health: Health,
+    /// Why it is not used, while [`Health::Error`].
+    pub error: Option<String>,
+    /// `cuda` or `cpu`, from its last health check.
+    pub provider: Option<String>,
+    /// Tracks it computed since this hub started.
+    pub tracks: u64,
+}
+
+pub struct RemoteMl {
+    client: reqwest::Client,
+    servers: RwLock<Vec<ServerStatus>>,
+    /// The hub's own model: a server running another one is never used.
+    model_sha256: String,
+    changed: Notify,
+}
+
+impl Default for RemoteMl {
+    fn default() -> Self {
+        Self {
+            client: reqwest::Client::builder()
+                .connect_timeout(PING_TIMEOUT)
+                .build()
+                .expect("a client without TLS settings always builds"),
+            servers: RwLock::new(Vec::new()),
+            model_sha256: remote::hex(&OnnxModel::ClapAudio.expected_sha256()),
+            changed: Notify::new(),
+        }
+    }
+}
+
+/// The URL list of a settings update, each an `http(s)` URL, without duplicates.
+pub fn parse_urls(urls: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in urls.iter().map(|u| u.trim()).filter(|u| !u.is_empty()) {
+        let url = Url::parse(raw).map_err(|_| format!("{raw:?} is not a URL"))?;
+        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+            return Err(format!("{raw:?} must be an http or https URL"));
+        }
+        if url.query().is_some() || url.fragment().is_some() {
+            return Err(format!("{raw:?} must not have a query or fragment"));
+        }
+        let url = url.as_str().trim_end_matches('/').to_owned();
+        if !out.contains(&url) {
+            out.push(url);
+        }
+    }
+    if out.len() > MAX_URLS {
+        return Err(format!("at most {MAX_URLS} machine learning URLs"));
+    }
+    Ok(out)
+}
+
+fn endpoint(base: &str, path: &str) -> Option<Url> {
+    Url::parse(&format!("{base}/")).ok()?.join(path).ok()
+}
+
+/// Shortens a `reqwest` error to what an administrator can act on.
+fn describe(error: reqwest::Error) -> String {
+    if error.is_timeout() {
+        "no answer in time".into()
+    } else if error.is_connect() {
+        "cannot connect".into()
+    } else {
+        error.without_url().to_string()
+    }
+}
+
+impl RemoteMl {
+    /// Replaces the list; servers kept keep their state and count. Checked at once.
+    pub fn set_urls(&self, urls: Vec<String>) {
+        {
+            let mut servers = self.servers.write().unwrap_or_else(|p| p.into_inner());
+            let old = std::mem::take(&mut *servers);
+            *servers = urls
+                .into_iter()
+                .map(|url| {
+                    old.iter()
+                        .find(|s| s.url == url)
+                        .cloned()
+                        .unwrap_or(ServerStatus {
+                            url,
+                            health: Health::Unknown,
+                            error: None,
+                            provider: None,
+                            tracks: 0,
+                        })
+                })
+                .collect();
+        }
+        self.changed.notify_one();
+    }
+
+    pub fn statuses(&self) -> Vec<ServerStatus> {
+        self.servers
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    pub fn is_configured(&self) -> bool {
+        !self
+            .servers
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty()
+    }
+
+    fn update(&self, url: &str, f: impl FnOnce(&mut ServerStatus)) {
+        let mut servers = self.servers.write().unwrap_or_else(|p| p.into_inner());
+        if let Some(server) = servers.iter_mut().find(|s| s.url == url) {
+            let was = server.health;
+            f(server);
+            match (was, server.health) {
+                (Health::Ok, Health::Error) | (Health::Unknown, Health::Error) => tracing::warn!(
+                    url,
+                    error = server.error.as_deref().unwrap_or(""),
+                    "machine learning server is unavailable; analysis runs locally"
+                ),
+                (Health::Error | Health::Unknown, Health::Ok) => {
+                    tracing::info!(url, "machine learning server is available")
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn fail(&self, url: &str, error: String) {
+        self.update(url, |s| {
+            s.health = Health::Error;
+            s.error = Some(error);
+        });
+    }
+
+    /// Asks one server what it runs.
+    async fn ping(&self, url: &str) -> Result<Info, String> {
+        let at = endpoint(url, remote::PING).ok_or("invalid URL")?;
+        let response = self
+            .client
+            .get(at)
+            .timeout(PING_TIMEOUT)
+            .send()
+            .await
+            .map_err(describe)?;
+        if !response.status().is_success() {
+            return Err(format!("answered HTTP {}", response.status().as_u16()));
+        }
+        let info: Info = response
+            .json()
+            .await
+            .map_err(|_| "not an Aether ML server (no valid /ping answer)".to_string())?;
+        match info.mismatch(&self.model_sha256) {
+            Some(why) => Err(why),
+            None => Ok(info),
+        }
+    }
+
+    /// Checks every listed server at once.
+    pub async fn check_all(&self) {
+        let urls: Vec<String> = self.statuses().into_iter().map(|s| s.url).collect();
+        let results = futures::future::join_all(urls.iter().map(|url| self.ping(url))).await;
+        for (url, result) in urls.iter().zip(results) {
+            match result {
+                Ok(info) => self.update(url, |s| {
+                    s.health = Health::Ok;
+                    s.error = None;
+                    s.provider = Some(info.provider);
+                }),
+                Err(e) => self.fail(url, e),
+            }
+        }
+    }
+
+    /// Checks every [`CHECK_EVERY`], and at once after [`Self::set_urls`], until `shutdown`.
+    pub fn spawn_checks(
+        self: std::sync::Arc<Self>,
+        shutdown: CancellationToken,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            loop {
+                self.check_all().await;
+                tokio::select! {
+                    () = shutdown.cancelled() => return,
+                    () = tokio::time::sleep(CHECK_EVERY) => {}
+                    () = self.changed.notified() => {}
+                }
+            }
+        })
+    }
+
+    /// The model outputs of `windows` mel windows from the first server that gives them, or
+    /// `None` when none is listed or none answered (the caller then computes locally).
+    pub async fn infer(
+        &self,
+        mel: &[f32],
+        windows: usize,
+    ) -> Option<Vec<[f32; CLAP_EMBEDDING_DIM]>> {
+        let candidates: Vec<String> = self
+            .statuses()
+            .into_iter()
+            .filter(|s| s.health != Health::Error)
+            .map(|s| s.url)
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        let body = remote::encode(mel);
+        for url in candidates {
+            match self.post(&url, body.clone(), windows).await {
+                Ok(out) => {
+                    self.update(&url, |s| {
+                        s.health = Health::Ok;
+                        s.error = None;
+                        s.tracks += 1;
+                    });
+                    return Some(out);
+                }
+                Err(e) => self.fail(&url, e),
+            }
+        }
+        None
+    }
+
+    async fn post(
+        &self,
+        url: &str,
+        body: Vec<u8>,
+        windows: usize,
+    ) -> Result<Vec<[f32; CLAP_EMBEDDING_DIM]>, String> {
+        let at = endpoint(url, remote::CLAP_AUDIO).ok_or("invalid URL")?;
+        let response = self
+            .client
+            .post(at)
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(body)
+            .timeout(INFER_TIMEOUT)
+            .send()
+            .await
+            .map_err(describe)?;
+        let status = response.status();
+        let bytes = response.bytes().await.map_err(describe)?;
+        if !status.is_success() {
+            let text = String::from_utf8_lossy(&bytes);
+            let text: String = text.chars().take(200).collect();
+            return Err(format!("inference failed: HTTP {} {text}", status.as_u16()));
+        }
+        remote::decode_outputs(&bytes, windows).map_err(|e| format!("invalid answer: {e}"))
+    }
+
+    /// [`Self::infer`] from a blocking thread inside the runtime; `None` outside one.
+    pub fn infer_blocking(
+        &self,
+        mel: &[f32],
+        windows: usize,
+    ) -> Option<Vec<[f32; CLAP_EMBEDDING_DIM]>> {
+        if !self.is_configured() {
+            return None;
+        }
+        let handle = tokio::runtime::Handle::try_current().ok()?;
+        handle.block_on(self.infer(mel, windows))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urls_are_checked_normalised_and_deduplicated() {
+        let ok = parse_urls(&[
+            " http://gpu:3033/ ".into(),
+            "".into(),
+            "https://ml.example/aether".into(),
+            "http://gpu:3033".into(),
+        ])
+        .unwrap();
+        assert_eq!(ok, ["http://gpu:3033", "https://ml.example/aether"]);
+        assert!(parse_urls(&["gpu:3033".into()]).is_err());
+        assert!(parse_urls(&["ftp://gpu".into()]).is_err());
+        assert!(parse_urls(&["http://gpu?x=1".into()]).is_err());
+        let many: Vec<String> = (0..=MAX_URLS).map(|i| format!("http://h{i}")).collect();
+        assert!(parse_urls(&many).is_err());
+        assert_eq!(
+            endpoint("https://ml.example/aether", remote::PING)
+                .unwrap()
+                .as_str(),
+            "https://ml.example/aether/ping"
+        );
+    }
+
+    #[test]
+    fn a_new_list_keeps_the_state_of_servers_still_listed() {
+        let ml = RemoteMl::default();
+        ml.set_urls(vec!["http://a".into(), "http://b".into()]);
+        ml.fail("http://a", "cannot connect".into());
+        ml.set_urls(vec!["http://c".into(), "http://a".into()]);
+        let s = ml.statuses();
+        assert_eq!(s.len(), 2);
+        assert_eq!(
+            (s[0].url.as_str(), s[0].health),
+            ("http://c", Health::Unknown)
+        );
+        assert_eq!(
+            (s[1].url.as_str(), s[1].health),
+            ("http://a", Health::Error)
+        );
+        assert_eq!(s[1].error.as_deref(), Some("cannot connect"));
+    }
+}

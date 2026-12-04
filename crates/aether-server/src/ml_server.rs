@@ -1,0 +1,194 @@
+//! `aether ml`: the remote machine-learning server (M12, D-395), Immich-style. It runs only the CLAP
+//! audio model, usually on a GPU machine, for hubs that list its URL in Settings. No database, no
+//! library, no sign-in: it receives mel windows the hub computed and answers model outputs
+//! ([`aether_ml::remote`]). Bind it to a trusted network; it holds nothing but the model.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use aether_ml::clap::CLAP_EMBEDDING_DIM;
+use aether_ml::onnx::{
+    ActiveProvider, ClapAudioSession, ExecutionProvider, OnnxModel, ProviderConfig,
+};
+use aether_ml::remote::{self, Info, WINDOW_VALUES};
+use anyhow::Context;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use tokio::sync::Semaphore;
+
+/// The default port (Immich's ML server uses 3003; this one differs so both fit on one machine).
+pub const DEFAULT_PORT: u16 = 3033;
+
+/// One window in, one raw model output out.
+pub trait AudioModel: Send + Sync + 'static {
+    fn infer_window(&self, window: &[f32]) -> Result<[f32; CLAP_EMBEDDING_DIM], String>;
+}
+
+impl AudioModel for ClapAudioSession {
+    fn infer_window(&self, window: &[f32]) -> Result<[f32; CLAP_EMBEDDING_DIM], String> {
+        self.infer(window, 1)
+            .map_err(|e| e.to_string())
+            .map(|out| out[0])
+    }
+}
+
+#[derive(Clone)]
+pub struct MlServer {
+    model: Arc<dyn AudioModel>,
+    info: Arc<Info>,
+    /// Requests inferring at once (the session pool's size).
+    permits: Arc<Semaphore>,
+}
+
+impl MlServer {
+    pub fn new(model: Arc<dyn AudioModel>, info: Info, concurrent: usize) -> Self {
+        Self {
+            model,
+            info: Arc::new(info),
+            permits: Arc::new(Semaphore::new(concurrent.max(1))),
+        }
+    }
+}
+
+pub fn router(server: MlServer) -> Router {
+    Router::new()
+        .route(&format!("/{}", remote::PING), get(ping))
+        .route(
+            &format!("/{}", remote::CLAP_AUDIO),
+            post(clap_audio).layer(DefaultBodyLimit::max(remote::MAX_BODY_BYTES)),
+        )
+        .with_state(server)
+}
+
+async fn ping(State(server): State<MlServer>) -> axum::Json<Info> {
+    axum::Json((*server.info).clone())
+}
+
+async fn clap_audio(State(server): State<MlServer>, body: Bytes) -> Response {
+    let (values, _) = match remote::decode_windows(&body) {
+        Ok(decoded) => decoded,
+        Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
+    };
+    let Ok(permit) = server.permits.clone().acquire_owned().await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let model = server.model.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        // One window at a time, like the hub's own loop: the same input gives the same output.
+        let mut out = Vec::with_capacity(values.len() / WINDOW_VALUES * CLAP_EMBEDDING_DIM);
+        for window in values.as_chunks::<WINDOW_VALUES>().0 {
+            out.extend_from_slice(&model.infer_window(window)?);
+        }
+        Ok::<_, String>(out)
+    })
+    .await;
+    match result {
+        Ok(Ok(out)) => (
+            [(header::CONTENT_TYPE, "application/octet-stream")],
+            remote::encode(&out),
+        )
+            .into_response(),
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "CLAP audio inference failed");
+            (StatusCode::INTERNAL_SERVER_ERROR, e).into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// Loads the pinned CLAP audio model as the configuration says and serves until `shutdown`.
+pub async fn run(
+    config: &aether_core::config::Config,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> anyhow::Result<()> {
+    let dir = config
+        .clap_model_dir
+        .clone()
+        .context("AETHER_CLAP_MODEL_DIR must name the directory with music_audio.onnx")?;
+    let clap = &config.clap_runtime;
+    if let Some(mib) = clap.host_budget_mib {
+        aether_ml::onnx::set_host_budget_bytes(mib * 1024 * 1024);
+    }
+    let provider = match clap.provider {
+        aether_core::config::OnnxProvider::Cpu => ExecutionProvider::Cpu,
+        aether_core::config::OnnxProvider::Cuda => ExecutionProvider::Cuda,
+    };
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let shape = aether_ident::EmbeddingParallelism::resolve(
+        provider,
+        cores,
+        clap.pool_size,
+        clap.intra_threads,
+        clap.workers,
+    );
+    let cpu = aether_ident::EmbeddingParallelism::resolve(
+        ExecutionProvider::Cpu,
+        cores,
+        None,
+        None,
+        None,
+    );
+    let provider_config = ProviderConfig {
+        provider,
+        cuda_device_id: clap.cuda_device_id.unwrap_or(0),
+        cuda_lib_dir: clap.cuda_lib_dir.clone(),
+        cuda_mem_limit_bytes: clap
+            .cuda_mem_limit_mib
+            .map(|mib| usize::try_from(mib * 1024 * 1024))
+            .transpose()
+            .context("AETHER_CUDA_MEM_LIMIT_MIB does not fit this platform")?,
+        cpu_fallback: Some(aether_ml::onnx::PoolShape {
+            pool_size: cpu.pool_size,
+            intra_threads: Some(cpu.intra_threads),
+        }),
+    };
+    let model = OnnxModel::ClapAudio;
+    let session = tokio::task::spawn_blocking(move || {
+        let bytes = aether_ml::verify_artifact(&dir, &OnnxModel::ClapAudio.descriptor())
+            .map_err(|e| anyhow::anyhow!("CLAP audio model: {e}"))?;
+        ClapAudioSession::from_verified_bytes_on(
+            &bytes,
+            shape.pool_size,
+            Some(shape.intra_threads),
+            &provider_config,
+        )
+        .map_err(|e| anyhow::anyhow!("CLAP audio model: {e}"))
+    })
+    .await??;
+    let (provider_name, concurrent) = match session.provider() {
+        ActiveProvider::Cuda { .. } => ("cuda", shape.pool_size),
+        ActiveProvider::Cpu => ("cpu", shape.pool_size),
+        ActiveProvider::CpuFallback { reason } => {
+            tracing::warn!(%reason, "CUDA is unavailable; the ML server runs on the CPU");
+            ("cpu", cpu.pool_size)
+        }
+    };
+    let info = Info {
+        service: remote::SERVICE.into(),
+        protocol: remote::PROTOCOL,
+        model_id: model.artifact_id().as_str().to_owned(),
+        model_sha256: remote::hex(&model.expected_sha256()),
+        provider: provider_name.into(),
+    };
+    let port = std::env::var("AETHER_ML_PORT")
+        .ok()
+        .map(|p| p.trim().parse::<u16>())
+        .transpose()
+        .context("AETHER_ML_PORT must be a port number")?
+        .unwrap_or(DEFAULT_PORT);
+    let addr = SocketAddr::new(config.bind_addr.ip(), port);
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("binding {addr}"))?;
+    tracing::info!(%addr, provider = provider_name, concurrent, "aether ML server listening");
+    let app = router(MlServer::new(Arc::new(session), info, concurrent));
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await?;
+    Ok(())
+}

@@ -43,6 +43,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
         <div class="space-y-8">
             {caches(ctx)}
             {workers(ctx)}
+            {super::remote_ml::render(ctx)}
             {unreadable(ctx)}
         </div>
     }

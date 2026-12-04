@@ -109,6 +109,17 @@ catalogue! {
     ),
     CachesClear => ("Clear caches", "Wyczyść pamięć podręczną"),
     WorkersTitle => ("Audio analysis workers", "Wątki analizy dźwięku"),
+    RemoteMlTitle => ("Remote machine learning", "Zdalne uczenie maszynowe"),
+    RemoteMlHint => (
+        "Audio analysis runs on the first of these servers that answers (start one with the \"aether ml\" command, usually on a machine with a GPU). Without one, it runs on this server: on its GPU, else on the processor.",
+        "Analiza dźwięku działa na pierwszym z tych serwerów, który odpowiada (uruchom go poleceniem „aether ml”, zwykle na komputerze z GPU). Bez niego działa na tym serwerze: na jego GPU, a bez GPU na procesorze.",
+    ),
+    RemoteMlUrls => ("Server URLs, one per line, tried in order", "Adresy serwerów, jeden w linii, sprawdzane po kolei"),
+    RemoteMlSave => ("Save servers", "Zapisz serwery"),
+    RemoteMlSaved => ("Servers saved and checked", "Serwery zapisane i sprawdzone"),
+    RemoteMlNone => ("No remote server: analysis runs on this server.", "Brak zdalnego serwera: analiza działa na tym serwerze."),
+    RemoteMlUnchecked => ("Not checked yet", "Jeszcze niesprawdzony"),
+    RemoteMlUnavailableTitle => ("Machine learning server unavailable", "Serwer uczenia maszynowego niedostępny"),
     WorkersHint => (
         "How many songs are analysed at once. More is faster and uses more processor and memory.",
         "Ile utworów jest analizowanych naraz. Więcej to szybciej, ale większe użycie procesora i pamięci.",
@@ -3360,6 +3371,44 @@ pub fn soulseek_results(locale: Locale, total: usize, shown: usize) -> String {
         Locale::En => format!("{total} {}", if total == 1 { "file" } else { "files" }),
         Locale::Pl if shown < total => format!("Pokazano {shown} z {total} plików"),
         Locale::Pl => pl_count(n, "plik", "pliki", "plików"),
+    }
+}
+
+// ---- remote machine learning (M12, D-395) -------------------------------------------------------------------------
+
+/// A server's error as the hub words it, in the interface language when it is a known one.
+fn remote_ml_reason(locale: Locale, error: &str) -> String {
+    match (locale, error) {
+        (Locale::Pl, "cannot connect") => "nie można się połączyć".into(),
+        (Locale::Pl, "no answer in time") => "brak odpowiedzi na czas".into(),
+        (Locale::Pl, e) if e.starts_with("it runs a different model") => {
+            format!(
+                "działa na innym modelu{}",
+                &e["it runs a different model".len()..]
+            )
+        }
+        (_, e) => e.to_owned(),
+    }
+}
+
+/// `Working on CUDA · 12 tracks`.
+pub fn remote_ml_ok(locale: Locale, provider: &str, tracks: u64) -> String {
+    let on = provider.to_uppercase();
+    match locale {
+        Locale::En => format!(
+            "Working on {on} · {tracks} {} analysed",
+            if tracks == 1 { "track" } else { "tracks" }
+        ),
+        Locale::Pl => format!("Działa na {on} · przeanalizowane utwory: {tracks}"),
+    }
+}
+
+/// `Not working: cannot connect. Analysis runs on this server.`
+pub fn remote_ml_error(locale: Locale, error: &str) -> String {
+    let why = remote_ml_reason(locale, error);
+    match locale {
+        Locale::En => format!("Not working: {why}. Analysis runs on this server meanwhile."),
+        Locale::Pl => format!("Nie działa: {why}. Do tego czasu analiza działa na tym serwerze."),
     }
 }
 

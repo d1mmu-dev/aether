@@ -28,10 +28,12 @@ pub enum Key {
     SlskdApiKey,
     /// M10 S16: audio analysis workers (1..=20, D-253); read at startup, the environment wins.
     AnalysisWorkers,
+    /// M12: remote machine-learning servers, tried in order (D-395); a JSON array of URLs.
+    MachineLearningUrls,
 }
 
 impl Key {
-    pub const ALL: [Key; 11] = [
+    pub const ALL: [Key; 12] = [
         Key::AcoustidApiKey,
         Key::FanartApiKey,
         Key::FanartEnabled,
@@ -43,6 +45,7 @@ impl Key {
         Key::SlskdUrl,
         Key::SlskdApiKey,
         Key::AnalysisWorkers,
+        Key::MachineLearningUrls,
     ];
 
     /// The camelCase key of spec §15.1, used as the row key and the JSON field.
@@ -59,6 +62,7 @@ impl Key {
             Key::SlskdUrl => "slskdUrl",
             Key::SlskdApiKey => "slskdApiKey",
             Key::AnalysisWorkers => "audioAnalyzerWorkers",
+            Key::MachineLearningUrls => "machineLearningUrls",
         }
     }
 
@@ -111,6 +115,8 @@ pub struct KvSettings {
     pub slskd_api_key: Option<String>,
     /// The stored analysis worker count, if any (1..=[`MAX_ANALYSIS_WORKERS`]).
     pub analysis_workers: Option<usize>,
+    /// Remote machine-learning server URLs, in the order they are tried (D-395).
+    pub machine_learning_urls: Vec<String>,
 }
 
 /// The largest analysis worker count (one claim batch; `aether_core::config::MAX_ANALYSIS_WORKERS`).
@@ -130,6 +136,7 @@ impl Default for KvSettings {
             slskd_url: None,
             slskd_api_key: None,
             analysis_workers: None,
+            machine_learning_urls: Vec::new(),
         }
     }
 }
@@ -154,6 +161,7 @@ impl std::fmt::Debug for KvSettings {
             .field("soulseek_enabled", &self.soulseek_enabled)
             .field("slskd_url", &self.slskd_url)
             .field("analysis_workers", &self.analysis_workers)
+            .field("machine_learning_urls", &self.machine_learning_urls)
             .field("slskd_api_key", &self.slskd_api_key.as_ref().map(|_| ".."))
             .finish()
     }
@@ -254,6 +262,9 @@ pub async fn load(pool: &PgPool, cipher: &Cipher) -> sqlx::Result<KvSettings> {
                     .as_u64()
                     .map(|n| n as usize)
                     .filter(|n| (1..=MAX_ANALYSIS_WORKERS).contains(n));
+            }
+            Key::MachineLearningUrls => {
+                out.machine_learning_urls = serde_json::from_value(value).unwrap_or_default();
             }
             _ => {}
         }

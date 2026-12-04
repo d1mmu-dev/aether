@@ -35,6 +35,50 @@ pub fn spawn(state: AppState, shutdown: CancellationToken) -> tokio::task::JoinH
 pub async fn check(state: &AppState) {
     enrichment_failures(state).await;
     unreadable_secrets(state).await;
+    remote_ml(state).await;
+}
+
+/// The group key of a remote machine-learning server's alert.
+pub fn remote_ml_key(url: &str) -> String {
+    format!("remote-ml:{url}")
+}
+
+/// One alert per listed server that cannot be used (D-395); analysis then runs locally.
+async fn remote_ml(state: &AppState) {
+    use aether_ident::remote_ml::Health;
+    let ctx = state.ident_ctx();
+    let statuses = ctx.embedding_runtime.remote_ml.statuses();
+    // Alerts of servers no longer listed, or healthy again, go.
+    let open = aether_db::notifications::group_keys(&state.pool, "remote-ml:")
+        .await
+        .unwrap_or_default();
+    for key in open {
+        let still_down = statuses
+            .iter()
+            .any(|s| s.health == Health::Error && remote_ml_key(&s.url) == key);
+        if !still_down {
+            resolve(state, &key).await;
+        }
+    }
+    for server in statuses.iter().filter(|s| s.health == Health::Error) {
+        let error = server.error.clone().unwrap_or_default();
+        let alert = New {
+            kind: "error".into(),
+            title: "Machine learning server unavailable".into(),
+            message: Some(format!(
+                "{}: {error}. Audio analysis runs on this server until it answers again.",
+                server.url
+            )),
+            metadata: Some(json!({
+                "href": "/settings#library",
+                "remoteMl": server.url,
+                "error": error,
+            })),
+            group_key: Some(remote_ml_key(&server.url)),
+            renotify: false,
+        };
+        notify_admins(state, &alert).await;
+    }
 }
 
 fn count(n: i64, one: &str, many: &str) -> String {

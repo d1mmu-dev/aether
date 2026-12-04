@@ -191,3 +191,13 @@ pub async fn clear(pool: &PgPool, profile: Uuid, id: Option<Uuid>) -> sqlx::Resu
     .await?;
     Ok(done.rows_affected())
 }
+
+/// Every group key in use that starts with `prefix`.
+pub async fn group_keys(pool: &PgPool, prefix: &str) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT group_key FROM notifications WHERE starts_with(group_key, $1)",
+    )
+    .bind(prefix)
+    .fetch_all(pool)
+    .await
+}

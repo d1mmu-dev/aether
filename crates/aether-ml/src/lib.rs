@@ -11,6 +11,7 @@ pub mod musicnn;
 pub mod onnx;
 #[cfg(feature = "pg-publish")]
 pub mod publish;
+pub mod remote;
 pub mod text_tokenizer;
 
 use std::borrow::Cow;

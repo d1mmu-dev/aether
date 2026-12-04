@@ -20,6 +20,7 @@ pub mod lyrics;
 pub mod matching;
 mod mbid;
 pub mod musicbrainz;
+pub mod remote_ml;
 pub mod similar;
 pub mod stages;
 pub mod text;

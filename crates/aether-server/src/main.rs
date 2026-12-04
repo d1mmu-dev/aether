@@ -12,7 +12,17 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let config = Config::from_env()?;
+    // `aether ml`: only the remote machine-learning server (D-395); it needs no database.
+    let ml_mode = std::env::args().nth(1).as_deref() == Some("ml");
+    let config = if ml_mode {
+        Config::from_lookup(|key| {
+            std::env::var(key)
+                .ok()
+                .or_else(|| (key == "DATABASE_URL").then(|| "postgres://unused".into()))
+        })?
+    } else {
+        Config::from_env()?
+    };
     // Upstream's `silent` has no EnvFilter equivalent; `off` is the same thing.
     let level = if config.log_level == "silent" {
         "off"
@@ -22,6 +32,9 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::new(format!("{level},tower_http=info")))
         .init();
+    if ml_mode {
+        return aether_server::ml_server::run(&config, shutdown_signal()).await;
+    }
 
     // Before anything starts: a bad expression must fail startup, not the first fire.
     let sync_cron = config
@@ -295,6 +308,10 @@ async fn main() -> anyhow::Result<()> {
         acoustid_hold: Default::default(),
     };
     info!(config = ?ident_ctx.config, "identification");
+    // Remote machine-learning servers (D-395): checked now and every 30 s; Settings changes the list.
+    let remote_ml = ident_ctx.embedding_runtime.remote_ml.clone();
+    remote_ml.set_urls(kv.machine_learning_urls.clone());
+    remote_ml.spawn_checks(shutdown.clone());
     let clap_status = aether_ident::stages::embedding::initialize(&ident_ctx)
         .await
         .context("initializing CLAP blocking worker")?;

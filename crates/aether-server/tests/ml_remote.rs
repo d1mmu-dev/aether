@@ -1,0 +1,128 @@
+//! Remote machine learning (M12, D-395): the `aether ml` server's routes and the hub's client,
+//! failing over along the URL list and giving up (local fallback) when no server answers.
+
+use std::sync::Arc;
+
+use aether_ident::remote_ml::{Health, RemoteMl};
+use aether_ml::clap::CLAP_EMBEDDING_DIM;
+use aether_ml::onnx::OnnxModel;
+use aether_ml::remote::{self, Info, WINDOW_VALUES};
+use aether_server::ml_server::{AudioModel, MlServer, router};
+
+/// Answers each window with its first value, repeated.
+struct Echo;
+
+impl AudioModel for Echo {
+    fn infer_window(&self, window: &[f32]) -> Result<[f32; CLAP_EMBEDDING_DIM], String> {
+        Ok([window[0]; CLAP_EMBEDDING_DIM])
+    }
+}
+
+fn info(sha: String) -> Info {
+    Info {
+        service: remote::SERVICE.into(),
+        protocol: remote::PROTOCOL,
+        model_id: "music_audio".into(),
+        model_sha256: sha,
+        provider: "cuda".into(),
+    }
+}
+
+fn our_sha() -> String {
+    remote::hex(&OnnxModel::ClapAudio.expected_sha256())
+}
+
+/// Serves an echo ML server on a free local port; returns its URL.
+async fn serve(sha: String) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = router(MlServer::new(Arc::new(Echo), info(sha), 2));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+/// A URL nothing listens on.
+async fn dead() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    format!("http://{addr}")
+}
+
+fn windows(firsts: &[f32]) -> Vec<f32> {
+    firsts
+        .iter()
+        .flat_map(|&v| {
+            let mut w = vec![0.0f32; WINDOW_VALUES];
+            w[0] = v;
+            w
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_first_server_that_answers_computes_and_dead_ones_are_marked() {
+    let (down, up) = (dead().await, serve(our_sha()).await);
+    let ml = RemoteMl::default();
+    ml.set_urls(vec![down.clone(), up.clone()]);
+    let out = ml.infer(&windows(&[1.5, -2.0, 3.25]), 3).await.unwrap();
+    assert_eq!(out.len(), 3);
+    assert_eq!((out[0][0], out[1][511], out[2][7]), (1.5, -2.0, 3.25));
+    let s = ml.statuses();
+    assert_eq!(s[0].health, Health::Error);
+    assert_eq!(s[0].error.as_deref(), Some("cannot connect"));
+    assert_eq!((s[1].health, s[1].tracks), (Health::Ok, 1));
+    // The dead one is skipped now, until a check finds it healthy again.
+    ml.infer(&windows(&[0.0]), 1).await.unwrap();
+    assert_eq!(ml.statuses()[1].tracks, 2);
+    ml.check_all().await;
+    let s = ml.statuses();
+    assert_eq!((s[0].health, s[1].health), (Health::Error, Health::Ok));
+    assert_eq!(s[1].provider.as_deref(), Some("cuda"));
+}
+
+#[tokio::test]
+async fn no_answer_anywhere_means_local_and_another_model_is_refused() {
+    let ml = RemoteMl::default();
+    assert!(
+        ml.infer(&windows(&[1.0]), 1).await.is_none(),
+        "no URL: local"
+    );
+    let other = serve("00".repeat(32)).await;
+    ml.set_urls(vec![dead().await, other]);
+    ml.check_all().await;
+    let s = ml.statuses();
+    assert!(s.iter().all(|s| s.health == Health::Error), "{s:?}");
+    assert!(
+        s[1].error.as_deref().unwrap().contains("different model"),
+        "{s:?}"
+    );
+    assert!(
+        ml.infer(&windows(&[1.0]), 1).await.is_none(),
+        "all down: local"
+    );
+}
+
+#[tokio::test]
+async fn the_server_refuses_bodies_that_are_not_whole_windows() {
+    let url = serve(our_sha()).await;
+    let client = reqwest::Client::new();
+    let post = |body: Vec<u8>| client.post(format!("{url}/clap/audio")).body(body).send();
+    assert_eq!(post(vec![0; 12]).await.unwrap().status(), 400);
+    assert_eq!(post(Vec::new()).await.unwrap().status(), 400);
+    let six = remote::encode(&windows(&[0.0; 6]));
+    assert_eq!(
+        post(six).await.unwrap().status(),
+        413,
+        "over the body limit"
+    );
+    let ping: Info = client
+        .get(format!("{url}/ping"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(ping, info(our_sha()));
+}
