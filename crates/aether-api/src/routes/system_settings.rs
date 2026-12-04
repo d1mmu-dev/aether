@@ -83,6 +83,8 @@ async fn show(State(state): State<AppState>, _admin: AdminUser) -> Result<Json<V
         // M12 (D-395): remote machine-learning servers and how each answered its last check.
         "machineLearningUrls": kv.machine_learning_urls,
         "machineLearningServers": state.ident_ctx().embedding_runtime.remote_ml.statuses(),
+        "machineLearningApiKey": "",
+        "hasMachineLearningApiKey": kv.machine_learning_api_key.is_some(),
     })))
 }
 
@@ -176,6 +178,14 @@ fn changes(
                 }
                 out.push(Change::Plain(key, value.clone()));
             }
+            Key::MachineLearningApiKey => {
+                let change = secret_change(key, value)?;
+                if let Some(Change::Secret(_, Some(k))) = &change {
+                    aether_ml::remote::check_api_key(k)
+                        .map_err(|e| invalid(format!("{}: {e}", key.name())))?;
+                }
+                out.extend(change);
+            }
             Key::MachineLearningUrls => {
                 let urls: Vec<String> = match value {
                     Value::Null => Vec::new(),
@@ -251,10 +261,14 @@ async fn update(
     let mut switch = None;
     let mut concurrency = None;
     let mut ml_urls = None;
+    let mut ml_changed = false;
     for change in changes {
         match change {
             Change::Secret(key, value) => {
                 settings_kv::set_secret(&state.pool, &state.cipher, key, value.as_deref()).await?;
+                if key == Key::MachineLearningApiKey {
+                    ml_changed = true;
+                }
             }
             Change::Slskd(url, key) => {
                 let url = url.as_ref().map(Option::as_deref);
@@ -292,10 +306,13 @@ async fn update(
         // Validated to 1-5 above.
         state.net.set_concurrency(n as u8);
     }
-    if let Some(urls) = ml_urls {
+    if ml_urls.is_some() || ml_changed {
         // Checked before answering, so the next read of the settings shows how each answered.
         let remote = state.ident_ctx().embedding_runtime.remote_ml.clone();
-        remote.set_urls(urls);
+        remote.set_api_key(state.settings.get().await?.machine_learning_api_key.clone());
+        if let Some(urls) = ml_urls {
+            remote.set_urls(urls);
+        }
         remote.check_all().await;
     }
     let patch = SettingsPatch {

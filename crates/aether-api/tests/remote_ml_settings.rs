@@ -67,6 +67,43 @@ async fn listed_servers_are_checked_shown_and_alerted(pool: PgPool) {
         .expect("an alert for the server");
     assert_eq!(alert["metadata"]["remoteMl"], "http://127.0.0.1:9");
 
+    // The optional key: checked, stored encrypted, never returned.
+    let key = |v: Value| {
+        let (server, token) = (&server, token.clone());
+        async move {
+            server
+                .post("/api/system-settings")
+                .authorization_bearer(&token)
+                .json(&json!({ "machineLearningApiKey": v }))
+                .await
+        }
+    };
+    key(json!("short"))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    key(json!("has a space in it 0123"))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    key(json!("ml-key-0123456789abcdef"))
+        .await
+        .assert_status_ok();
+    let settings = show().await;
+    assert_eq!(settings["hasMachineLearningApiKey"], true);
+    assert_eq!(settings["machineLearningApiKey"], "");
+    assert!(!settings.to_string().contains("ml-key-0123456789abcdef"));
+    key(json!("")).await.assert_status_ok();
+    assert_eq!(
+        show().await["hasMachineLearningApiKey"],
+        true,
+        "blank keeps the key"
+    );
+    key(Value::Null).await.assert_status_ok();
+    assert_eq!(
+        show().await["hasMachineLearningApiKey"],
+        false,
+        "null clears it"
+    );
+
     save(json!([])).await.assert_status_ok();
     assert_eq!(show().await["machineLearningServers"], json!([]));
     aether_api::alerts::check(&state).await;

@@ -22,6 +22,8 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(30);
 const PING_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long one inference request waits (five windows on a busy CPU server stay well below it).
 const INFER_TIMEOUT: Duration = Duration::from_secs(120);
+/// A 401: the server wants another key than the one in Settings (or one at all).
+pub const WRONG_KEY: &str = "the API key is missing or wrong";
 /// The most servers a hub lists.
 pub const MAX_URLS: usize = 10;
 
@@ -52,6 +54,8 @@ pub struct ServerStatus {
 pub struct RemoteMl {
     client: reqwest::Client,
     servers: RwLock<Vec<ServerStatus>>,
+    /// Sent as `Authorization: Bearer` to every listed server when set (Settings, optional).
+    api_key: RwLock<Option<String>>,
     /// The hub's own model: a server running another one is never used.
     model_sha256: String,
     changed: Notify,
@@ -65,6 +69,7 @@ impl Default for RemoteMl {
                 .build()
                 .expect("a client without TLS settings always builds"),
             servers: RwLock::new(Vec::new()),
+            api_key: RwLock::new(None),
             model_sha256: remote::hex(&OnnxModel::ClapAudio.expected_sha256()),
             changed: Notify::new(),
         }
@@ -133,6 +138,24 @@ impl RemoteMl {
         self.changed.notify_one();
     }
 
+    /// Replaces the API key; servers are checked again at once.
+    pub fn set_api_key(&self, key: Option<String>) {
+        *self.api_key.write().unwrap_or_else(|p| p.into_inner()) = key;
+        self.changed.notify_one();
+    }
+
+    fn authorize(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match self
+            .api_key
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_deref()
+        {
+            Some(key) => request.bearer_auth(key),
+            None => request,
+        }
+    }
+
     pub fn statuses(&self) -> Vec<ServerStatus> {
         self.servers
             .read()
@@ -178,12 +201,14 @@ impl RemoteMl {
     async fn ping(&self, url: &str) -> Result<Info, String> {
         let at = endpoint(url, remote::PING).ok_or("invalid URL")?;
         let response = self
-            .client
-            .get(at)
+            .authorize(self.client.get(at))
             .timeout(PING_TIMEOUT)
             .send()
             .await
             .map_err(describe)?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(WRONG_KEY.into());
+        }
         if !response.status().is_success() {
             return Err(format!("answered HTTP {}", response.status().as_u16()));
         }
@@ -271,8 +296,7 @@ impl RemoteMl {
     ) -> Result<Vec<[f32; CLAP_EMBEDDING_DIM]>, String> {
         let at = endpoint(url, remote::CLAP_AUDIO).ok_or("invalid URL")?;
         let response = self
-            .client
-            .post(at)
+            .authorize(self.client.post(at))
             .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
             .body(body)
             .timeout(INFER_TIMEOUT)
@@ -280,6 +304,9 @@ impl RemoteMl {
             .await
             .map_err(describe)?;
         let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(WRONG_KEY.into());
+        }
         let bytes = response.bytes().await.map_err(describe)?;
         if !status.is_success() {
             let text = String::from_utf8_lossy(&bytes);

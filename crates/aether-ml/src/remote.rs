@@ -8,6 +8,9 @@
 //! model output per window, in the same order, also little-endian `f32`. Each window is inferred
 //! on its own, exactly as the hub does locally, so a remote vector equals a local one on the same
 //! provider.
+//!
+//! With `AETHER_ML_API_KEY` set, both routes require `Authorization: Bearer <key>` and answer 401
+//! otherwise; the hub sends the key from its settings.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +25,25 @@ pub const CLAP_AUDIO: &str = "clap/audio";
 pub const SERVICE: &str = "aether-ml";
 /// Bumped when the wire format changes; the hub uses only servers speaking its version.
 pub const PROTOCOL: u32 = 1;
+
+/// The shortest API key `aether ml` accepts (`AETHER_ML_API_KEY`).
+pub const MIN_API_KEY_CHARS: usize = 16;
+/// The longest API key.
+pub const MAX_API_KEY_CHARS: usize = 200;
+
+/// Why `key` cannot be an API key: it travels in an HTTP header, so visible ASCII only.
+pub fn check_api_key(key: &str) -> Result<(), String> {
+    let n = key.chars().count();
+    if !(MIN_API_KEY_CHARS..=MAX_API_KEY_CHARS).contains(&n) {
+        return Err(format!(
+            "the API key must be {MIN_API_KEY_CHARS} to {MAX_API_KEY_CHARS} characters"
+        ));
+    }
+    if !key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("the API key may hold only visible ASCII characters, no spaces".into());
+    }
+    Ok(())
+}
 
 /// Values in one mel window.
 pub const WINDOW_VALUES: usize = CLAP_MEL_FRAMES * 64;
@@ -192,5 +214,14 @@ mod tests {
                 .contains("not an Aether ML server")
         );
         assert_eq!(hex(&[0xab; 32]), "ab".repeat(32));
+    }
+
+    #[test]
+    fn api_keys_are_long_visible_ascii() {
+        assert!(check_api_key("0123456789abcdef").is_ok());
+        assert!(check_api_key("short").is_err());
+        assert!(check_api_key("0123456789 abcdef").is_err());
+        assert!(check_api_key("0123456789abcdeł").is_err());
+        assert!(check_api_key(&"x".repeat(MAX_API_KEY_CHARS + 1)).is_err());
     }
 }

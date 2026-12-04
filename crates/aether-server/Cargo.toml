@@ -29,6 +29,7 @@ aether-podcast.workspace = true
 aether-subsonic.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 sqlx.workspace = true
+subtle.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tower.workspace = true

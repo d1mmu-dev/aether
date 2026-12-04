@@ -1,7 +1,8 @@
 //! `aether ml`: the remote machine-learning server (M12, D-395), Immich-style. It runs only the CLAP
 //! audio model, usually on a GPU machine, for hubs that list its URL in Settings. No database, no
-//! library, no sign-in: it receives mel windows the hub computed and answers model outputs
-//! ([`aether_ml::remote`]). Bind it to a trusted network; it holds nothing but the model.
+//! library: it receives mel windows the hub computed and answers model outputs
+//! ([`aether_ml::remote`]). With `AETHER_ML_API_KEY` set, only callers sending that key are served;
+//! either way, bind it to a trusted network.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use anyhow::Context;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use tokio::sync::Semaphore;
@@ -42,6 +43,8 @@ pub struct MlServer {
     info: Arc<Info>,
     /// Requests inferring at once (the session pool's size).
     permits: Arc<Semaphore>,
+    /// Required in `Authorization: Bearer` when set.
+    api_key: Option<Arc<str>>,
 }
 
 impl MlServer {
@@ -50,7 +53,36 @@ impl MlServer {
             model,
             info: Arc::new(info),
             permits: Arc::new(Semaphore::new(concurrent.max(1))),
+            api_key: None,
         }
+    }
+
+    /// Serves only requests carrying `key` (checked with [`remote::check_api_key`] by the caller).
+    pub fn with_api_key(mut self, key: Option<String>) -> Self {
+        self.api_key = key.map(Into::into);
+        self
+    }
+
+    /// `None` when the request may go on, else the 401 to answer.
+    fn refuse(&self, headers: &HeaderMap) -> Option<Response> {
+        use subtle::ConstantTimeEq;
+        let key = self.api_key.as_deref()?;
+        let given = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .unwrap_or("");
+        if bool::from(given.as_bytes().ct_eq(key.as_bytes())) {
+            return None;
+        }
+        Some(
+            (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, "Bearer")],
+                "missing or wrong API key",
+            )
+                .into_response(),
+        )
     }
 }
 
@@ -64,11 +96,17 @@ pub fn router(server: MlServer) -> Router {
         .with_state(server)
 }
 
-async fn ping(State(server): State<MlServer>) -> axum::Json<Info> {
-    axum::Json((*server.info).clone())
+async fn ping(State(server): State<MlServer>, headers: HeaderMap) -> Response {
+    if let Some(refused) = server.refuse(&headers) {
+        return refused;
+    }
+    axum::Json((*server.info).clone()).into_response()
 }
 
-async fn clap_audio(State(server): State<MlServer>, body: Bytes) -> Response {
+async fn clap_audio(State(server): State<MlServer>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Some(refused) = server.refuse(&headers) {
+        return refused;
+    }
     let (values, _) = match remote::decode_windows(&body) {
         Ok(decoded) => decoded,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
@@ -181,12 +219,25 @@ pub async fn run(
         .transpose()
         .context("AETHER_ML_PORT must be a port number")?
         .unwrap_or(DEFAULT_PORT);
+    let api_key = std::env::var("AETHER_ML_API_KEY")
+        .ok()
+        .map(|k| k.trim().to_owned())
+        .filter(|k| !k.is_empty());
+    if let Some(key) = &api_key {
+        remote::check_api_key(key).map_err(|e| anyhow::anyhow!("AETHER_ML_API_KEY: {e}"))?;
+    }
     let addr = SocketAddr::new(config.bind_addr.ip(), port);
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("binding {addr}"))?;
-    tracing::info!(%addr, provider = provider_name, concurrent, "aether ML server listening");
-    let app = router(MlServer::new(Arc::new(session), info, concurrent));
+    tracing::info!(
+        %addr,
+        provider = provider_name,
+        concurrent,
+        api_key = api_key.is_some(),
+        "aether ML server listening"
+    );
+    let app = router(MlServer::new(Arc::new(session), info, concurrent).with_api_key(api_key));
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await?;

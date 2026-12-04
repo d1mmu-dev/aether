@@ -34,6 +34,8 @@ struct Settings {
     machine_learning_urls: Vec<String>,
     #[serde(default)]
     machine_learning_servers: Vec<Server>,
+    #[serde(default)]
+    has_machine_learning_api_key: bool,
 }
 
 /// The URLs typed in the box, one per line.
@@ -81,12 +83,15 @@ pub fn render(ctx: &Ctx) -> DomNode {
     let text = Value::new(String::new());
     let servers: Value<Option<Rc<Vec<Server>>>> = Value::new(None);
     let busy = Value::new(false);
-    let load = Rc::new(bind!(ctx, text, servers, |fill: bool| {
-        get_driver().spawn(bind!(ctx, text, servers, async move {
+    let key = Value::new(String::new());
+    let has_key = Value::new(false);
+    let load = Rc::new(bind!(ctx, text, servers, has_key, |fill: bool| {
+        get_driver().spawn(bind!(ctx, text, servers, has_key, async move {
             if let Ok(s) = ctx.client.get::<Settings>("/api/system-settings").await {
                 if fill {
                     text.set(s.machine_learning_urls.join("\n"));
                 }
+                has_key.set(s.has_machine_learning_api_key);
                 servers.set(Some(Rc::new(s.machine_learning_servers)));
             }
         }));
@@ -94,31 +99,53 @@ pub fn render(ctx: &Ctx) -> DomNode {
     if get_driver().is_browser() {
         load(true);
     }
-    let save = bind!(ctx, text, busy, load, |_| {
+    let send = Rc::new(bind!(ctx, busy, load, key, |body: Json| {
         if transaction(|c| busy.get(c)) {
             return;
         }
         busy.set(true);
-        let urls = lines(&transaction(|c| text.get(c)));
-        get_driver().spawn(bind!(ctx, busy, load, async move {
+        get_driver().spawn(bind!(ctx, busy, load, key, async move {
             let r = ctx
                 .client
-                .post::<_, Json>(
-                    "/api/system-settings",
-                    &json!({ "machineLearningUrls": urls }),
-                )
+                .post::<_, Json>("/api/system-settings", &body)
                 .await;
             busy.set(false);
             match r {
                 Ok(_) => {
+                    key.set(String::new());
                     ctx.notify(ctx.prefs.now(Msg::RemoteMlSaved));
                     load(true);
                 }
                 Err(e) => ctx.notify(e.message),
             }
         }));
+    }));
+    // A blank key field keeps the stored key; "Remove key" clears it.
+    let save = bind!(text, key, send, |_| {
+        let mut body = json!({ "machineLearningUrls": lines(&transaction(|c| text.get(c))) });
+        let typed = transaction(|c| key.get(c)).trim().to_owned();
+        if !typed.is_empty() {
+            body["machineLearningApiKey"] = Json::String(typed);
+        }
+        send(body);
     });
+    let clear_key = bind!(send, |_| send(json!({ "machineLearningApiKey": null })));
     let set = bind!(text, |v: String| text.set(v));
+    let set_key = bind!(key, |v: String| key.set(v));
+    let key_state = has_key.render_value(bind!(ctx, clear_key, |has: bool| {
+        if has {
+            dom! {
+                <span class="flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)]">
+                    <span data-testid="remote-ml-key-set">{ctx.prefs.text(Msg::RemoteMlKeySet)}</span>
+                    <button type="button" data-testid="remote-ml-key-clear" class="text-brand hover:underline" on_click={clear_key.clone()}>
+                        {ctx.prefs.text(Msg::RemoteMlKeyClear)}
+                    </button>
+                </span>
+            }
+        } else {
+            dom! { <span class="text-xs text-[var(--text-muted)]" data-testid="remote-ml-key-none">{ctx.prefs.text(Msg::RemoteMlKeyNone)}</span> }
+        }
+    }));
     let list = servers.render_value(bind!(ctx, |s: Option<Rc<Vec<Server>>>| {
         let Some(s) = s.filter(|s| !s.is_empty()) else {
             return dom! { <p class="t-meta" data-testid="remote-ml-none">{ctx.prefs.text(Msg::RemoteMlNone)}</p> };
@@ -136,9 +163,17 @@ pub fn render(ctx: &Ctx) -> DomNode {
                     placeholder="http://gpu-host:3033" class={format!("{INPUT} font-mono text-sm resize-y")}
                     value={text.to_computed()} on_input={set}></textarea>
             </label>
-            <button type="button" data-testid="remote-ml-save" class={BUTTON} disabled={flag(busy.to_computed())} on_click={save}>
-                {ctx.prefs.text(Msg::RemoteMlSave)}
-            </button>
+            <label class="block space-y-1">
+                <span class="text-sm">{ctx.prefs.text(Msg::RemoteMlKey)}</span>
+                <input id="remote-ml-key" name="remote-ml-key" type="password" autocomplete="new-password" spellcheck="false"
+                    class={format!("{INPUT} font-mono text-sm")} value={key.to_computed()} on_input={set_key} />
+            </label>
+            {key_state}
+            <div>
+                <button type="button" data-testid="remote-ml-save" class={BUTTON} disabled={flag(busy.to_computed())} on_click={save}>
+                    {ctx.prefs.text(Msg::RemoteMlSave)}
+                </button>
+            </div>
             {list}
         </section>
     }

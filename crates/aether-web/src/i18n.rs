@@ -116,6 +116,10 @@ catalogue! {
     ),
     RemoteMlUrls => ("Server URLs, one per line, tried in order", "Adresy serwerów, jeden w linii, sprawdzane po kolei"),
     RemoteMlSave => ("Save servers", "Zapisz serwery"),
+    RemoteMlKey => ("API key (optional, the same for every server: its AETHER_ML_API_KEY)", "Klucz API (opcjonalny, ten sam dla wszystkich serwerów: ich AETHER_ML_API_KEY)"),
+    RemoteMlKeySet => ("A key is saved. Type a new one to replace it.", "Klucz jest zapisany. Wpisz nowy, aby go zastąpić."),
+    RemoteMlKeyNone => ("No key: the servers must accept requests without one.", "Brak klucza: serwery muszą przyjmować zapytania bez niego."),
+    RemoteMlKeyClear => ("Remove key", "Usuń klucz"),
     RemoteMlSaved => ("Servers saved and checked", "Serwery zapisane i sprawdzone"),
     RemoteMlNone => ("No remote server: analysis runs on this server.", "Brak zdalnego serwera: analiza działa na tym serwerze."),
     RemoteMlUnchecked => ("Not checked yet", "Jeszcze niesprawdzony"),
@@ -3381,6 +3385,7 @@ fn remote_ml_reason(locale: Locale, error: &str) -> String {
     match (locale, error) {
         (Locale::Pl, "cannot connect") => "nie można się połączyć".into(),
         (Locale::Pl, "no answer in time") => "brak odpowiedzi na czas".into(),
+        (Locale::Pl, "the API key is missing or wrong") => "brak klucza API albo zły klucz".into(),
         (Locale::Pl, e) if e.starts_with("it runs a different model") => {
             format!(
                 "działa na innym modelu{}",
@@ -3549,10 +3554,16 @@ pub fn unreadable_secret(locale: Locale, key: &str) -> String {
         (Locale::En, "acoustidApiKey") => "The AcoustID API key cannot be read".into(),
         (Locale::En, "fanartApiKey") => "The fanart.tv API key cannot be read".into(),
         (Locale::En, "slskdApiKey") => "The slskd API key cannot be read".into(),
+        (Locale::En, "machineLearningApiKey") => {
+            "The machine learning API key cannot be read".into()
+        }
         (Locale::En, _) => "A stored secret cannot be read".into(),
         (Locale::Pl, "acoustidApiKey") => "Nie można odczytać klucza API AcoustID".into(),
         (Locale::Pl, "fanartApiKey") => "Nie można odczytać klucza API fanart.tv".into(),
         (Locale::Pl, "slskdApiKey") => "Nie można odczytać klucza API slskd".into(),
+        (Locale::Pl, "machineLearningApiKey") => {
+            "Nie można odczytać klucza API uczenia maszynowego".into()
+        }
         (Locale::Pl, _) => "Nie można odczytać zapisanego sekretu".into(),
     }
 }

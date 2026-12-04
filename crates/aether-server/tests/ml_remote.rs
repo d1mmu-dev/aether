@@ -34,9 +34,14 @@ fn our_sha() -> String {
 
 /// Serves an echo ML server on a free local port; returns its URL.
 async fn serve(sha: String) -> String {
+    serve_with(sha, None).await
+}
+
+async fn serve_with(sha: String, key: Option<&str>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let app = router(MlServer::new(Arc::new(Echo), info(sha), 2));
+    let app =
+        router(MlServer::new(Arc::new(Echo), info(sha), 2).with_api_key(key.map(str::to_owned)));
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     format!("http://{addr}")
 }
@@ -125,4 +130,55 @@ async fn the_server_refuses_bodies_that_are_not_whole_windows() {
         .await
         .unwrap();
     assert_eq!(ping, info(our_sha()));
+}
+
+#[tokio::test]
+async fn a_server_with_a_key_serves_only_hubs_sending_it() {
+    const KEY: &str = "s3cret-key-0123456789";
+    let url = serve_with(our_sha(), Some(KEY)).await;
+    let client = reqwest::Client::new();
+    let ping = |auth: Option<&str>| {
+        let mut r = client.get(format!("{url}/ping"));
+        if let Some(a) = auth {
+            r = r.header("authorization", a);
+        }
+        r.send()
+    };
+    assert_eq!(ping(None).await.unwrap().status(), 401);
+    assert_eq!(
+        ping(Some("Bearer wrong-key-0123456789"))
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(ping(Some(KEY)).await.unwrap().status(), 401, "Bearer only");
+    assert_eq!(
+        ping(Some(&format!("Bearer {KEY}"))).await.unwrap().status(),
+        200
+    );
+    let unauthorised = client
+        .post(format!("{url}/clap/audio"))
+        .body(remote::encode(&windows(&[1.0])))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unauthorised.status(), 401);
+
+    let ml = RemoteMl::default();
+    ml.set_urls(vec![url.clone()]);
+    ml.check_all().await;
+    assert_eq!(
+        ml.statuses()[0].error.as_deref(),
+        Some(aether_ident::remote_ml::WRONG_KEY)
+    );
+    assert!(
+        ml.infer(&windows(&[1.0]), 1).await.is_none(),
+        "no key: local"
+    );
+    ml.set_api_key(Some(KEY.into()));
+    ml.check_all().await;
+    assert_eq!(ml.statuses()[0].health, Health::Ok);
+    let out = ml.infer(&windows(&[2.5]), 1).await.unwrap();
+    assert_eq!(out[0][0], 2.5);
 }

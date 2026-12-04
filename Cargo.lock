@@ -582,6 +582,7 @@ dependencies = [
  "reqwest",
  "serde_json",
  "sqlx",
+ "subtle",
  "tempfile",
  "time",
  "tokio",

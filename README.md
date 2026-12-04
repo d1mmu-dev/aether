@@ -197,7 +197,10 @@ AETHER_MODELS_DIR=/path/to/models docker compose -f docker-compose.ml.yml up -d 
 Then list `http://<that-machine>:3033` in **Settings → Library → Remote machine learning**, one URL per line. The hub
 sends each track's analysis to the first server that answers and tries the next one when it fails; with none
 answering it analyses locally (its GPU, else the CPU), shows the error next to the URL and alerts the administrators
-until the server is back. The server has no sign-in, as in Immich: keep its port on a trusted network.
+until the server is back. Optionally protect the server with a key: start it with `AETHER_ML_API_KEY` (16-200 visible
+ASCII characters, e.g. `openssl rand -hex 32`) and enter the same key under the URLs in Settings; it is stored
+encrypted, sent as `Authorization: Bearer`, and a server refusing it shows "the API key is missing or wrong". The
+traffic is plain HTTP unless you put the server behind TLS, so keep its port on a trusted network either way.
 
 **CLAP audio speed (D-252).** Unset values are chosen from the CPU cores and the provider; out-of-range values or
 combinations that cannot be admitted stop the server with the allowed range in the message.

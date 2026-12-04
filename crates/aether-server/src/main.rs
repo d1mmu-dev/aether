@@ -310,6 +310,7 @@ async fn main() -> anyhow::Result<()> {
     info!(config = ?ident_ctx.config, "identification");
     // Remote machine-learning servers (D-395): checked now and every 30 s; Settings changes the list.
     let remote_ml = ident_ctx.embedding_runtime.remote_ml.clone();
+    remote_ml.set_api_key(kv.machine_learning_api_key.clone());
     remote_ml.set_urls(kv.machine_learning_urls.clone());
     remote_ml.spawn_checks(shutdown.clone());
     let clap_status = aether_ident::stages::embedding::initialize(&ident_ctx)

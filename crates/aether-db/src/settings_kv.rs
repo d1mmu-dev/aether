@@ -30,10 +30,12 @@ pub enum Key {
     AnalysisWorkers,
     /// M12: remote machine-learning servers, tried in order (D-395); a JSON array of URLs.
     MachineLearningUrls,
+    /// M12: the optional API key sent to those servers (secret, D-395).
+    MachineLearningApiKey,
 }
 
 impl Key {
-    pub const ALL: [Key; 12] = [
+    pub const ALL: [Key; 13] = [
         Key::AcoustidApiKey,
         Key::FanartApiKey,
         Key::FanartEnabled,
@@ -46,6 +48,7 @@ impl Key {
         Key::SlskdApiKey,
         Key::AnalysisWorkers,
         Key::MachineLearningUrls,
+        Key::MachineLearningApiKey,
     ];
 
     /// The camelCase key of spec §15.1, used as the row key and the JSON field.
@@ -63,13 +66,14 @@ impl Key {
             Key::SlskdApiKey => "slskdApiKey",
             Key::AnalysisWorkers => "audioAnalyzerWorkers",
             Key::MachineLearningUrls => "machineLearningUrls",
+            Key::MachineLearningApiKey => "machineLearningApiKey",
         }
     }
 
     pub fn is_secret(self) -> bool {
         matches!(
             self,
-            Key::AcoustidApiKey | Key::FanartApiKey | Key::SlskdApiKey
+            Key::AcoustidApiKey | Key::FanartApiKey | Key::SlskdApiKey | Key::MachineLearningApiKey
         )
     }
 
@@ -117,6 +121,8 @@ pub struct KvSettings {
     pub analysis_workers: Option<usize>,
     /// Remote machine-learning server URLs, in the order they are tried (D-395).
     pub machine_learning_urls: Vec<String>,
+    /// Sent to those servers when set (secret).
+    pub machine_learning_api_key: Option<String>,
 }
 
 /// The largest analysis worker count (one claim batch; `aether_core::config::MAX_ANALYSIS_WORKERS`).
@@ -137,6 +143,7 @@ impl Default for KvSettings {
             slskd_api_key: None,
             analysis_workers: None,
             machine_learning_urls: Vec::new(),
+            machine_learning_api_key: None,
         }
     }
 }
@@ -162,6 +169,10 @@ impl std::fmt::Debug for KvSettings {
             .field("slskd_url", &self.slskd_url)
             .field("analysis_workers", &self.analysis_workers)
             .field("machine_learning_urls", &self.machine_learning_urls)
+            .field(
+                "machine_learning_api_key",
+                &self.machine_learning_api_key.as_ref().map(|_| ".."),
+            )
             .field("slskd_api_key", &self.slskd_api_key.as_ref().map(|_| ".."))
             .finish()
     }
@@ -234,6 +245,7 @@ pub async fn load(pool: &PgPool, cipher: &Cipher) -> sqlx::Result<KvSettings> {
             match key {
                 Key::AcoustidApiKey => out.acoustid_api_key = plain,
                 Key::SlskdApiKey => out.slskd_api_key = plain,
+                Key::MachineLearningApiKey => out.machine_learning_api_key = plain,
                 _ => out.fanart_api_key = plain,
             }
             continue;

@@ -129,6 +129,7 @@ fn label(key: Key) -> &'static str {
         Key::AcoustidApiKey => "The AcoustID API key",
         Key::FanartApiKey => "The fanart.tv API key",
         Key::SlskdApiKey => "The slskd API key",
+        Key::MachineLearningApiKey => "The machine learning API key",
         _ => "A stored secret",
     }
 }
