@@ -44,8 +44,8 @@ impl Period {
     }
     fn clause(self) -> &'static str {
         match self {
-            Self::Days30 => "AND played_at >= now() - interval '30 days'",
-            Self::Months12 => "AND played_at >= now() - interval '12 months'",
+            Self::Days30 => "AND p.played_at >= now() - interval '30 days'",
+            Self::Months12 => "AND p.played_at >= now() - interval '12 months'",
             Self::All => "",
         }
     }
@@ -62,7 +62,7 @@ pub fn listen_rows(period: Period, one_track: bool) -> String {
                 OVER (PARTITION BY p.track_id ORDER BY p.played_at, p.id))), 1e9)
                 > GREATEST(t.duration_secs, 30) AS opens_run
         FROM plays p JOIN tracks t ON t.id = p.track_id
-        WHERE p.profile_id = $1 {track}
+        WHERE p.profile_id = $1 {track} {}
     ), grouped AS (
         SELECT o.*, sum(CASE WHEN o.opens_run THEN 1 ELSE 0 END)
             OVER (PARTITION BY o.track_id ORDER BY o.played_at, o.id) AS run_id
@@ -77,7 +77,7 @@ pub fn listen_rows(period: Period, one_track: bool) -> String {
             THEN r.played_at ELSE w.listen_started END,
             EXTRACT(EPOCH FROM (r.played_at - w.listen_started)) >= r.listen_window
         FROM runs r JOIN walk w ON w.track_id = r.track_id AND w.run_id = r.run_id AND r.seq = w.seq + 1
-    ), p AS (SELECT * FROM walk WHERE starts_listen {})"#,
+    ), p AS (SELECT * FROM walk WHERE starts_listen)"#,
         period.clause()
     )
 }
@@ -85,6 +85,18 @@ pub fn listen_rows(period: Period, one_track: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::Period;
+    #[test]
+    fn a_bounded_period_filters_plays_before_the_walk() {
+        let sql = super::listen_rows(Period::Days30, false);
+        let first = sql.find("WHERE p.profile_id").expect("base filter");
+        let walk = sql.find("walk AS").expect("walk");
+        assert!(sql[first..walk].contains("p.played_at >= now() - interval '30 days'"));
+        assert!(
+            !sql[walk..].contains("played_at >="),
+            "the walk must not rescan older plays"
+        );
+    }
+
     #[test]
     fn period_parse_is_exact() {
         for (input, expected) in [

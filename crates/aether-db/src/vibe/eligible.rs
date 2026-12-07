@@ -62,7 +62,7 @@ pub static ELIGIBLE: LazyLock<String> = LazyLock::new(|| {
     format!(
         "track_embeddings te JOIN tracks t ON t.id = te.track_id \
          WHERE te.model_id = '{}' AND te.model_sha256 = decode('{}', 'hex') AND te.pipeline_version = '{}' \
-         AND vector_dims(te.embedding) = 512 AND vector_norm(te.embedding) > 0 AND t.missing_since IS NULL",
+         AND t.missing_since IS NULL",
         id.model_id,
         id.sha_hex(),
         id.pipeline_version
