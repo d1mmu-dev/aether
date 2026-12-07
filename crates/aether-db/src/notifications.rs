@@ -3,6 +3,7 @@
 //! identical repeat is dropped unless `renotify`, and [`resolve`] deletes it once its cause is
 //! gone. Every change returns what the caller needs to tell the profile's open streams.
 
+use aether_core::profile::ProfileId;
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{FromRow, PgPool};
@@ -96,21 +97,27 @@ pub async fn create(
 }
 
 /// The main profiles of every admin account: where administrator alerts go.
-pub async fn admin_profiles(pool: &PgPool) -> sqlx::Result<Vec<Uuid>> {
-    sqlx::query_scalar(
-        "SELECT p.id FROM profiles p JOIN users u ON u.id = p.user_id
-         WHERE u.role = 'admin' AND p.kind = 'main' ORDER BY p.id",
+pub async fn admin_profiles(pool: &PgPool) -> sqlx::Result<Vec<ProfileId>> {
+    let rows: Vec<(Uuid,)> = sqlx::query_as(
+        "SELECT pr.id FROM profiles pr JOIN users u ON u.id = pr.user_id
+         WHERE u.role = 'admin' AND pr.kind = 'main' ORDER BY pr.id",
     )
     .fetch_all(pool)
-    .await
+    .await?;
+    Ok(rows.into_iter().map(|r| ProfileId::new(r.0)).collect())
 }
 
 /// Deletes every profile's alert under `key` (its cause is gone). Answers (profile, id) of each.
-pub async fn resolve(pool: &PgPool, key: &str) -> sqlx::Result<Vec<(Uuid, Uuid)>> {
-    sqlx::query_as("DELETE FROM notifications WHERE group_key = $1 RETURNING profile_id, id")
-        .bind(key)
-        .fetch_all(pool)
-        .await
+pub async fn resolve(pool: &PgPool, key: &str) -> sqlx::Result<Vec<(ProfileId, Uuid)>> {
+    let rows: Vec<(Uuid, Uuid)> =
+        sqlx::query_as("DELETE FROM notifications WHERE group_key = $1 RETURNING profile_id, id")
+            .bind(key)
+            .fetch_all(pool)
+            .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (ProfileId::new(r.0), r.1))
+        .collect())
 }
 
 /// Deletes one profile's alert under `key`.

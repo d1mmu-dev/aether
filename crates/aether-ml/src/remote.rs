@@ -104,7 +104,7 @@ pub fn encode(values: &[f32]) -> Vec<u8> {
 
 /// The mel windows of a request body and how many there are.
 pub fn decode_windows(body: &[u8]) -> Result<(Vec<f32>, usize), String> {
-    if body.is_empty() || body.len() % WINDOW_BYTES != 0 {
+    if body.is_empty() || !body.len().is_multiple_of(WINDOW_BYTES) {
         return Err(format!(
             "the body must hold whole mel windows of {WINDOW_BYTES} bytes"
         ));
@@ -136,16 +136,15 @@ pub fn decode_outputs(
     if values.iter().any(|v| !v.is_finite()) {
         return Err("the answer holds a non-finite value".into());
     }
-    Ok(values
-        .chunks_exact(CLAP_EMBEDDING_DIM)
-        .map(|c| c.try_into().expect("chunks of the vector length"))
-        .collect())
+    Ok(values.as_chunks::<CLAP_EMBEDDING_DIM>().0.to_vec())
 }
 
 fn floats(bytes: &[u8]) -> Vec<f32> {
     bytes
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect()
 }
 

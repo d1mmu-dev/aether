@@ -280,10 +280,11 @@ async fn wait_for_temp_file(data_dir: &std::path::Path, min_len: u64, not: Optio
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         for path in temp_files(data_dir) {
-            if let Ok(meta) = std::fs::metadata(&path) {
-                if meta.len() >= min_len && Some(meta.ino()) != not {
-                    return meta.ino();
-                }
+            if let Ok(meta) = std::fs::metadata(&path)
+                && meta.len() >= min_len
+                && Some(meta.ino()) != not
+            {
+                return meta.ino();
             }
         }
         assert!(

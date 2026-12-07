@@ -224,15 +224,13 @@ async fn subscribe(
                     aether_podcast::catalog::Priority::Interactive,
                 )
                 .await
-            {
-                if shows
+                && shows
                     .remove(candidate)
                     .and_then(|s| s.feed_url)
                     .is_some_and(|url| aether_net::same_feed(&url, feed_url))
-                {
-                    verified = Some(candidate.to_string());
-                    break;
-                }
+            {
+                verified = Some(candidate.to_string());
+                break;
             }
         }
         let categories = state
@@ -530,12 +528,12 @@ async fn detail(
         .await?
         .ok_or(ApiError::NotFound("Podcast not found"))?;
     let mut categories = Vec::new();
-    if !show.category_ids.is_empty() {
-        if let Ok(names) = state.podcast_catalog.categories().await {
-            for id in &show.category_ids {
-                if let Some(c) = names.iter().find(|c| c.id == *id) {
-                    categories.push(json!({"id": c.id, "name": c.name}));
-                }
+    if !show.category_ids.is_empty()
+        && let Ok(names) = state.podcast_catalog.categories().await
+    {
+        for id in &show.category_ids {
+            if let Some(c) = names.iter().find(|c| c.id == *id) {
+                categories.push(json!({"id": c.id, "name": c.name}));
             }
         }
     }

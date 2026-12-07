@@ -294,13 +294,14 @@ pub fn blend_sound_feel(inputs: &[WeightedTrack<'_>]) -> (Vec<f64>, Feel) {
 pub fn pair_score(a: &MatchTrack, b: &MatchTrack, model: &GenreModel, genre_weight_sq: f64) -> f64 {
     let mut s = dot(&a.sound, &b.sound)
         + FEEL_WEIGHT * FEEL_WEIGHT * (a.feel[0] * b.feel[0] + a.feel[1] * b.feel[1]);
-    if a.artist_id != b.artist_id && genre_weight_sq > 0.0 {
-        if let (Some(ga), Some(gb)) = (
+    if a.artist_id != b.artist_id
+        && genre_weight_sq > 0.0
+        && let (Some(ga), Some(gb)) = (
             genre_vector(model, &a.artist_id),
             genre_vector(model, &b.artist_id),
-        ) {
-            s += genre_weight_sq * dot(&ga, &gb);
-        }
+        )
+    {
+        s += genre_weight_sq * dot(&ga, &gb);
     }
     s
 }
@@ -342,13 +343,14 @@ pub fn artist_match(
     };
     let mut cross =
         dot(&a.sound, &b.sound) + feel_sq * (a.feel[0] * b.feel[0] + a.feel[1] * b.feel[1]);
-    if a.artist_id != b.artist_id && genre_weight_sq > 0.0 {
-        if let (Some(ga), Some(gb)) = (
+    if a.artist_id != b.artist_id
+        && genre_weight_sq > 0.0
+        && let (Some(ga), Some(gb)) = (
             genre_vector(model, &a.artist_id),
             genre_vector(model, &b.artist_id),
-        ) {
-            cross += genre_weight_sq * dot(&ga, &gb);
-        }
+        )
+    {
+        cross += genre_weight_sq * dot(&ga, &gb);
     }
     let norm = (self_score(a) * self_score(b)).sqrt();
     if norm > 0.0 { Some(cross / norm) } else { None }
@@ -520,10 +522,10 @@ impl MbGenres {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for tag in merged {
-            if let Some(name) = self.0.get(&genre_key(tag.as_ref())) {
-                if seen.insert(name.clone()) {
-                    out.push(name.clone());
-                }
+            if let Some(name) = self.0.get(&genre_key(tag.as_ref()))
+                && seen.insert(name.clone())
+            {
+                out.push(name.clone());
             }
         }
         out

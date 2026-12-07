@@ -89,10 +89,11 @@ impl<'a> Hold<'a> {
 
 impl Drop for Hold<'_> {
     fn drop(&mut self) {
-        if !self.renamed && fs::symlink_metadata(&self.copy).is_ok() {
-            if let Err(e) = fs::remove_file(&self.copy) {
-                tracing::warn!(copy = %self.copy.display(), "cannot delete the tag writer's copy: {e}");
-            }
+        if !self.renamed
+            && fs::symlink_metadata(&self.copy).is_ok()
+            && let Err(e) = fs::remove_file(&self.copy)
+        {
+            tracing::warn!(copy = %self.copy.display(), "cannot delete the tag writer's copy: {e}");
         }
         self.ignore.release(&self.path, IGNORE_GRACE);
         self.ignore.release(&self.copy, IGNORE_GRACE);

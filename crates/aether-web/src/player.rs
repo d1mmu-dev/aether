@@ -117,6 +117,29 @@ pub const PROGRESS_EVERY: f64 = 15.0;
 
 /// Whether an episode's progress is due: it moved [`PROGRESS_EVERY`] seconds since the last save,
 /// or playback paused or ended somewhere new.
+/// Drives every progress bar on each animation frame, so the fill moves smoothly (60 fps) like
+/// other web players. Firefox reports `currentTime` only every ~40 ms (Chrome every frame), so the
+/// shown position is interpolated: the last reported position plus the time played since, by the
+/// page clock (`performance.now()`). A new report nudges the clock back into line (a seek or a
+/// drift over 0.3 s jumps), and the bar never steps backwards while playing. Bars carry
+/// `data-progress-fill` (their width is set here, never by the reactive tree); the full player's
+/// seek slider carries `data-progress-range` and is left alone while dragged. Installed once.
+pub const BAR_SCRIPT: &str = "(function(){if(window.__aetherBars)return;window.__aetherBars=1;var drag=null;\
+document.addEventListener('pointerdown',function(e){if(e.target&&e.target.matches&&e.target.matches('[data-progress-range]'))drag=e.target;},true);\
+document.addEventListener('pointerup',function(){drag=null;},true);\
+var el=null,last=-1,base=0,t0=0,shown=0;\
+function pos(a,now){var ct=a.currentTime;var run=!a.paused&&!a.ended&&!a.seeking&&a.readyState>2;\
+if(a!==el||!run){el=a;last=ct;base=ct;t0=now;shown=ct;return ct;}\
+var rate=a.playbackRate||1;var est=base+(now-t0)/1000*rate;\
+if(ct!==last){last=ct;var off=ct-est;if(Math.abs(off)>0.3){base=ct;t0=now;shown=ct;return ct;}base=est+off*0.2;t0=now;est=base;}\
+if(est<shown&&shown-est<0.3)est=shown;shown=est;return est;}\
+function f(){var now=performance.now();var a=document.querySelector('audio');var t=0,d=0;\
+if(a&&isFinite(a.duration)&&a.duration>0){d=a.duration;t=Math.min(d,Math.max(0,pos(a,now)));}\
+var p=d>0?t/d*100:0;var w=p.toFixed(4)+'%';\
+var fs=document.querySelectorAll('[data-progress-fill]');for(var i=0;i<fs.length;i++){if(fs[i].style.width!==w)fs[i].style.width=w;}\
+var rs=document.querySelectorAll('[data-progress-range]');for(var j=0;j<rs.length;j++){var r=rs[j];if(r===drag)continue;var m=String(Math.max(1,d));if(r.max!==m)r.max=m;r.value=String(t);}\
+requestAnimationFrame(f);}requestAnimationFrame(f);})();";
+
 pub fn progress_due(last: f64, position: f64, stopped: bool) -> bool {
     let moved = (position - last).abs();
     moved >= PROGRESS_EVERY || (stopped && moved >= 1.0)
@@ -871,6 +894,7 @@ impl Player {
             let me = self.clone();
             *self.0.ticker.borrow_mut() =
                 Some(get_driver().set_interval(POLL_MS, move || me.tick()));
+            crate::media_session::run(BAR_SCRIPT.to_owned());
         }
         if self.0.restored.replace(true) {
             return;
@@ -1739,22 +1763,10 @@ impl Player {
         );
         let position_text = self.0.position.map(format_time);
         let duration_text = self.0.duration.map(format_time);
-        let fill = {
-            let (position, duration) = (self.0.position.clone(), self.0.duration.clone());
-            Computed::from(move |ctx| {
-                let d = duration.get(ctx);
-                let pct = if d > 0.0 {
-                    (position.get(ctx) / d * 100.0).clamp(0.0, 100.0)
-                } else {
-                    0.0
-                };
-                format!("width: {pct:.3}%;")
-            })
-        };
         let fill_class = class_if(
             has_track.clone(),
-            "h-full rounded-full relative transition-[width] duration-150 bg-brand",
-            "h-full rounded-full relative transition-[width] duration-150 bg-gray-600",
+            "h-full rounded-full relative bg-brand",
+            "h-full rounded-full relative bg-gray-600",
         );
         let slider_max = self.0.duration.map(|d| format!("{}", d.max(1.0)));
         let slider_value = self.0.position.map(|p| format!("{p}"));
@@ -1896,7 +1908,7 @@ impl Player {
                             <div class="w-full flex items-center gap-3">
                                 <span class={times_class}>{position_text}</span>
                                 <div class="relative rounded-full transition-all h-1 bg-white/[0.15] cursor-pointer group flex-1" title={t(Msg::SeekHint)}>
-                                    <div class={fill_class} style={fill}>
+                                    <div class={fill_class} data-progress-fill="" style="width: 0%;">
                                         <div class="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-brand rounded-full transition-opacity opacity-0 group-hover:opacity-100"></div>
                                     </div>
                                     <input type="range" aria-label={t(Msg::Seek)} min="0" max={slider_max} step="1" value={slider_value}
@@ -1944,20 +1956,8 @@ impl Player {
     ) -> DomNode {
         let controls_label = locale.map(|l| Msg::PlaybackControls.text(l).to_owned());
         let me = self.clone();
-        let progress = {
-            let (position, duration) = (self.0.position.clone(), self.0.duration.clone());
-            Computed::from(move |ctx| {
-                let d = duration.get(ctx);
-                let pct = if d > 0.0 {
-                    (position.get(ctx) / d * 100.0).clamp(0.0, 100.0)
-                } else {
-                    0.0
-                };
-                format!("width: {pct:.4}%;")
-            })
-        };
         let play_label = play_label(&self.0.playing, &locale);
-        self.current().render_value(bind!(me, progress, play_label, controls_label, locale, queue, expand, |item: Option<QueueItem>| {
+        self.current().render_value(bind!(me, play_label, controls_label, locale, queue, expand, |item: Option<QueueItem>| {
             let play_icon = me.0.playing.render_value(|playing| {
                 if playing {
                     icon("pause", "w-5 h-5")
@@ -1983,7 +1983,7 @@ impl Player {
                             <div class="relative bg-gradient-to-r from-(--bg-secondary) via-(--bg-primary) to-(--bg-secondary)">
                                 <div class="absolute inset-0 bg-gradient-to-r from-brand/25 via-brand-dark/35 to-brand/25"></div>
                                 <div class="relative h-[2px] bg-white/20 w-full">
-                                    <div class="h-full bg-brand transition-all duration-150" style={progress.clone()}></div>
+                                    <div class="h-full bg-brand" data-progress-fill="" style="width: 0%;"></div>
                                 </div>
                                 <div class="relative flex items-center gap-3 px-3 py-3 landscape-short:py-1">
                                     <div class="relative w-12 h-12 flex-shrink-0 rounded-lg overflow-hidden bg-black/30 landscape-short:w-10 landscape-short:h-10 flex items-center justify-center">{cover}</div>
@@ -2281,6 +2281,14 @@ mod tests {
     }
 
     /// Polls `fut` once (the fetches below are either ready or gated by hand).
+    #[test]
+    fn the_bar_script_drives_fills_and_the_slider_every_frame() {
+        assert!(BAR_SCRIPT.contains("requestAnimationFrame(f)"));
+        assert!(BAR_SCRIPT.contains("[data-progress-fill]"));
+        assert!(BAR_SCRIPT.contains("[data-progress-range]"));
+        assert!(BAR_SCRIPT.contains("window.__aetherBars"), "installed once");
+    }
+
     fn poll_once<F: Future>(fut: &mut std::pin::Pin<Box<F>>) -> std::task::Poll<F::Output> {
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         fut.as_mut().poll(&mut cx)

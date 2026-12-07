@@ -4,8 +4,8 @@
 //! "Profile not found" on every route, for admins too (Q4): nothing tells whether it exists.
 
 use aether_api_types::profiles::{
-    CreateProfile, Profile, ProfileKind, ProfilesResponse, SwitchProfile, SwitchResponse,
-    UpdateProfile, is_avatar_preset,
+    CreateProfile, Profile, ProfileKind, ProfilesResponse, SetProfilePin, SwitchProfile,
+    SwitchResponse, UpdateProfile, is_avatar_preset, is_valid_pin, switch_is_locked,
 };
 use aether_core::profile::{self as core, MAX_PROFILE_NAME_CHARS, MAX_PROFILES, ProfileId};
 use aether_db::profiles::{self, NewProfile, ProfileError, ProfileUpdate};
@@ -18,7 +18,7 @@ use axum::routing::{post, put};
 use serde_json::{Value, json};
 
 use super::auth::profile_body;
-use crate::auth::AuthUser;
+use crate::auth::{AuthUser, ClientIp};
 use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::state::AppState;
@@ -28,6 +28,7 @@ pub fn routes() -> Router<AppState> {
         .route("/profiles", post(create).get(list))
         .route("/profiles/{id}", put(update).delete(remove))
         .route("/profiles/{id}/switch", post(switch))
+        .route("/profiles/pin", put(set_pin))
 }
 
 const NOT_FOUND: ApiError = ApiError::NotFound("Profile not found");
@@ -103,6 +104,9 @@ async fn list(
         profiles,
         current: user.profile.into_uuid(),
         max: MAX_PROFILES as u32,
+        has_pin: aether_db::users::profile_pin_hash(&state.pool, user.account.into_uuid())
+            .await?
+            .is_some(),
     }))
 }
 
@@ -186,16 +190,78 @@ fn switch_body(bytes: &[u8]) -> Result<SwitchProfile, ApiError> {
     }
 }
 
-/// The optional main-profile PIN (D-249) is checked here and only here: the switch is the one
-/// route that issues a session for a non-main profile. No profile has a PIN yet.
-fn check_pin(_target: &profiles::Profile, _pin: Option<&str>) -> Result<(), ApiError> {
+fn api_kind(kind: core::ProfileKind) -> ProfileKind {
+    match kind {
+        core::ProfileKind::Main => ProfileKind::Main,
+        core::ProfileKind::Kids => ProfileKind::Kids,
+        core::ProfileKind::Standard => ProfileKind::Standard,
+    }
+}
+
+/// Verifies `secret` against the argon2 `hash` off the async threads.
+async fn verify(state: &AppState, secret: String, hash: String) -> Result<bool, ApiError> {
+    let permit = state.password_permit().await?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        aether_core::auth::verify_password(&secret, &hash)
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow::Error::from(e)))
+}
+
+/// A locked switch (`switch_is_locked`: into main, out of Kids) needs the account's PIN, or its
+/// password when it has none (audit A-1, D-249). Attempts count in the sign-in limiter.
+async fn unlock(
+    state: &AppState,
+    ip: std::net::IpAddr,
+    user: &AuthUser,
+    body: &SwitchProfile,
+) -> Result<(), ApiError> {
+    let account = user.account.into_uuid();
+    let attempt = state
+        .login_limit
+        .begin(ip, &format!("pin:{account}"), std::time::Instant::now())
+        .map_err(|blocked| ApiError::RateLimited {
+            retry_after_secs: blocked.retry_after_secs(),
+        })?;
+    let (secret, hash) = match aether_db::users::profile_pin_hash(&state.pool, account).await? {
+        Some(hash) => {
+            let Some(pin) = body.pin.clone().filter(|p| !p.is_empty()) else {
+                return Err(ApiError::ForbiddenCode {
+                    message: "PIN required",
+                    code: "PIN_REQUIRED",
+                });
+            };
+            (pin, hash)
+        }
+        None => {
+            let Some(password) = body.password.clone().filter(|p| !p.is_empty()) else {
+                return Err(ApiError::ForbiddenCode {
+                    message: "Password required",
+                    code: "PASSWORD_REQUIRED",
+                });
+            };
+            let found = aether_db::users::find_by_id(&state.pool, account)
+                .await?
+                .ok_or(NOT_FOUND)?;
+            (password, found.password_hash)
+        }
+    };
+    if !verify(state, secret, hash).await? {
+        return Err(ApiError::ForbiddenCode {
+            message: "Wrong PIN or password",
+            code: "WRONG_UNLOCK",
+        });
+    }
+    attempt.success();
     Ok(())
 }
 
-/// A token pair for another profile of the caller's account. Any profile may switch, to main as
-/// well: profiles are not a security boundary until the PIN (D-240).
+/// A token for another profile of the caller's account. A sign-in session moves to it, so its
+/// refresh token now refreshes as that profile.
 async fn switch(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
     user: AuthUser,
     Path(id): Path<String>,
     body: Bytes,
@@ -205,20 +271,87 @@ async fn switch(
     let target = profiles::find(&state.pool, user.account, id)
         .await?
         .ok_or(NOT_FOUND)?;
-    check_pin(&target, body.pin.as_deref())?;
-    Ok(Json(SwitchResponse {
-        token: state.jwt.issue_access(
-            user.account,
-            target.id,
-            &user.username,
-            &user.role,
-            user.token_version,
+    if switch_is_locked(api_kind(user.profile_kind), api_kind(target.kind)) {
+        unlock(&state, ip, &user, &body).await?;
+    }
+    let (token, refresh_token) = match user.session {
+        Some(sid) => {
+            if !aether_db::auth_sessions::set_profile(&state.pool, sid, user.account, target.id)
+                .await?
+            {
+                return Err(ApiError::Unauthorized("Not authenticated"));
+            }
+            let token = state.jwt.issue_session_access(
+                user.account,
+                target.id,
+                &user.username,
+                &user.role,
+                user.token_version,
+                sid,
+            );
+            (token, None)
+        }
+        None => (
+            state.jwt.issue_access(
+                user.account,
+                target.id,
+                &user.username,
+                &user.role,
+                user.token_version,
+            ),
+            None,
         ),
-        refresh_token: state
-            .jwt
-            .issue_refresh(user.account, target.id, user.token_version),
+    };
+    Ok(Json(SwitchResponse {
+        token,
+        refresh_token,
         profile: profile_body(&target)?,
     }))
+}
+
+/// Sets or clears the profile PIN; the account password confirms it (main profile only).
+async fn set_pin(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    user: AuthUser,
+    ApiJson(body): ApiJson<SetProfilePin>,
+) -> Result<Json<Value>, ApiError> {
+    manager(&user)?;
+    if let Some(pin) = &body.pin
+        && !is_valid_pin(pin)
+    {
+        return Err(ApiError::BadRequest("The PIN must be 4 to 8 digits".into()));
+    }
+    let account = user.account.into_uuid();
+    let attempt = state
+        .login_limit
+        .begin(ip, &format!("pin:{account}"), std::time::Instant::now())
+        .map_err(|blocked| ApiError::RateLimited {
+            retry_after_secs: blocked.retry_after_secs(),
+        })?;
+    let found = aether_db::users::find_by_id(&state.pool, account)
+        .await?
+        .ok_or(NOT_FOUND)?;
+    if !verify(&state, body.password, found.password_hash).await? {
+        return Err(ApiError::BadRequest("Invalid password".into()));
+    }
+    attempt.success();
+    let hash = match body.pin {
+        Some(pin) => {
+            let permit = state.password_permit().await?;
+            Some(
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    aether_core::auth::hash_password(&pin)
+                })
+                .await
+                .map_err(anyhow::Error::from)?,
+            )
+        }
+        None => None,
+    };
+    aether_db::users::set_profile_pin_hash(&state.pool, account, hash.as_deref()).await?;
+    Ok(Json(json!({ "hasPin": hash.is_some() })))
 }
 
 #[cfg(test)]

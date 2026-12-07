@@ -20,8 +20,10 @@ fn floats(path: &std::path::Path) -> Vec<f32> {
         .unwrap_or_else(|e| panic!("explicit reference prerequisite {}: {e}", path.display()));
     assert_eq!(bytes.len() % 4, 0);
     bytes
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect()
 }
 
@@ -30,7 +32,7 @@ fn compare<const N: usize>(case: &str, name: &str, actual: &[[f32; N]], expected
     assert!(!actual.is_empty());
     let mut min_cosine = 1.0_f64;
     let mut max_absolute = 0.0_f64;
-    for (row, reference) in actual.iter().zip(expected.chunks_exact(N)) {
+    for (row, reference) in actual.iter().zip(expected.as_chunks::<N>().0.iter()) {
         assert!(row.iter().chain(reference).all(|x| x.is_finite()));
         let dot: f64 = row
             .iter()

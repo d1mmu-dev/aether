@@ -14,6 +14,8 @@ services:
     command: ["ml"]
     gpus: all
     ports:
+      # Every interface by default. Docker's published ports bypass the host's INPUT firewall
+      # rules: bind one address instead (e.g. "192.168.1.10:3033:3033") or filter in DOCKER-USER.
       - "3033:3033"
     volumes:
       - ${AETHER_MODELS_DIR:-./models}/clap:/models/clap:ro
@@ -22,4 +24,10 @@ services:
       - AETHER_ML_API_KEY=${AETHER_ML_API_KEY:-}
       # 8 GB cards: leave room for the desktop. Unset = no limit.
       # - AETHER_CUDA_MEM_LIMIT_MIB=4096
+    # The image's check probes the hub's port 3030; the ML server answers /health on 3033.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3033 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -qE '^HTTP/1\\.[01] 200' <&3"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
     restart: unless-stopped

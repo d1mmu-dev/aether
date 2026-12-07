@@ -86,7 +86,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
                                 }
                                 let url = crate::auth::login_destination(profiles.profiles.len())
                                     .to_string();
-                                ctx.session.replace_pair(&done.token, &done.refresh_token);
+                                ctx.session.replace(&done.token);
                                 vertigo::js! { window.location.replace(url) };
                             }
                             Err(err) => error.set(Some(UiError::Server(err.message))),

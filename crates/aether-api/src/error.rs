@@ -37,6 +37,13 @@ pub enum ApiError {
     },
     #[error("{0}")]
     Forbidden(&'static str),
+    /// 403 `{"error": message, "code": code}`: signed in, but a step-up proof (PIN or password)
+    /// is missing or wrong. Not a 401: the client keeps its session.
+    #[error("{message}")]
+    ForbiddenCode {
+        message: &'static str,
+        code: &'static str,
+    },
     #[error("{0}")]
     NotFound(&'static str),
     #[error("{0}")]
@@ -89,6 +96,14 @@ impl ApiError {
             {
                 Self::Busy
             }
+            Self::Internal(e)
+                if e.downcast_ref::<crate::state::PasswordQueueFull>()
+                    .is_some() =>
+            {
+                Self::RateLimited {
+                    retry_after_secs: 1,
+                }
+            }
             other => other,
         }
     }
@@ -111,7 +126,7 @@ impl ApiError {
             Self::BadGateway(_) => StatusCode::BAD_GATEWAY,
             Self::BadFeed(_) | Self::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Unauthorized(_) | Self::UnauthorizedCode { .. } => StatusCode::UNAUTHORIZED,
-            Self::Forbidden(_) => StatusCode::FORBIDDEN,
+            Self::Forbidden(_) | Self::ForbiddenCode { .. } => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) | Self::ConflictMessage(_) | Self::ConflictWith { .. } => {
                 StatusCode::CONFLICT
@@ -136,7 +151,9 @@ impl ApiError {
             Self::BadFeed(detail) => {
                 json!({"error": "Podcast feed could not be read", "detail": detail})
             }
-            Self::UnauthorizedCode { message, code } => json!({ "error": message, "code": code }),
+            Self::UnauthorizedCode { message, code } | Self::ForbiddenCode { message, code } => {
+                json!({ "error": message, "code": code })
+            }
             Self::ConflictWith { message, extra } => {
                 let mut body = extra.as_object().cloned().unwrap_or_default();
                 body.insert("error".into(), json!(message));

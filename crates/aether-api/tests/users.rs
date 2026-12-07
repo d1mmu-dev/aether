@@ -77,7 +77,8 @@ async fn change_password_revokes_old_tokens(pool: PgPool) {
     res.assert_status_ok();
     let body: Value = res.json();
     let fresh = body["token"].as_str().unwrap();
-    assert!(body["refreshToken"].as_str().is_some());
+    // The refresh token (cookie) of this sign-in stays; none is sent in the body.
+    assert!(body.get("refreshToken").is_none());
 
     server
         .get("/api/auth/me")

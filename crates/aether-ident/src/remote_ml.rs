@@ -22,6 +22,27 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(30);
 const PING_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long one inference request waits (five windows on a busy CPU server stay well below it).
 const INFER_TIMEOUT: Duration = Duration::from_secs(120);
+/// The largest `/ping` answer read (a real one is about 200 bytes).
+const MAX_PING_BYTES: usize = 16 * 1024;
+/// The largest error answer read.
+const MAX_ERROR_BYTES: usize = 4 * 1024;
+
+/// The body of `response`, refused once it passes `limit` bytes: a broken or hostile server
+/// cannot make the hub buffer more than it asked for.
+async fn read_at_most(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(format!("the answer is larger than {limit} bytes"));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(describe)? {
+        if body.len() + chunk.len() > limit {
+            return Err(format!("the answer is larger than {limit} bytes"));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 /// A 401: the server wants another key than the one in Settings (or one at all).
 pub const WRONG_KEY: &str = "the API key is missing or wrong";
 /// The most servers a hub lists.
@@ -64,8 +85,15 @@ pub struct RemoteMl {
 impl Default for RemoteMl {
     fn default() -> Self {
         Self {
+            // An ML server answers small, known sizes itself: no redirect to follow and nothing
+            // compressed to inflate (audit B-2).
             client: reqwest::Client::builder()
                 .connect_timeout(PING_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none())
+                .no_gzip()
+                .no_brotli()
+                .no_zstd()
+                .no_deflate()
                 .build()
                 .expect("a client without TLS settings always builds"),
             servers: RwLock::new(Vec::new()),
@@ -212,9 +240,8 @@ impl RemoteMl {
         if !response.status().is_success() {
             return Err(format!("answered HTTP {}", response.status().as_u16()));
         }
-        let info: Info = response
-            .json()
-            .await
+        let body = read_at_most(response, MAX_PING_BYTES).await?;
+        let info: Info = serde_json::from_slice(&body)
             .map_err(|_| "not an Aether ML server (no valid /ping answer)".to_string())?;
         match info.mismatch(&self.model_sha256) {
             Some(why) => Err(why),
@@ -307,7 +334,12 @@ impl RemoteMl {
         if status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(WRONG_KEY.into());
         }
-        let bytes = response.bytes().await.map_err(describe)?;
+        let limit = if status.is_success() {
+            windows * CLAP_EMBEDDING_DIM * 4
+        } else {
+            MAX_ERROR_BYTES
+        };
+        let bytes = read_at_most(response, limit).await?;
         if !status.is_success() {
             let text = String::from_utf8_lossy(&bytes);
             let text: String = text.chars().take(200).collect();

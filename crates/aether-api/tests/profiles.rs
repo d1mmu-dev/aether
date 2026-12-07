@@ -936,7 +936,8 @@ async fn switch_returns_working_pair(pool: PgPool) {
     assert_eq!(pair["profile"]["id"], json!(f.kids.id));
     assert_eq!(pair["profile"]["kind"], "kids");
     let token = pair["token"].as_str().unwrap();
-    let refresh = pair["refreshToken"].as_str().unwrap();
+    // A token without a sign-in session gets no refresh token (a session moves instead).
+    assert!(pair.get("refreshToken").is_none());
 
     // The access token acts as kids...
     let me: Value = server
@@ -973,24 +974,18 @@ async fn switch_returns_working_pair(pool: PgPool) {
         .await
         .assert_status(StatusCode::FORBIDDEN);
 
-    // The refresh token keeps the profile.
-    let refreshed: Value = server
-        .post("/api/auth/refresh")
-        .json(&json!({ "refreshToken": refresh }))
-        .await
-        .json();
-    let me: Value = server
-        .get("/api/auth/me")
-        .authorization_bearer(refreshed["token"].as_str().unwrap())
-        .await
-        .json();
-    assert_eq!(me["profile"]["id"], json!(f.kids.id));
-
-    // Any profile may switch, back to main included (no PIN yet, D-241/D-249).
-    let back: Value = server
+    // Back to main is locked (audit A-1): the account password unlocks it (no PIN set). A 403,
+    // so the Kids session stays signed in.
+    server
         .post(&format!("/api/profiles/{}/switch", f.main()))
         .authorization_bearer(token)
         .json(&json!({}))
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    let back: Value = server
+        .post(&format!("/api/profiles/{}/switch", f.main()))
+        .authorization_bearer(token)
+        .json(&json!({ "password": "password1" }))
         .await
         .json();
     assert_eq!(back["profile"]["isMain"], true);

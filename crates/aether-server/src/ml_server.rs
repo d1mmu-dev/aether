@@ -15,8 +15,9 @@ use aether_ml::remote::{self, Info, WINDOW_VALUES};
 use anyhow::Context;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use tokio::sync::Semaphore;
@@ -43,6 +44,9 @@ pub struct MlServer {
     info: Arc<Info>,
     /// Requests inferring at once (the session pool's size).
     permits: Arc<Semaphore>,
+    /// Requests admitted at all, inferring or waiting: past it the server answers 503 at once,
+    /// before reading a body, so a flood cannot queue unbounded memory (audit B-3).
+    admitted: Arc<Semaphore>,
     /// Required in `Authorization: Bearer` when set.
     api_key: Option<Arc<str>>,
 }
@@ -53,6 +57,7 @@ impl MlServer {
             model,
             info: Arc::new(info),
             permits: Arc::new(Semaphore::new(concurrent.max(1))),
+            admitted: Arc::new(Semaphore::new(concurrent.max(1) * QUEUE_PER_WORKER)),
             api_key: None,
         }
     }
@@ -86,6 +91,11 @@ impl MlServer {
     }
 }
 
+/// Waiting requests allowed per inference slot.
+const QUEUE_PER_WORKER: usize = 4;
+/// How long an admitted request may wait for a slot before the hub is told to go elsewhere.
+const SLOT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub fn router(server: MlServer) -> Router {
     Router::new()
         .route(&format!("/{}", remote::PING), get(ping))
@@ -93,26 +103,39 @@ pub fn router(server: MlServer) -> Router {
             &format!("/{}", remote::CLAP_AUDIO),
             post(clap_audio).layer(DefaultBodyLimit::max(remote::MAX_BODY_BYTES)),
         )
+        // Runs before any handler extracts the body: a caller without the key or past the
+        // admission limit never gets its body read.
+        .route_layer(middleware::from_fn_with_state(server.clone(), gate))
+        // For container health checks; says nothing about the server.
+        .route("/health", get(|| async { "ok" }))
         .with_state(server)
 }
 
-async fn ping(State(server): State<MlServer>, headers: HeaderMap) -> Response {
-    if let Some(refused) = server.refuse(&headers) {
+async fn gate(State(server): State<MlServer>, request: Request, next: Next) -> Response {
+    if let Some(refused) = server.refuse(request.headers()) {
         return refused;
     }
+    let Ok(admitted) = server.admitted.clone().try_acquire_owned() else {
+        return (StatusCode::SERVICE_UNAVAILABLE, "busy").into_response();
+    };
+    let response = next.run(request).await;
+    drop(admitted);
+    response
+}
+
+async fn ping(State(server): State<MlServer>) -> Response {
     axum::Json((*server.info).clone()).into_response()
 }
 
-async fn clap_audio(State(server): State<MlServer>, headers: HeaderMap, body: Bytes) -> Response {
-    if let Some(refused) = server.refuse(&headers) {
-        return refused;
-    }
+async fn clap_audio(State(server): State<MlServer>, body: Bytes) -> Response {
     let (values, _) = match remote::decode_windows(&body) {
         Ok(decoded) => decoded,
         Err(e) => return (StatusCode::BAD_REQUEST, e).into_response(),
     };
-    let Ok(permit) = server.permits.clone().acquire_owned().await else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    let permit = match tokio::time::timeout(SLOT_WAIT, server.permits.clone().acquire_owned()).await
+    {
+        Ok(Ok(permit)) => permit,
+        _ => return (StatusCode::SERVICE_UNAVAILABLE, "busy").into_response(),
     };
     let model = server.model.clone();
     let result = tokio::task::spawn_blocking(move || {
@@ -227,6 +250,12 @@ pub async fn run(
         remote::check_api_key(key).map_err(|e| anyhow::anyhow!("AETHER_ML_API_KEY: {e}"))?;
     }
     let addr = SocketAddr::new(config.bind_addr.ip(), port);
+    if api_key.is_none() && !addr.ip().is_loopback() {
+        tracing::warn!(
+            %addr,
+            "AETHER_ML_API_KEY is unset: anyone who can reach this port can use the GPU"
+        );
+    }
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("binding {addr}"))?;

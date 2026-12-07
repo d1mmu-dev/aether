@@ -143,15 +143,33 @@ async fn stored_mime_type_wins_over_the_hosts_content_type(pool: PgPool) {
     let (podcast, episode) = seed(
         &pool,
         format!("{}/ep.mp3", host.url()),
-        Some("audio/x-custom".into()),
+        Some("audio/ogg".into()),
     )
     .await;
     let env = env(pool).await;
     let res = env.stream(podcast, episode).await;
     res.assert_status_ok();
-    assert_eq!(res.header(CONTENT_TYPE), "audio/x-custom");
+    assert_eq!(res.header(CONTENT_TYPE), "audio/ogg");
     assert_eq!(res.header(ACCEPT_RANGES), "bytes");
     assert_eq!(res.header(CACHE_CONTROL), "public, max-age=3600");
+}
+
+/// Audit F-1: a feed's `text/html;mpeg` enclosure must never reach a browser as a page.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_hostile_mime_type_is_served_as_sandboxed_audio(pool: PgPool) {
+    let host = AudioHost::start(bytes(100), AudioMode::Normal).await;
+    let (podcast, episode) = seed(
+        &pool,
+        format!("{}/ep.mp3", host.url()),
+        Some("text/html;mpeg".into()),
+    )
+    .await;
+    let env = env(pool).await;
+    let res = env.stream(podcast, episode).await;
+    res.assert_status_ok();
+    assert_eq!(res.header(CONTENT_TYPE), "audio/mpeg");
+    let csp = res.header("content-security-policy");
+    assert!(csp.to_str().unwrap().starts_with("sandbox"), "{csp:?}");
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
@@ -383,7 +401,7 @@ async fn a_cached_episode_is_served_from_the_cache_without_asking_its_host(pool:
     let (podcast, episode) = seed(
         &pool,
         format!("{}/ep.mp3", host.url()),
-        Some("audio/x-custom".into()),
+        Some("audio/ogg".into()),
     )
     .await;
     let env = env_with_data(pool.clone(), tmp.path()).await;
@@ -393,7 +411,7 @@ async fn a_cached_episode_is_served_from_the_cache_without_asking_its_host(pool:
     let res = env.stream(podcast, episode).await;
     res.assert_status_ok();
     assert_eq!(res.as_bytes().as_ref(), &cached[..]);
-    assert_eq!(res.header(CONTENT_TYPE), "audio/x-custom");
+    assert_eq!(res.header(CONTENT_TYPE), "audio/ogg");
     assert_eq!(res.header(ACCEPT_RANGES), "bytes");
     assert_eq!(res.header(CACHE_CONTROL), "public, max-age=3600");
     assert_eq!(res.header(CONTENT_LENGTH), "5000");

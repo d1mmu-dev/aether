@@ -281,7 +281,13 @@ fn profile_switcher_data(ctx: &Ctx) -> DomNode {
             let picture = crate::pages::profiles::avatar(p);
             let name = p.name.clone();
             let profile = (*p).clone();
-            let click = bind!(ctx, busy, error, |_| crate::pages::profiles::choose(&ctx, profile.clone(), busy.clone(), error.clone()));
+            // A locked switch (audit A-1) asks for the PIN or password on the profiles page.
+            let locked = aether_api_types::profiles::switch_is_locked(current.kind, p.kind);
+            let click = bind!(ctx, busy, error, |_| if locked {
+                ctx.router.set(Route::Profiles);
+            } else {
+                crate::pages::profiles::choose(&ctx, profile.clone(), crate::api::profiles::Unlock::None, busy.clone(), error.clone());
+            });
             dom! { <button class="w-full flex items-center gap-3 p-2 rounded-lg hover:bg-white/10 text-left disabled:opacity-50" on_click={click} disabled={flag(busy.to_computed())}>{picture}<span>{name}</span></button> }
         }).collect();
         let manage = if crate::auth::is_main(Some(current)) {

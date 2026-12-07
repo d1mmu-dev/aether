@@ -83,6 +83,9 @@ pub struct TwoFactorProof {
 #[serde(rename_all = "camelCase")]
 pub struct RecoveryCodes {
     pub recovery_codes: Vec<String>,
+    /// After turning 2FA on: this sign-in's new access token (every other sign-in has ended).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
 }
 
 /// `POST /onboarding/register` (no refresh token is issued).
@@ -126,6 +129,7 @@ pub struct ChangePassword {
 #[serde(rename_all = "camelCase")]
 pub struct ChangePasswordResponse {
     pub message: String,
+    /// The access token of the new password's version for this sign-in (its refresh token,
+    /// in the cookie, stays valid; every other sign-in has ended).
     pub token: String,
-    pub refresh_token: String,
 }

@@ -6,7 +6,7 @@ members = ["crates/*", "tools/record-fixtures"]
 version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-only"
-rust-version = "1.85"
+rust-version = "1.97"
 publish = false
 
 [workspace.dependencies]
@@ -42,7 +42,7 @@ form_urlencoded = "1"
 data-encoding = "2"
 subtle = "2"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
-quick-xml = "0.37"
+quick-xml = "0.41"
 notify-debouncer-full = "0.7"
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

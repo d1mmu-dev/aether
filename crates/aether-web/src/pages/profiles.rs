@@ -1,10 +1,14 @@
-//! Account-local profile selection (D-248); profiles are not a security boundary without PINs.
+//! Account-local profile selection (D-248). Into the main profile, or out of a Kids profile, the
+//! switch asks for the profile PIN, or the account password without one (audit A-1).
 
+use crate::api::profiles::Unlock;
 use crate::api::{client::load, profiles};
 use crate::i18n::Msg;
 use crate::route::Route;
 use crate::ui::{Ctx, flag, resource_view};
-use aether_api_types::profiles::{AVATAR_PRESETS, Profile, ProfileKind, ProfilesResponse};
+use aether_api_types::profiles::{
+    AVATAR_PRESETS, Profile, ProfileKind, ProfilesResponse, switch_is_locked,
+};
 use vertigo::{DomNode, Value, bind, dom, get_driver};
 
 pub fn avatar_text(preset: Option<&str>, name: &str) -> String {
@@ -31,19 +35,25 @@ pub fn avatar(profile: &Profile) -> DomNode {
 
 /// Both entry points use the same switch transaction; the successful document replacement
 /// discards page data, queue, podcast marks, search state, timers and request Resources.
-pub fn choose(ctx: &Ctx, profile: Profile, busy: Value<bool>, error: Value<Option<String>>) {
+pub fn choose(
+    ctx: &Ctx,
+    profile: Profile,
+    unlock: Unlock,
+    busy: Value<bool>,
+    error: Value<Option<String>>,
+) {
     if !ctx.session.begin_switch() {
         return;
     }
     busy.set(true);
     error.set(None);
     get_driver().spawn(bind!(ctx, busy, error, async move {
-        match profiles::switch(&ctx.client, &profile).await {
+        match profiles::switch(&ctx.client, &profile, unlock).await {
             Ok(done) => {
                 ctx.client.retire();
                 ctx.player.stop();
                 ctx.session.remember_profile(&done.profile);
-                let url = ctx.session.replace_pair(&done.token, &done.refresh_token);
+                let url = ctx.session.replace(&done.token);
                 vertigo::js! { window.location.replace(url) };
             }
             Err(err) => {
@@ -55,14 +65,30 @@ pub fn choose(ctx: &Ctx, profile: Profile, busy: Value<bool>, error: Value<Optio
     }));
 }
 
+/// A locked switch waiting for its PIN or password.
+#[derive(Clone, PartialEq)]
+struct Locked {
+    profile: Profile,
+    pin: bool,
+}
+
 pub fn render(ctx: &Ctx) -> DomNode {
     let busy = Value::new(false);
     let error = Value::new(None);
+    let locked: Value<Option<Locked>> = Value::new(None);
+    let secret = Value::new(String::new());
     let data = load(bind!(ctx, async move { profiles::list(&ctx.client).await }));
     let tiles = resource_view(
         &ctx.prefs,
         data,
-        bind!(ctx, busy, error, |data: std::rc::Rc<ProfilesResponse>| {
+        bind!(ctx, busy, error, locked, secret, |data: std::rc::Rc<
+            ProfilesResponse,
+        >| {
+            let from = data
+                .profiles
+                .iter()
+                .find(|p| p.id == data.current)
+                .map_or(ProfileKind::Unknown, |p| p.kind);
             let rows: Vec<DomNode> = data.profiles.iter().map(|profile| {
             let name = profile.name.clone();
             // The profile kind, not a content rating: kids profiles have no content filters.
@@ -73,7 +99,16 @@ pub fn render(ctx: &Ctx) -> DomNode {
             };
             let picture = avatar(profile);
             let profile = profile.clone();
-            let click = bind!(ctx, busy, error, |_| choose(&ctx, profile.clone(), busy.clone(), error.clone()));
+            let lock = (profile.id != data.current && switch_is_locked(from, profile.kind))
+                .then_some(Locked { profile: profile.clone(), pin: data.has_pin });
+            let click = bind!(ctx, busy, error, locked, secret, |_| match lock.clone() {
+                Some(l) => {
+                    error.set(None);
+                    secret.set(String::new());
+                    locked.set(Some(l));
+                }
+                None => choose(&ctx, profile.clone(), Unlock::None, busy.clone(), error.clone()),
+            });
             dom! {
                 <button class="flex flex-col items-center gap-3 p-6 rounded-lg border border-white/10 hover:border-brand hover:bg-white/5 disabled:opacity-50" on_click={click} disabled={flag(busy.to_computed())}>
                     {picture}
@@ -99,6 +134,40 @@ pub fn render(ctx: &Ctx) -> DomNode {
             }
         }),
     );
+    let unlock_view = locked.render_value(bind!(ctx, busy, error, locked, secret, |l: Option<Locked>| {
+        let Some(l) = l else {
+            return dom! { <span /> };
+        };
+        let t = |m: Msg| ctx.prefs.text(m);
+        let (label, kind, mode, complete) = if l.pin {
+            (Msg::ProfilePinAsk, "password", "numeric", "off")
+        } else {
+            (Msg::ProfilePasswordAsk, "password", "text", "current-password")
+        };
+        let submit = bind!(ctx, busy, error, secret, l, || {
+            let value = vertigo::transaction(|c| secret.get(c));
+            if value.is_empty() {
+                return;
+            }
+            let unlock = if l.pin { Unlock::Pin(value) } else { Unlock::Password(value) };
+            choose(&ctx, l.profile.clone(), unlock, busy.clone(), error.clone());
+        });
+        let cancel = bind!(locked, |_| locked.set(None));
+        dom! {
+            <form id="profile-unlock" class="mx-auto max-w-sm space-y-3 text-left" on_submit={submit}>
+                <label class="block space-y-1">
+                    <span class="text-sm text-[var(--text-secondary)]">{t(label)}{format!(" ({})", l.profile.name)}</span>
+                    <input id="profile-unlock-secret" name="profile-unlock-secret" type={kind} inputmode={mode} autocomplete={complete}
+                        class="w-full rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-white"
+                        value={secret.clone()} on_input={bind!(secret, |v: String| secret.set(v))} />
+                </label>
+                <div class="flex gap-2">
+                    <button type="submit" class="px-4 py-2 rounded-lg bg-brand text-black font-semibold disabled:opacity-50" disabled={flag(busy.to_computed())}>{t(Msg::ProfileUnlock)}</button>
+                    <button type="button" class="px-4 py-2 rounded-lg border border-white/10" on_click={cancel}>{t(Msg::Cancel)}</button>
+                </div>
+            </form>
+        }
+    }));
     let error_view = error.render_value(|message| match message {
         Some(message) => dom! { <p role="alert" class="text-danger-light py-4">{message}</p> },
         None => dom! { <span /> },
@@ -109,6 +178,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
             <div class="w-full max-w-3xl space-y-8 text-center">
                 <h1 class="text-4xl font-bold">{ctx.prefs.text(Msg::WhoIsListening)}</h1>
                 {tiles}
+                {unlock_view}
                 {error_view}
                 <button class="text-sm text-[var(--text-muted)] hover:text-white" on_click={sign_out}>{ctx.prefs.text(Msg::SignOut)}</button>
             </div>

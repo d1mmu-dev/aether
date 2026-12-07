@@ -337,15 +337,15 @@ async fn write_body(
     if written == 0 {
         return Err(CacheError::Empty);
     }
-    if let Some(expected) = expected {
-        if expected > 0 {
-            let variance = (written as f64 - expected as f64).abs() / expected as f64;
-            if variance > SIZE_TOLERANCE {
-                return Err(CacheError::Incomplete {
-                    got: written,
-                    expected,
-                });
-            }
+    if let Some(expected) = expected
+        && expected > 0
+    {
+        let variance = (written as f64 - expected as f64).abs() / expected as f64;
+        if variance > SIZE_TOLERANCE {
+            return Err(CacheError::Incomplete {
+                got: written,
+                expected,
+            });
         }
     }
     Ok(written)
@@ -388,10 +388,10 @@ async fn list_audio_files(dir: &Path) -> Option<Vec<String>> {
     let mut rd = tokio::fs::read_dir(dir).await.ok()?;
     let mut names = Vec::new();
     while let Ok(Some(entry)) = rd.next_entry().await {
-        if let Some(name) = entry.file_name().to_str() {
-            if name.ends_with(".audio") {
-                names.push(name.to_string());
-            }
+        if let Some(name) = entry.file_name().to_str()
+            && name.ends_with(".audio")
+        {
+            names.push(name.to_string());
         }
     }
     Some(names)

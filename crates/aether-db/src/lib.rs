@@ -11,6 +11,7 @@ pub mod analysis;
 pub mod analysis_claim;
 pub mod api_keys;
 pub mod attention;
+pub mod auth_sessions;
 pub mod autotag;
 pub mod bookmarks;
 pub mod browse;

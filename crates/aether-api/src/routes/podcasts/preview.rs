@@ -7,14 +7,15 @@ use std::time::Duration;
 use aether_api_types::stats::js_iso;
 use aether_net::{Conditional, FeedFetch, Outcome};
 use aether_podcast::catalog::{Priority, oldest_episode};
-use aether_podcast::feed::FeedEpisode;
+use aether_podcast::feed::{FeedEpisode, served_audio_type};
 use aether_podcast::preview::{self, Remembered, Snippet};
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::header::{
-    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE,
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
+    CONTENT_TYPE, RANGE,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
@@ -220,10 +221,12 @@ async fn sample(
     let status = StatusCode::from_u16(res.status).unwrap_or(StatusCode::OK);
     let mut builder = Response::builder()
         .status(status)
+        // The remote host's type is never passed on (see `served_audio_type`).
         .header(
             CONTENT_TYPE,
-            header(res.content_type.as_deref().unwrap_or(&snippet.mime_type)),
+            served_audio_type(res.content_type.as_deref().or(Some(&snippet.mime_type))),
         )
+        .header(CONTENT_SECURITY_POLICY, super::stream::SANDBOX)
         .header(ACCEPT_RANGES, "bytes")
         .header(CACHE_CONTROL, "no-store");
     if let Some(len) = &res.content_length {

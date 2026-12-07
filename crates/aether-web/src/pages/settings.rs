@@ -6,6 +6,7 @@ mod apps;
 mod library;
 mod playback;
 mod profiles;
+mod security;
 mod server;
 pub(crate) mod soulseek;
 mod soulseek_account;
@@ -238,7 +239,7 @@ fn personal(ctx: &Ctx) -> DomNode {
                 .as_ref()
                 .is_some_and(|p| p.is_main && profiles::can_manage(p.kind))
             {
-                two_factor::render(&ctx)
+                dom! { <div>{two_factor::render(&ctx)}{security::pin(&ctx)}</div> }
             } else {
                 dom! { <span /> }
             }
@@ -267,6 +268,7 @@ fn personal(ctx: &Ctx) -> DomNode {
                                 {password_row}
                                 {two_factor_row}
                                 {ai_row}
+                                {security::sign_out_everywhere(ctx)}
                             </div>
                             <div class="border-t border-white/5 mt-8 mb-8"></div>
                         </section>
@@ -473,8 +475,8 @@ fn password_form(ctx: &Ctx) -> DomNode {
                 {
                     Ok(answer) => {
                         // The backend revokes the old tokens; the reply carries the replacement.
-                        ctx.session
-                            .replace_pair(&answer.token, &answer.refresh_token);
+                        // This sign-in goes on (its refresh cookie stays); every other one ended.
+                        ctx.session.sign_in(&answer.token);
                         current.set(String::new());
                         new.set(String::new());
                         confirm.set(String::new());

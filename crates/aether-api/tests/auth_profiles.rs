@@ -315,15 +315,33 @@ fn admin_route_list_is_complete() {
     assert_eq!(handlers, ADMIN_ROUTES.len());
 }
 
+/// Signs `name` in over HTTP (password `password1`): a session-bound token and its refresh token.
+async fn sign_in(server: &TestServer, name: &str) -> (String, String) {
+    let body: Value = server
+        .post("/api/auth/login")
+        .json(&json!({ "username": name, "password": "password1" }))
+        .await
+        .json();
+    (
+        body["token"].as_str().unwrap().to_owned(),
+        body["refreshToken"].as_str().unwrap().to_owned(),
+    )
+}
+
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn refresh_keeps_profile(pool: PgPool) {
     let state = common::state(pool);
     let (user, _) = common::user_with_token(&state, "ana").await;
     let kids = add_profile(&state, &user, "Kids", ProfileKind::Kids).await;
-    let refresh = state
-        .jwt
-        .issue_refresh(user.account(), kids.id, user.token_version);
     let server = TestServer::new(aether_api::router(state)).unwrap();
+    let (token, refresh) = sign_in(&server, "ana").await;
+    // The switch moves the sign-in session to Kids: its refresh token now refreshes as Kids.
+    server
+        .post(&format!("/api/profiles/{}/switch", kids.id))
+        .authorization_bearer(&token)
+        .json(&json!({}))
+        .await
+        .assert_status_ok();
 
     let res = server
         .post("/api/auth/refresh")
@@ -331,12 +349,11 @@ async fn refresh_keeps_profile(pool: PgPool) {
         .await;
     res.assert_status_ok();
     let body: Value = res.json();
-    for key in ["token", "refreshToken"] {
-        let token = body[key].as_str().unwrap();
-        assert_eq!(claims(token)["profileId"], json!(kids.id), "{key}");
-        assert_eq!(claims(token)["userId"], json!(user.id), "{key}");
-    }
-    let res = me(&server, body["token"].as_str().unwrap()).await;
+    let token = body["token"].as_str().unwrap();
+    assert_eq!(claims(token)["profileId"], json!(kids.id));
+    assert_eq!(claims(token)["userId"], json!(user.id));
+    assert!(body["refreshToken"].as_str().is_some_and(|r| r != refresh));
+    let res = me(&server, token).await;
     res.assert_status_ok();
     assert_eq!(res.json::<Value>()["profile"]["id"], json!(kids.id));
 }
@@ -346,34 +363,29 @@ async fn refresh_for_deleted_profile_is_401(pool: PgPool) {
     let state = common::state(pool);
     let (user, _) = common::user_with_token(&state, "ana").await;
     let kids = add_profile(&state, &user, "Kids", ProfileKind::Kids).await;
-    let refresh = state
-        .jwt
-        .issue_refresh(user.account(), kids.id, user.token_version);
+    let server = TestServer::new(aether_api::router(state.clone())).unwrap();
+    let (token, refresh) = sign_in(&server, "ana").await;
+    server
+        .post(&format!("/api/profiles/{}/switch", kids.id))
+        .authorization_bearer(&token)
+        .json(&json!({}))
+        .await
+        .assert_status_ok();
     profiles::delete(&state.pool, user.account(), kids.id)
         .await
         .unwrap()
         .unwrap();
-    let server = TestServer::new(aether_api::router(state.clone())).unwrap();
 
+    // The session acted as the deleted profile: it is gone with it.
     let res = server
         .post("/api/auth/refresh")
         .json(&json!({ "refreshToken": refresh }))
         .await;
     res.assert_status(StatusCode::UNAUTHORIZED);
-    assert_eq!(res.json::<Value>(), json!({ "error": "Profile not found" }));
-
-    // A refresh token naming another account's profile is refused the same way.
-    let (bob, _) = common::user_with_token(&state, "bob").await;
-    let bobs = add_profile(&state, &bob, "Kids", ProfileKind::Kids).await;
-    let forged = state
-        .jwt
-        .issue_refresh(user.account(), bobs.id, user.token_version);
-    let res = server
-        .post("/api/auth/refresh")
-        .json(&json!({ "refreshToken": forged }))
-        .await;
-    res.assert_status(StatusCode::UNAUTHORIZED);
-    assert_eq!(res.json::<Value>(), json!({ "error": "Profile not found" }));
+    assert_eq!(
+        res.json::<Value>(),
+        json!({ "error": "Invalid refresh token" })
+    );
 }
 
 fn make_mp3(dest: &Path) {

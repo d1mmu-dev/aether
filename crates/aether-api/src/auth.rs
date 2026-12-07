@@ -26,6 +26,8 @@ pub struct AuthUser {
     pub role: String,
     /// The account's `token_version` that this session was checked against.
     pub token_version: i32,
+    /// The sign-in session the token names (`None`: a token without one, e.g. a stream token).
+    pub session: Option<uuid::Uuid>,
 }
 
 impl AuthUser {
@@ -109,6 +111,13 @@ pub async fn authenticate(
     if session.token_version != claims.token_version {
         return Ok(None);
     }
+    // A token of a signed-out session dies with it (audit A-2).
+    if let Some(sid) = claims.sid
+        && !aether_db::auth_sessions::is_live(&state.pool, sid, session.account, session.profile)
+            .await?
+    {
+        return Ok(None);
+    }
     debug_assert!(
         session.profile_kind.fits(session.account, session.profile),
         "a session's profile kind contradicts its id"
@@ -120,6 +129,7 @@ pub async fn authenticate(
         username: session.username,
         role: session.role,
         token_version: session.token_version,
+        session: claims.sid,
     }))
 }
 

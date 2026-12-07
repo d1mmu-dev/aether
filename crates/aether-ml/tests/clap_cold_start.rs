@@ -38,8 +38,10 @@ fn simultaneous_first_use_matches_pinned_reference() {
         return;
     }
     let reference: Vec<f32> = include_bytes!("fixtures/soxr-8000.f32le")
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect();
     let mut input: Vec<f32> = (0..257)
         .map(|i| ((i * 37 % 101) as f32 - 50.0) / 64.0)

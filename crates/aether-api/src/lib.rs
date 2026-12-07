@@ -10,6 +10,7 @@ pub mod media;
 pub mod radio;
 pub mod range;
 mod routes;
+pub mod sessions;
 pub mod soulseek;
 pub mod state;
 pub mod update_check;

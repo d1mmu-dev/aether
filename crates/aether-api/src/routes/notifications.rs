@@ -29,16 +29,14 @@ pub fn routes() -> Router<AppState> {
         .route("/notifications/{id}/clear", post(clear_one))
 }
 
-fn announce(state: &AppState, profile: Uuid, data: Value) {
-    state
-        .events
-        .publish(Event::for_profile(ProfileId::new(profile), data));
+fn announce(state: &AppState, profile: ProfileId, data: Value) {
+    state.events.publish(Event::for_profile(profile, data));
 }
 
 /// Stores an alert for one profile and tells its open devices. A failure is logged, never
 /// passed on: an alert must not fail the work it reports.
-pub async fn notify(state: &AppState, profile: Uuid, alert: &New) -> Option<Notification> {
-    match notifications::create(&state.pool, profile, alert).await {
+pub async fn notify(state: &AppState, profile: ProfileId, alert: &New) -> Option<Notification> {
+    match notifications::create(&state.pool, profile.into_uuid(), alert).await {
         Ok(Some(row)) => {
             announce(
                 state,
@@ -153,7 +151,7 @@ async fn record(
     if !valid {
         return Err(ApiError::BadRequest("Invalid request".into()));
     }
-    let profile = user.profile.into_uuid();
+    let profile = user.profile;
     let alert = New {
         kind: body.kind,
         group_key: Some(format!("client:{}", group_key.as_deref().unwrap_or(&title))),
@@ -165,7 +163,9 @@ async fn record(
     let row = notify(&state, profile, &alert)
         .await
         .ok_or_else(|| anyhow::anyhow!("the notification was not stored"))?;
-    for id in notifications::trim_group(&state.pool, profile, "client:", CLIENT_ROWS).await? {
+    for id in
+        notifications::trim_group(&state.pool, profile.into_uuid(), "client:", CLIENT_ROWS).await?
+    {
         announce(
             &state,
             profile,
@@ -184,10 +184,10 @@ async fn read_one(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let profile = user.profile.into_uuid();
+    let profile = user.profile;
     // An unknown or someone else's id changes nothing, as upstream (`updateMany`).
     if let Some(id) = parse(&id) {
-        notifications::mark_read(&state.pool, profile, Some(id)).await?;
+        notifications::mark_read(&state.pool, profile.into_uuid(), Some(id)).await?;
         announce(
             &state,
             profile,
@@ -198,8 +198,8 @@ async fn read_one(
 }
 
 async fn read_all(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>, ApiError> {
-    let profile = user.profile.into_uuid();
-    notifications::mark_read(&state.pool, profile, None).await?;
+    let profile = user.profile;
+    notifications::mark_read(&state.pool, profile.into_uuid(), None).await?;
     announce(&state, profile, json!({ "type": "notification:read" }));
     Ok(Json(json!({ "success": true })))
 }
@@ -209,9 +209,9 @@ async fn clear_one(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let profile = user.profile.into_uuid();
+    let profile = user.profile;
     if let Some(id) = parse(&id) {
-        notifications::clear(&state.pool, profile, Some(id)).await?;
+        notifications::clear(&state.pool, profile.into_uuid(), Some(id)).await?;
         announce(
             &state,
             profile,
@@ -222,8 +222,8 @@ async fn clear_one(
 }
 
 async fn clear_all(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>, ApiError> {
-    let profile = user.profile.into_uuid();
-    notifications::clear(&state.pool, profile, None).await?;
+    let profile = user.profile;
+    notifications::clear(&state.pool, profile.into_uuid(), None).await?;
     announce(&state, profile, json!({ "type": "notification:cleared" }));
     Ok(Json(json!({ "success": true })))
 }

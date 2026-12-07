@@ -182,3 +182,78 @@ async fn a_server_with_a_key_serves_only_hubs_sending_it() {
     let out = ml.infer(&windows(&[2.5]), 1).await.unwrap();
     assert_eq!(out[0][0], 2.5);
 }
+
+/// Holds each window for a while, so requests pile up.
+struct Slow;
+
+impl AudioModel for Slow {
+    fn infer_window(&self, window: &[f32]) -> Result<[f32; CLAP_EMBEDDING_DIM], String> {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Ok([window[0]; CLAP_EMBEDDING_DIM])
+    }
+}
+
+#[tokio::test]
+async fn a_flood_is_refused_at_once_past_the_admission_limit() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    // One slot: four requests admitted (one inferring, three waiting), the rest refused.
+    let app = router(MlServer::new(Arc::new(Slow), info(our_sha()), 1));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::new();
+    let body = remote::encode(&windows(&[1.0]));
+    let calls = (0..8).map(|_| {
+        client
+            .post(format!("{url}/{}", remote::CLAP_AUDIO))
+            .body(body.clone())
+            .send()
+    });
+    let statuses: Vec<u16> = futures::future::join_all(calls)
+        .await
+        .into_iter()
+        .map(|r| r.unwrap().status().as_u16())
+        .collect();
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 200).count(),
+        4,
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 503).count(),
+        4,
+        "{statuses:?}"
+    );
+}
+
+#[tokio::test]
+async fn health_answers_without_the_key() {
+    let url = serve_with(our_sha(), Some("s3cret-key-0123456789")).await;
+    let res = reqwest::get(format!("{url}/health")).await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.text().await.unwrap(), "ok");
+}
+
+#[tokio::test]
+async fn the_hub_refuses_oversized_answers() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let huge = "x".repeat(1 << 20);
+    let app = axum::Router::new().route(
+        &format!("/{}", remote::PING),
+        axum::routing::get(move || {
+            let huge = huge.clone();
+            async move { huge }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let ml = RemoteMl::default();
+    ml.set_urls(vec![url]);
+    ml.check_all().await;
+    let status = &ml.statuses()[0];
+    assert_eq!(status.health, Health::Error);
+    assert!(
+        status.error.as_deref().unwrap().contains("larger than"),
+        "{:?}",
+        status.error
+    );
+}

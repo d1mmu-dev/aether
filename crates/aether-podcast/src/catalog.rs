@@ -607,10 +607,10 @@ impl Catalog {
             .collect();
         let mut ids = Vec::new();
         for name in names {
-            if let Some(&id) = by_name.get(&name.to_lowercase()) {
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
+            if let Some(&id) = by_name.get(&name.to_lowercase())
+                && !ids.contains(&id)
+            {
+                ids.push(id);
             }
         }
         Ok(ids)

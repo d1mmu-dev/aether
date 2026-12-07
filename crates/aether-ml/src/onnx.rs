@@ -497,13 +497,8 @@ fn run_clap_audio(
             "invalid CLAP output shape or non-finite value".into(),
         ));
     }
-    values
-        .chunks_exact(512)
-        .map(|v| {
-            v.try_into()
-                .map_err(|_| OnnxError::Inference("invalid CLAP output length".into()))
-        })
-        .collect()
+    // The shape check above makes the length an exact multiple.
+    Ok(values.as_chunks::<512>().0.to_vec())
 }
 
 /// Maximum prompts accepted per CLAP text inference call, matching the bounded
@@ -694,13 +689,8 @@ fn run_clap_text(
             "invalid CLAP text output shape or non-finite value".into(),
         ));
     }
-    values
-        .chunks_exact(512)
-        .map(|v| {
-            v.try_into()
-                .map_err(|_| OnnxError::Inference("invalid CLAP text output length".into()))
-        })
-        .collect()
+    // The shape check above makes the length an exact multiple.
+    Ok(values.as_chunks::<512>().0.to_vec())
 }
 
 /// Typed MusiCNN core backbone inference over a bounded pool of verified sessions.
@@ -806,14 +796,8 @@ impl MusicnnCoreSession {
                     "invalid MusiCNN core output shape or non-finite value".into(),
                 ));
             }
-            values
-                .chunks_exact(200)
-                .map(|v| {
-                    v.try_into().map_err(|_| {
-                        OnnxError::Inference("invalid MusiCNN core output length".into())
-                    })
-                })
-                .collect()
+            // The shape check above makes the length an exact multiple.
+            Ok(values.as_chunks::<200>().0.to_vec())
         })
     }
 }
@@ -928,14 +912,8 @@ impl MusicnnHeadSession {
                     "invalid MusiCNN head output shape or non-finite value".into(),
                 ));
             }
-            values
-                .chunks_exact(2)
-                .map(|v| {
-                    v.try_into().map_err(|_| {
-                        OnnxError::Inference("invalid MusiCNN head output length".into())
-                    })
-                })
-                .collect()
+            // The shape check above makes the length an exact multiple.
+            Ok(values.as_chunks::<2>().0.to_vec())
         })
     }
 }

@@ -1,7 +1,8 @@
 //! Session storage and the auth guard's decision.
 //!
-//! The token lives in `localStorage` under [`STORAGE_KEY`], a key only aether-web uses (owner decision;
-//! no cookie). The legacy Next.js app uses `auth_token` / `refresh_token`, so the two frontends never
+//! The access token lives in `localStorage` under [`STORAGE_KEY`], a key only aether-web uses. The
+//! refresh token never reaches page script: the server keeps it in an `HttpOnly` cookie (audit A-6,
+//! owner decision 2026-12-04), and [`token_expires_at`] tells when to renew through it. The legacy Next.js app uses `auth_token` / `refresh_token`, so the two frontends never
 //! read or overwrite each other's session during the side-by-side period.
 
 use std::cell::Cell;
@@ -144,8 +145,12 @@ impl Session {
                 && storage.get(&invalidation_key(&parsed.generation)).is_none())
             .then_some(parsed.token)
         });
+        let had_refresh = record
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<StoredSession>(raw).ok())
+            .is_some_and(|r| r._refresh.is_some());
         let session = Self {
-            token: Value::new(token),
+            token: Value::new(token.clone()),
             owned_record: Rc::new(RefCell::new(record.clone())),
             storage,
             switching: Rc::new(Cell::new(false)),
@@ -157,13 +162,17 @@ impl Session {
         if record.is_none()
             && let Some(token) = session.storage.get(LEGACY_TOKEN_KEY)
         {
-            let refresh = session.storage.get(LEGACY_REFRESH_KEY);
-            session.persist(&token, refresh.as_deref());
+            // The legacy refresh token is dropped: refresh tokens live in the cookie now.
+            session.persist(&token, None);
         }
         // Also discard leftovers when the authoritative record already exists, otherwise
         // clearing it could resurrect an older credential pair on the following reload.
         session.storage.remove(LEGACY_TOKEN_KEY);
         session.storage.remove(LEGACY_REFRESH_KEY);
+        // An older record kept a refresh token here: rewrite it without one.
+        if had_refresh && let Some(token) = token {
+            session.persist(&token, None);
+        }
         session
     }
 
@@ -178,6 +187,12 @@ impl Session {
 
     pub fn end_switch(&self) {
         self.switching.set(false);
+    }
+
+    /// Whether this browser holds a session record, valid or not: only then may a refresh cookie
+    /// exist, so a page without one never asks for a renewal.
+    pub fn has_record(&self) -> bool {
+        self.storage.get(STORAGE_KEY).is_some()
     }
 
     pub fn token(&self) -> Computed<Option<String>> {
@@ -231,9 +246,10 @@ impl Session {
         self.token.set(Some(token.to_owned()));
     }
 
-    /// Persist both credentials; the switch caller replaces the document at the returned URL.
-    pub fn replace_pair(&self, token: &str, refresh: &str) -> &'static str {
-        self.persist(token, Some(refresh));
+    /// Persists a new access token (its refresh token stays in the cookie); the switch caller
+    /// replaces the document at the returned URL.
+    pub fn replace(&self, token: &str) -> &'static str {
+        self.persist(token, None);
         "/"
     }
 
@@ -281,6 +297,49 @@ impl Session {
     }
 }
 
+/// When `token` (a JWT) expires, in Unix seconds: the payload's `exp`, read without checking the
+/// signature (the server does that). `None` for anything else.
+pub fn token_expires_at(token: &str) -> Option<i64> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64url(payload)?;
+    serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()?
+        .get("exp")?
+        .as_i64()
+}
+
+fn base64url(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// Renew this long before the access token expires.
+pub const RENEW_BEFORE_SECS: i64 = 6 * 3600;
+
+/// Whether a token expiring at `exp` should be renewed at `now` (both Unix seconds).
+pub fn should_renew(exp: Option<i64>, now: i64) -> bool {
+    exp.is_some_and(|exp| exp - now < RENEW_BEFORE_SECS)
+}
+
 /// The guard: what to actually show for a requested route.
 /// Guarded routes need a session (else `/login`); `/login` and `/setup` with a session go to the library
 /// (`/setup` to `/onboarding`: right after registering, the session exists and setup goes on with its second
@@ -300,15 +359,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_expiry_is_read_from_the_payload() {
+        // {"exp":1700000000} and {"sub":"x"}
+        let with = "h.eyJleHAiOjE3MDAwMDAwMDB9.s";
+        let without = "h.eyJzdWIiOiJ4In0.s";
+        assert_eq!(token_expires_at(with), Some(1_700_000_000));
+        assert_eq!(token_expires_at(without), None);
+        assert_eq!(token_expires_at("nonsense"), None);
+        assert!(should_renew(Some(1_000), 1_000 - RENEW_BEFORE_SECS + 1));
+        assert!(!should_renew(Some(100_000), 0));
+        assert!(!should_renew(None, 0));
+    }
+
+    #[test]
+    fn an_old_record_loses_its_refresh_token() {
+        let storage = Rc::new(MemoryStorage::default());
+        storage.set(
+            STORAGE_KEY,
+            r#"{"token":"t","refresh":"r","generation":"g"}"#,
+        );
+        let session = Session::new(storage.clone());
+        assert_eq!(session.current_token().as_deref(), Some("t"));
+        let raw = storage.get(STORAGE_KEY).unwrap();
+        assert!(!raw.contains("\"r\""), "{raw}");
+    }
+
+    #[test]
     fn switch_replaces_token_and_requests_reload() {
         let storage = Rc::new(MemoryStorage::default());
         let session = Session::new(storage.clone());
         session.sign_in("old");
-        assert_eq!(session.replace_pair("new", "refresh"), "/");
+        assert_eq!(session.replace("new"), "/");
         assert_eq!(session.current_token().as_deref(), Some("new"));
         let record: StoredSession =
             serde_json::from_str(&storage.get(STORAGE_KEY).unwrap()).unwrap();
-        assert_eq!(record._refresh.as_deref(), Some("refresh"));
+        assert_eq!(record._refresh, None);
         session.sign_out();
         assert_eq!(storage.get(STORAGE_KEY), None);
     }
@@ -317,9 +402,9 @@ mod tests {
     fn stale_401_cannot_erase_another_tabs_newer_session() {
         let storage = Rc::new(MemoryStorage::default());
         let kids = Session::new(storage.clone());
-        kids.replace_pair("kids", "kids-refresh");
+        kids.replace("kids");
         let main = Session::new(storage.clone());
-        main.replace_pair("main", "main-refresh");
+        main.replace("main");
         kids.clear(); // Deleted Kids gets 401 after main has switched.
         assert_eq!(kids.current_token(), None);
         assert_eq!(main.current_token().as_deref(), Some("main"));
@@ -361,12 +446,12 @@ mod tests {
         }
         let storage = Rc::new(InterleavedStorage::default());
         let old = Session::new(storage.clone());
-        old.replace_pair("kids", "kids-refresh");
+        old.replace("kids");
         let newer = Session::new(storage.clone());
         let published = Rc::new(Cell::new(false));
         let observed = published.clone();
         *storage.before_mutation.borrow_mut() = Some(Box::new(move || {
-            newer.replace_pair("main", "main-refresh");
+            newer.replace("main");
             observed.set(true);
         }));
         old.clear();
@@ -376,7 +461,7 @@ mod tests {
         let record: StoredSession =
             serde_json::from_str(&storage.get(STORAGE_KEY).expect("B must survive")).unwrap();
         assert_eq!(record.token, "main");
-        assert_eq!(record._refresh.as_deref(), Some("main-refresh"));
+        assert_eq!(record._refresh, None);
         assert_eq!(
             Session::new(storage).current_token().as_deref(),
             Some("main")
@@ -404,9 +489,9 @@ mod tests {
         }
         let storage = Rc::new(ObservedStorage::default());
         let session = Session::new(storage.clone());
-        session.replace_pair("kids", "kids-refresh");
+        session.replace("kids");
         storage.writes.borrow_mut().clear();
-        session.replace_pair("main", "main-refresh");
+        session.replace("main");
         let writes = storage.writes.borrow();
         assert_eq!(
             writes.len(),
@@ -415,7 +500,10 @@ mod tests {
         );
         let record: serde_json::Value = serde_json::from_str(&writes[0].1).unwrap();
         assert_eq!(record["token"], "main");
-        assert_eq!(record["refresh"], "main-refresh");
+        assert!(
+            record["refresh"].is_null(),
+            "refresh tokens stay in the cookie"
+        );
         assert!(record["generation"].as_str().is_some_and(|s| !s.is_empty()));
     }
 
@@ -423,9 +511,9 @@ mod tests {
     fn identical_tokens_in_a_new_generation_are_not_owned_by_the_old_tab() {
         let storage = Rc::new(MemoryStorage::default());
         let old = Session::new(storage.clone());
-        old.replace_pair("same-access", "same-refresh");
+        old.replace("same-access");
         let newer = Session::new(storage.clone());
-        newer.replace_pair("same-access", "same-refresh");
+        newer.replace("same-access");
         let record = storage.get(STORAGE_KEY);
         old.clear();
         old.clear(); // Repeated callbacks from the invalidated tab are harmless too.
@@ -445,7 +533,7 @@ mod tests {
         assert_eq!(session.current_token().as_deref(), Some("legacy"));
         let record: StoredSession =
             serde_json::from_str(&storage.get(STORAGE_KEY).unwrap()).unwrap();
-        assert_eq!(record._refresh.as_deref(), Some("legacy-refresh"));
+        assert_eq!(record._refresh, None);
         assert_eq!(storage.get(LEGACY_TOKEN_KEY), None);
         assert_eq!(storage.get(LEGACY_REFRESH_KEY), None);
         session.clear();
@@ -456,7 +544,7 @@ mod tests {
     fn authoritative_record_ignores_stale_legacy_pair_and_token_only_write_drops_refresh() {
         let storage = Rc::new(MemoryStorage::default());
         let session = Session::new(storage.clone());
-        session.replace_pair("new", "new-refresh");
+        session.replace("new");
         storage.set(LEGACY_TOKEN_KEY, "stale");
         storage.set(LEGACY_REFRESH_KEY, "stale-refresh");
         let loaded = Session::new(storage.clone());

@@ -7,10 +7,10 @@ fn check_reference(samples: &[f32], reference: &[u8]) {
     for (i, (actual, bytes)) in output
         .iter()
         .flatten()
-        .zip(reference.chunks_exact(4))
+        .zip(reference.as_chunks::<4>().0.iter())
         .enumerate()
     {
-        let expected = f32::from_le_bytes(bytes.try_into().unwrap());
+        let expected = f32::from_le_bytes(*bytes);
         assert!(
             (actual - expected).abs() < 0.002,
             "index {i}: {actual} != {expected}"

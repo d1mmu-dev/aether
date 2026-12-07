@@ -260,10 +260,10 @@ fn compute_and_publish(
                 }));
             }
         };
-        if let Ok(comp) = runtime.compute(&audio.mono_16k) {
-            if let musicnn::MusicnnAnalysisResult::Aggregate(a) = musicnn::aggregate(&comp) {
-                musicnn_agg = Some(a);
-            }
+        if let Ok(comp) = runtime.compute(&audio.mono_16k)
+            && let musicnn::MusicnnAnalysisResult::Aggregate(a) = musicnn::aggregate(&comp)
+        {
+            musicnn_agg = Some(a);
         }
         if let Some(ref agg) = musicnn_agg {
             inputs.musicnn = Some((PIPELINE_VERSION, agg));

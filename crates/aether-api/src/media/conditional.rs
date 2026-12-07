@@ -37,10 +37,10 @@ fn secs(t: SystemTime) -> u64 {
 /// `If-None-Match` is compared strongly (a `W/` prefix never matches). `If-Range` keeps the range
 /// only when it names this ETag or this `Last-Modified` second.
 pub fn evaluate(headers: &HeaderMap, etag: &str, last_modified: SystemTime) -> Conditional {
-    if let Some(v) = headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok()) {
-        if v.split(',').map(str::trim).any(|c| c == "*" || c == etag) {
-            return Conditional::NotModified;
-        }
+    if let Some(v) = headers.get(IF_NONE_MATCH).and_then(|v| v.to_str().ok())
+        && v.split(',').map(str::trim).any(|c| c == "*" || c == etag)
+    {
+        return Conditional::NotModified;
     }
     if let Some(v) = headers.get(IF_RANGE).and_then(|v| v.to_str().ok()) {
         let v = v.trim();

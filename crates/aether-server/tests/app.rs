@@ -98,6 +98,15 @@ async fn security_headers_on_every_response(pool: PgPool) {
                 .unwrap()
                 .contains("frame-ancestors 'none'")
         );
+        // Audit F-3: injected inline script never runs.
+        let csp = res.header("content-security-policy");
+        let csp = csp.to_str().unwrap();
+        let script = csp
+            .split(';')
+            .find(|d| d.trim().starts_with("script-src"))
+            .unwrap();
+        assert!(!script.contains("unsafe-inline"), "{script}");
+        assert!(!csp.contains("ws:"), "{csp}");
         // aether-web's embedded Montserrat is a data: URI; `font-src 'self'` alone silently drops it.
         assert!(
             res.header("content-security-policy")

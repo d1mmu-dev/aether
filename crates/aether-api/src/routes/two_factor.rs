@@ -168,6 +168,9 @@ async fn setup(State(state): State<AppState>, auth: AuthUser) -> Result<Json<Val
 struct CodeBody {
     #[serde(default)]
     token: String,
+    /// The account password: a stolen session alone cannot turn 2FA on (audit A-3).
+    #[serde(default)]
+    password: String,
 }
 
 /// Counts a code attempt for `user` from `ip` in the sign-in limiter, so codes cannot be guessed
@@ -198,6 +201,23 @@ async fn enable(
         return Err(ApiError::BadRequest(ALREADY_ENABLED.into()));
     }
     let attempt = limit(&state, ip, user)?;
+    if body.password.is_empty() {
+        return Err(ApiError::BadRequest("Password is required".into()));
+    }
+    let account = users::find_by_id(&state.pool, user)
+        .await?
+        .ok_or(ApiError::NotFound("User not found"))?;
+    let permit = state.password_permit().await?;
+    let password = body.password.clone();
+    let right = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        aether_core::auth::verify_password(&password, &account.password_hash)
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
+    if !right {
+        return Err(ApiError::BadRequest("Invalid password".into()));
+    }
     let pending = two_factor::pending(&state.pool, user)
         .await?
         .filter(|p| (OffsetDateTime::now_utc() - p.made_at).whole_seconds() <= PENDING_SECS);
@@ -235,9 +255,34 @@ async fn enable(
     }
     attempt.success();
     tracing::info!(%user, "2FA turned on");
+    // Sign-ins made without the second factor end; this one goes on with a new token.
+    aether_db::auth_sessions::delete_account(&state.pool, auth.account, auth.session).await?;
+    let version = users::bump_token_version(&state.pool, user).await?;
+    if let Some(sid) = auth.session {
+        aether_db::auth_sessions::set_version(&state.pool, sid, version).await?;
+    }
+    revoke_sessions(&state, auth.account);
+    let token = match auth.session {
+        Some(sid) => state.jwt.issue_session_access(
+            auth.account,
+            auth.profile,
+            &auth.username,
+            &auth.role,
+            version,
+            sid,
+        ),
+        None => state.jwt.issue_access(
+            auth.account,
+            auth.profile,
+            &auth.username,
+            &auth.role,
+            version,
+        ),
+    };
     Ok(Json(json!({
         "message": "2FA enabled successfully",
         "recoveryCodes": codes,
+        "token": token,
     })))
 }
 
@@ -340,6 +385,12 @@ async fn reset(
     if !two_factor::reset(&state.pool, id).await? {
         return Err(ApiError::NotFound("User not found"));
     }
+    aether_db::auth_sessions::delete_account(
+        &state.pool,
+        aether_core::profile::AccountId::new(id),
+        None,
+    )
+    .await?;
     revoke_sessions(&state, aether_core::profile::AccountId::new(id));
     tracing::info!(admin = %admin.0.account.into_uuid(), user = %id, "2FA reset by an admin");
     Ok(Json(json!({ "message": "2FA turned off" })))

@@ -12,8 +12,13 @@ use uuid::Uuid;
 
 use crate::profile::{AccountId, ProfileId};
 
+/// An access token naming a sign-in session (`sid`) also dies with it: every request checks the
+/// session, so sign-out is immediate whatever is left of this (audit A-2).
 pub const ACCESS_TTL_SECS: i64 = 24 * 3600;
+/// A sign-in session lives this long after its last refresh.
 pub const REFRESH_TTL_SECS: i64 = 30 * 24 * 3600;
+/// How long a just-replaced refresh token still counts (tabs refreshing at once).
+pub const REFRESH_GRACE_SECS: i64 = 60;
 /// Media URLs carry a stream token; a client renews it once less than half is left, so a URL it
 /// hands to `<audio>` stays valid for at least 3 h of seeking.
 pub const STREAM_TTL_SECS: i64 = 6 * 3600;
@@ -59,6 +64,9 @@ pub struct Claims {
     pub token_version: i32,
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
     pub token_type: Option<String>,
+    /// The sign-in session (audit A-2): an access token naming one dies with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sid: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
     pub iat: i64,
@@ -134,6 +142,7 @@ impl JwtKeys {
                 role: Some(role.to_string()),
                 token_version,
                 token_type: None,
+                sid: None,
                 scope: None,
                 iat: 0,
                 exp: 0,
@@ -156,6 +165,7 @@ impl JwtKeys {
                 role: None,
                 token_version,
                 token_type: Some("refresh".into()),
+                sid: None,
                 scope: None,
                 iat: 0,
                 exp: 0,
@@ -178,12 +188,30 @@ impl JwtKeys {
                 role: None,
                 token_version,
                 token_type: None,
+                sid: None,
                 scope: Some("stream".into()),
                 iat: 0,
                 exp: 0,
             },
             STREAM_TTL_SECS,
         )
+    }
+
+    /// An access token of sign-in session `sid`.
+    pub fn issue_session_access(
+        &self,
+        account: AccountId,
+        profile: ProfileId,
+        username: &str,
+        role: &str,
+        token_version: i32,
+        sid: Uuid,
+    ) -> String {
+        let mut claims = self
+            .decode(&self.issue_access(account, profile, username, role, token_version))
+            .expect("a token just signed decodes");
+        claims.sid = Some(sid);
+        self.sign(claims, ACCESS_TTL_SECS)
     }
 
     pub fn decode(&self, token: &str) -> Result<Claims, InvalidToken> {
@@ -202,6 +230,23 @@ impl JwtKeys {
         encode(&Header::new(Algorithm::HS256), &claims, &self.encoding)
             .expect("HS256 signing cannot fail")
     }
+}
+
+/// A new opaque refresh token and the SHA-256 the server keeps of it.
+pub fn new_refresh_token() -> (String, [u8; 32]) {
+    use argon2::password_hash::rand_core::RngCore;
+    use base64::Engine;
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let hash = refresh_hash(&token);
+    (token, hash)
+}
+
+/// The stored form of a refresh token.
+pub fn refresh_hash(token: &str) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(token.as_bytes()).into()
 }
 
 /// The `profileId` claim for `profile`: none for the account's main profile.
@@ -341,6 +386,7 @@ mod tests {
                 role: None,
                 token_version: 0,
                 token_type: None,
+                sid: None,
                 scope: None,
                 iat: 0,
                 exp: 0,
@@ -360,6 +406,7 @@ mod tests {
             role: None,
             token_version: 0,
             token_type: token_type.map(Into::into),
+            sid: None,
             scope: scope.map(Into::into),
             iat: 0,
             exp: 0,
@@ -383,5 +430,29 @@ mod tests {
     #[test]
     fn garbage_is_rejected() {
         assert_eq!(JwtKeys::new("s").decode("not.a.jwt"), Err(InvalidToken));
+    }
+
+    #[test]
+    fn session_access_tokens_name_their_session() {
+        let keys = JwtKeys::new("secret");
+        let account = AccountId::new(Uuid::now_v7());
+        let sid = Uuid::now_v7();
+        let token =
+            keys.issue_session_access(account, ProfileId::main_of(account), "ana", "user", 2, sid);
+        let claims = keys.decode(&token).unwrap();
+        assert_eq!(claims.sid, Some(sid));
+        assert_eq!(claims.kind(), Some(TokenKind::Access));
+        assert_eq!(claims.token_version, 2);
+        assert_eq!(claims.exp - claims.iat, ACCESS_TTL_SECS);
+    }
+
+    #[test]
+    fn refresh_tokens_are_random_and_stored_hashed() {
+        let (a, hash_a) = new_refresh_token();
+        let (b, _) = new_refresh_token();
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 43);
+        assert_eq!(refresh_hash(&a), hash_a);
+        assert_ne!(&hash_a[..], a.as_bytes());
     }
 }

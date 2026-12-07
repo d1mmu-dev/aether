@@ -8,6 +8,7 @@
 //! only; text is kept as written (not trimmed).
 
 use quick_xml::Reader;
+use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time, UtcOffset};
 
@@ -145,7 +146,7 @@ fn start(e: &BytesStart<'_>, total_attrs: &mut usize) -> Result<El, FeedError> {
         *total_attrs += 1;
         let key = String::from_utf8_lossy(attr.key.as_ref()).into_owned();
         let value = attr
-            .unescape_value()
+            .normalized_value(XmlVersion::Implicit1_0)
             .map_err(|e| not_a_feed(e.to_string()))?
             .into_owned();
         attrs.push((key, value));
@@ -213,12 +214,21 @@ fn tree(xml: &str) -> Result<El, FeedError> {
                 close(el, &mut stack, &mut root)?;
             }
             Event::Text(t) => {
-                let text = t.unescape().map_err(|e| not_a_feed(e.to_string()))?;
+                let text = t
+                    .xml_content(XmlVersion::Implicit1_0)
+                    .map_err(|e| not_a_feed(e.to_string()))?;
                 match stack.last_mut() {
                     Some(el) => el.text.push_str(&text),
                     None if text.trim().is_empty() => {}
                     None => return Err(not_a_feed("text outside the root element")),
                 }
+            }
+            // `&amp;`, `&#233;`: quick-xml reports entity references apart from the text.
+            Event::GeneralRef(r) => {
+                let el = stack
+                    .last_mut()
+                    .ok_or_else(|| not_a_feed("text outside the root element"))?;
+                el.text.push_str(&entity(&r)?);
             }
             Event::CData(c) => {
                 let bytes = c.into_inner();
@@ -381,6 +391,43 @@ fn apple_id(s: &str) -> Option<String> {
         rest = after;
     }
     None
+}
+
+/// The text of a character reference or one of XML's five predefined entities; any other
+/// entity (a feed has no DTD that could define it) is an error, as before quick-xml 0.38.
+fn entity(r: &quick_xml::events::BytesRef<'_>) -> Result<String, FeedError> {
+    if let Some(c) = r
+        .resolve_char_ref()
+        .map_err(|e| not_a_feed(e.to_string()))?
+    {
+        return Ok(c.to_string());
+    }
+    let name = r.decode().map_err(|e| not_a_feed(e.to_string()))?;
+    quick_xml::escape::resolve_predefined_entity(&name)
+        .map(str::to_owned)
+        .ok_or_else(|| not_a_feed(format!("unknown entity &{name};")))
+}
+
+/// The `Content-Type` Aether serves an episode with. A feed's enclosure type (or a remote
+/// host's) is never passed on: `text/html;mpeg` passes [`is_audio`], and served from the Aether
+/// origin it would run the feed author's script there. Known audio types are kept, anything else
+/// becomes the closest audio type, so a player still plays it and a browser never renders it.
+pub fn served_audio_type(mime: Option<&str>) -> &'static str {
+    let essence = mime
+        .and_then(|m| m.split(';').next())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    match essence.as_str() {
+        "audio/mpeg" | "audio/mp3" | "audio/mpeg3" | "audio/x-mpeg" | "audio/x-mp3" => "audio/mpeg",
+        "audio/mp4" | "audio/m4a" | "audio/x-m4a" | "audio/aac" | "audio/aacp" => "audio/mp4",
+        "audio/ogg" | "audio/opus" => "audio/ogg",
+        "audio/flac" | "audio/x-flac" => "audio/flac",
+        "audio/wav" | "audio/x-wav" | "audio/wave" => "audio/wav",
+        "audio/webm" => "audio/webm",
+        e if e.contains("m4a") || e.contains("mp4") || e.contains("aac") => "audio/mp4",
+        _ => "audio/mpeg",
+    }
 }
 
 fn is_audio(mime: Option<&str>) -> bool {
@@ -719,6 +766,32 @@ fn parse_date(s: &str) -> Option<OffsetDateTime> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn served_audio_types_are_audio_only() {
+        assert_eq!(served_audio_type(Some("audio/mpeg")), "audio/mpeg");
+        assert_eq!(
+            served_audio_type(Some("Audio/X-M4A; codecs=aac")),
+            "audio/mp4"
+        );
+        assert_eq!(served_audio_type(Some("audio/ogg")), "audio/ogg");
+        for hostile in [
+            "text/html;mpeg",
+            "text/html; charset=mp3",
+            "image/svg+xml;mpeg",
+            "application/xhtml+xml",
+            "text/html",
+            "",
+        ] {
+            assert!(
+                served_audio_type(Some(hostile)).starts_with("audio/"),
+                "{hostile}"
+            );
+        }
+        assert_eq!(served_audio_type(Some("text/html;m4a")), "audio/mp4");
+        assert_eq!(served_audio_type(None), "audio/mpeg");
+    }
+
     use super::*;
 
     #[test]
