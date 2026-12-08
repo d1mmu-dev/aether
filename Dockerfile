@@ -31,14 +31,20 @@ RUN sh /src/scripts/build-soxr.sh /opt/aether/soxr
 
 # Toolchain for `vertigo build`: vertigo-cli (same version as the `vertigo` crate, =0.14.5 in
 # crates/aether-web/Cargo.toml) and wasm-opt from a binaryen release (bookworm's apt binaryen is too old).
+# wasm-opt rewrites the shipped WASM, so its tarball is pinned by SHA-256 (audit E-4).
 FROM rust:1-bookworm AS web-toolchain
-ARG BINARYEN_VERSION=133
 RUN rustup target add wasm32-unknown-unknown \
  && cargo install vertigo-cli --version 0.14.5 --locked \
- && case "$(uname -m)" in x86_64) arch=x86_64 ;; aarch64) arch=aarch64 ;; *) echo "unsupported arch" >&2; exit 1 ;; esac \
- && curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/binaryen-version_${BINARYEN_VERSION}-${arch}-linux.tar.gz" \
-    | tar xz -C /opt \
- && ln -s "/opt/binaryen-version_${BINARYEN_VERSION}/bin/wasm-opt" /usr/local/bin/wasm-opt \
+ && case "$(uname -m)" in \
+      x86_64) arch=x86_64 sha=2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489 ;; \
+      aarch64) arch=aarch64 sha=89c07ea56faf38d0fbecf36ca8ec0721756716185f265b568e133d427f299bf8 ;; \
+      *) echo "unsupported arch" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/binaryen.tar.gz "https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-${arch}-linux.tar.gz" \
+ && echo "${sha}  /tmp/binaryen.tar.gz" | sha256sum -c - \
+ && tar xzf /tmp/binaryen.tar.gz -C /opt \
+ && rm /tmp/binaryen.tar.gz \
+ && ln -s /opt/binaryen-version_133/bin/wasm-opt /usr/local/bin/wasm-opt \
  && wasm-opt --version
 
 # aether-web build. The output directory is the SAME path at build time and at run time: vertigo serves the
