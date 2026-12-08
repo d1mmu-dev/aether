@@ -341,11 +341,9 @@ fn matching_identity_is_one_constant_with_safe_literals() {
     assert!(safe(MATCHING_SOUND.model_id) && safe(MATCHING_SOUND.pipeline_version));
     assert_eq!(MATCHING_SOUND.model_sha256.len(), 32);
     assert!(ELIGIBLE.contains(MATCHING_SOUND.model_id));
-    assert!(
-        ELIGIBLE.contains("t.missing_since IS NULL")
-            && ELIGIBLE.contains("vector_dims(te.embedding) = 512")
-            && ELIGIBLE.contains("vector_norm(te.embedding) > 0")
-    );
+    // Dimensions and a non-zero norm are the column's type and CHECK (0024), not per-row work.
+    assert!(ELIGIBLE.contains("t.missing_since IS NULL"));
+    assert!(!ELIGIBLE.contains("vector_norm"));
 }
 
 #[test]

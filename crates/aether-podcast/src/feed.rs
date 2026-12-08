@@ -788,7 +788,8 @@ mod tests {
                 "{hostile}"
             );
         }
-        assert_eq!(served_audio_type(Some("text/html;m4a")), "audio/mp4");
+        // Parameters never pick the type: a non-audio essence serves the default.
+        assert_eq!(served_audio_type(Some("text/html;m4a")), "audio/mpeg");
         assert_eq!(served_audio_type(None), "audio/mpeg");
     }
 

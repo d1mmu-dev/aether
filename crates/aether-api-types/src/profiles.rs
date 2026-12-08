@@ -51,8 +51,8 @@ pub struct ProfilesResponse {
     pub current: Uuid,
     pub max: u32,
     /// Whether the account has a profile PIN: a locked switch ([`switch_is_locked`]) then asks
-    /// for it, else for the account password.
-    #[serde(default)]
+    /// for it, else for the account password. Sent only when set, so the list keeps its shape.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_pin: bool,
 }
 

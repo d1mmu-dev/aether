@@ -188,6 +188,8 @@ async fn upgrade_from_0066_keeps_rows_and_serves_existing_profiles(pool: PgPool)
         let user = user.as_object_mut().unwrap();
         assert_eq!(user.remove("username_key"), Some(Value::Null));
         assert_eq!(user.remove("two_factor_last_step"), Some(Value::from(0)));
+        // 0076 adds the profile PIN (audit A-1).
+        assert_eq!(user.remove("profile_pin_hash"), Some(Value::Null));
         for column in ["secret", "recovery", "pending", "pending_at"] {
             assert_eq!(
                 user.remove(&format!("two_factor_{column}")),
