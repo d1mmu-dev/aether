@@ -38,6 +38,37 @@ The bundled Postgres gets a random password on first start (`/data/postgres-pass
 root only) and aether connects as an unprivileged `aether` role. Put your
 music in `./music` or set `MUSIC_DIR` to its location (mounted read-write at `/music`; embeddings keep a private snapshot directory `/music/.aether-snapshots` on the same mount, see [docs/m4-input-snapshots.md](docs/m4-input-snapshots.md)); the `.aether-snapshots` directory is visible in the library on the host. A read-only library cannot hold the snapshots: either disable embeddings (`DISABLE_CLAP=true`) or use a separate read-write mount with reflink support (Btrfs, XFS `reflink=1`) for the library and the snapshot directory.
 
+### Backups and upgrades
+
+Back up the database before every upgrade: a new image runs its migrations on start, and there
+is no downgrade. With the bundled Postgres (run in the directory of your compose file):
+
+```bash
+# backup (the server can keep running)
+docker compose exec -T aether gosu postgres pg_dump -Fc aether > aether.dump
+
+# upgrade
+git pull && docker compose up -d --build
+
+# restore (stops aether, loads the dump into /data/postgres, starts aether again)
+docker compose stop aether
+docker compose run --rm --no-deps -T --entrypoint bash aether -c 'gosu postgres pg_ctl -D /data/postgres -w start >/dev/null && gosu postgres pg_restore --clean --if-exists -d aether; rc=$?; gosu postgres pg_ctl -D /data/postgres -w stop >/dev/null; exit $rc' < aether.dump
+docker compose start aether
+```
+
+The dump holds accounts, playlists, plays and analysis results; the music, the cover cache and the
+models stay where they are. Saved secrets (API keys, 2FA) are encrypted with the key in
+`/data/secrets.json`: keep the `aether_data` volume, or a copy of that file, with the dump.
+
+### Exposing it
+
+Compose publishes port 3030 on every interface over plain HTTP. On anything but a trusted LAN put
+it behind a TLS reverse proxy (Caddy, nginx, Traefik) and publish only on loopback:
+`ports: ["127.0.0.1:3030:3030"]`. Behind HTTPS the sign-in cookie gets `Secure` when the proxy
+sends `X-Forwarded-Proto: https`. The sign-in limiter counts attempts per client address and does
+not read `X-Forwarded-For` (anyone can forge it), so behind a proxy every client shares the proxy's
+address: rate-limit `/api/auth/login` and `/rest` in the proxy as well.
+
 ## Library
 
 The library is whatever is under `MUSIC_PATH` (`/music` in the image). Tags are read from the

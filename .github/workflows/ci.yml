@@ -1,6 +1,13 @@
 name: ci
 on: [push, pull_request]
 jobs:
+  # Audit 1.0 E-6: known vulnerabilities in the locked dependencies (accepted ones: .cargo/audit.toml).
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --deny warnings --ignore RUSTSEC-2026-0543 --ignore RUSTSEC-2024-0436
   rust:
     runs-on: ubuntu-latest
     services:
