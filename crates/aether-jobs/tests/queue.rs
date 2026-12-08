@@ -850,3 +850,46 @@ async fn enqueue_unless_pending_with_key_refuses_a_payload_without_a_text_key(po
         .unwrap();
     assert_eq!(jobs, 0);
 }
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn prune_finished_drops_only_old_done_and_failed_jobs(pool: PgPool) {
+    let live = queue::enqueue(&pool, "live", json!({}), 1).await.unwrap();
+    queue::enqueue(&pool, "q", json!({}), 1).await.unwrap();
+    queue::enqueue(&pool, "q", json!({}), 1).await.unwrap();
+    let claimed = queue::claim(&pool, "q", 2, LEASE).await.unwrap();
+    assert_eq!(claimed.len(), 2);
+    assert!(queue::complete(&pool, &claimed[0]).await.unwrap());
+    assert!(
+        queue::fail_permanent(&pool, &claimed[1], "x")
+            .await
+            .unwrap()
+    );
+    let (old, recent) = (claimed[0].id, claimed[1].id);
+    sqlx::query("UPDATE jobs SET finished_at = now() - interval '8 days' WHERE id = $1")
+        .bind(old)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        queue::prune_finished(&pool, queue::FINISHED_KEEP)
+            .await
+            .unwrap(),
+        1
+    );
+    let exists = |id| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM jobs WHERE id = $1)")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert!(!exists(old).await, "a week-old finished job is pruned");
+    assert!(
+        exists(recent).await,
+        "a recent failure stays for inspection"
+    );
+    assert!(exists(live).await, "a queued job is never pruned");
+}

@@ -167,6 +167,9 @@ pub fn spawn_worker(
             if let Err(error) = queue::reap(&pool).await {
                 warn!(%error, "reaping expired jobs failed");
             }
+            if let Err(error) = queue::prune_finished(&pool, queue::FINISHED_KEEP).await {
+                warn!(%error, "pruning finished jobs failed");
+            }
 
             let free = permits.available_permits();
             if free > 0 {
