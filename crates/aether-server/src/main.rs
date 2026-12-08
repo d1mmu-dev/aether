@@ -71,13 +71,12 @@ async fn main() -> anyhow::Result<()> {
         config.session_secret.clone(),
         config.settings_encryption_key.clone(),
     )?;
+    aether_db::migrate(&config.database_url)
+        .await
+        .context("running migrations")?;
     let pool = aether_db::connect(&config.database_url)
         .await
         .context("connecting to Postgres")?;
-    aether_db::MIGRATOR
-        .run(&pool)
-        .await
-        .context("running migrations")?;
     aether_db::users::backfill_username_keys(&pool)
         .await
         .context("filling username keys")?;
