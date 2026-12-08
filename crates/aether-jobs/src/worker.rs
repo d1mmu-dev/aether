@@ -60,12 +60,24 @@ pub type ListenConnect =
 fn default_listen_connect() -> ListenConnect {
     Arc::new(|pool| {
         Box::pin(async move {
-            let mut listener = PgListener::connect_with(&pool).await?;
+            // A pool of its own (audit D-3): `connect_with(&pool)` would hold one of the
+            // application pool's connections for the worker's lifetime. This one only
+            // reconnects a lost LISTEN; it has no timeouts, as `PgListener::connect` does.
+            let own = sqlx::postgres::PgPoolOptions::new()
+                .max_connections(1)
+                .max_lifetime(None)
+                .idle_timeout(None)
+                .connect_with((*pool.connect_options()).clone())
+                .await?;
+            let mut listener = PgListener::connect_with(&own).await?;
             listener.listen(NOTIFY_CHANNEL).await?;
             Ok(listener)
         })
     })
 }
+
+/// How often a worker deletes old finished jobs ([`queue::prune_finished`]).
+const PRUNE_EVERY: Duration = Duration::from_secs(600);
 
 #[derive(Clone)]
 pub struct WorkerConfig {
@@ -157,6 +169,7 @@ pub fn spawn_worker(
     tokio::spawn(async move {
         let mut listener = listen(&pool, &config).await;
         let mut last_listen_attempt = tokio::time::Instant::now();
+        let mut next_prune = tokio::time::Instant::now();
         let permits = Arc::new(Semaphore::new(config.concurrency));
         let mut running = JoinSet::new();
 
@@ -167,8 +180,11 @@ pub fn spawn_worker(
             if let Err(error) = queue::reap(&pool).await {
                 warn!(%error, "reaping expired jobs failed");
             }
-            if let Err(error) = queue::prune_finished(&pool, queue::FINISHED_KEEP).await {
-                warn!(%error, "pruning finished jobs failed");
+            if tokio::time::Instant::now() >= next_prune {
+                next_prune = tokio::time::Instant::now() + PRUNE_EVERY;
+                if let Err(error) = queue::prune_finished(&pool, queue::FINISHED_KEEP).await {
+                    warn!(%error, "pruning finished jobs failed");
+                }
             }
 
             let free = permits.available_permits();

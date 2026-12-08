@@ -67,6 +67,45 @@ async fn runs_a_job_and_marks_it_done(pool: PgPool) {
         .unwrap();
 }
 
+/// Audit D-3: the LISTEN connection is not taken from the application pool, so six workers
+/// do not hold six of its connections. On a one-connection pool the worker must still claim.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn the_listener_takes_no_connection_from_the_pool(pool: PgPool) {
+    let small = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(1))
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let shutdown = CancellationToken::new();
+    let worker = spawn_worker(
+        small.clone(),
+        fast("scan", 1),
+        handler(move |job| {
+            let tx = tx.clone();
+            async move {
+                tx.send(job.id).unwrap();
+                Ok(())
+            }
+        }),
+        shutdown.clone(),
+    );
+    // Let the worker subscribe first, then enqueue from outside its pool.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let id = queue::enqueue(&pool, "scan", json!({}), 1).await.unwrap();
+    let got = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+        .await
+        .expect("the worker claims on a one-connection pool")
+        .unwrap();
+    assert_eq!(got, id);
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), worker)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn handler_error_is_recorded_and_retried_later(pool: PgPool) {
     let shutdown = CancellationToken::new();
