@@ -13,6 +13,7 @@ fn config(origins: &[&str]) -> Config {
         web_build_dir: None,
         web_ssr_port: aether_core::config::DEFAULT_WEB_SSR_PORT,
         allowed_origins: origins.iter().map(|s| s.to_string()).collect(),
+        trusted_proxies: vec![],
         log_level: "info".into(),
         session_secret: None,
         settings_encryption_key: None,
@@ -150,4 +151,30 @@ async fn cors_allows_any_origin_when_unset(pool: PgPool) {
         res.header("access-control-allow-origin"),
         HeaderValue::from_static("*")
     );
+}
+
+/// Audit A-5: behind a trusted proxy the sign-in limiter blocks the forwarded client, not the
+/// proxy every client shares. (In-process requests have the peer `0.0.0.0`: trust it here.)
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn behind_a_trusted_proxy_the_limiter_blocks_the_forwarded_client(pool: PgPool) {
+    let mut cfg = config(&[]);
+    cfg.trusted_proxies = vec!["0.0.0.0/32".parse().unwrap()];
+    let server = server(pool, &cfg);
+    let attempt = |client: &'static str| {
+        server
+            .post("/api/auth/login")
+            .add_header("x-forwarded-for", client)
+            .json(&serde_json::json!({"username": "ana", "password": "wrong-password"}))
+    };
+    for _ in 0..aether_api::login_limit::FREE_FAILURES {
+        attempt("198.51.100.1")
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+    attempt("198.51.100.1")
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    attempt("198.51.100.2")
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
 }

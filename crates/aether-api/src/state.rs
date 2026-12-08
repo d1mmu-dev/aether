@@ -359,12 +359,11 @@ impl AppState {
         self
     }
 
-    /// Waits for a slot to run one argon2 hash or verify. Move the permit into the
-    /// `spawn_blocking` closure: held by the handler, it would be freed when a client hangs
-    /// up while the blocking work keeps running.
     /// A permit for one argon2 hash or verify. At most [`MAX_PASSWORD_WAITING`] callers wait
     /// for one; any more are refused at once with [`PasswordQueueFull`] (a 429), so a flood of
-    /// sign-in attempts under fresh names cannot queue unbounded CPU work (audit A-4).
+    /// sign-in attempts under fresh names cannot queue unbounded CPU work (audit A-4). Move the
+    /// permit into the `spawn_blocking` closure: held by the handler, it would be freed when a
+    /// client hangs up while the blocking work keeps running.
     pub async fn password_permit(&self) -> anyhow::Result<OwnedSemaphorePermit> {
         self.password_permits.fetch_add(1, Ordering::Relaxed);
         if let Ok(permit) = self.password_work.clone().try_acquire_owned() {

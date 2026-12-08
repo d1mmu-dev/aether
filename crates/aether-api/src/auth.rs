@@ -175,8 +175,49 @@ impl FromRequestParts<AppState> for AuthUser {
     }
 }
 
-/// The TCP peer address. `X-Forwarded-For` is deliberately never read: anyone can forge it.
-/// Without connect info (in-process tests) it is `0.0.0.0`.
+/// Reverse proxies whose `X-Forwarded-For` is believed (`AETHER_TRUSTED_PROXIES`, audit A-5).
+/// The server adds it to every request as an extension; without it no header is read.
+#[derive(Debug, Clone, Default)]
+pub struct TrustedProxies(std::sync::Arc<[ipnet::IpNet]>);
+
+impl TrustedProxies {
+    pub fn new(nets: &[ipnet::IpNet]) -> Self {
+        Self(nets.into())
+    }
+
+    fn trusts(&self, ip: IpAddr) -> bool {
+        self.0.iter().any(|net| net.contains(&ip))
+    }
+
+    /// The client behind `peer`. A peer that is not a trusted proxy is the client itself, so a
+    /// forged header changes nothing. Behind trusted proxies it is the right-most
+    /// `X-Forwarded-For` hop that is not one of them; an unparsable hop ends the walk there.
+    pub fn client(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+        let peer = peer.to_canonical();
+        if !self.trusts(peer) {
+            return peer;
+        }
+        let hops: Vec<&str> = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .map(str::trim)
+            .collect();
+        let mut client = peer;
+        for hop in hops.iter().rev() {
+            let Ok(ip) = hop.parse::<IpAddr>() else { break };
+            client = ip.to_canonical();
+            if !self.trusts(client) {
+                break;
+            }
+        }
+        client
+    }
+}
+
+/// The client address: the TCP peer, or behind a trusted reverse proxy the address it forwards
+/// ([`TrustedProxies`]). Without connect info (in-process tests) the peer is `0.0.0.0`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClientIp(pub IpAddr);
 
@@ -198,6 +239,64 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
                 IpAddr::V4(Ipv4Addr::UNSPECIFIED)
             }
         };
+        let ip = match parts.extensions.get::<TrustedProxies>() {
+            Some(proxies) => proxies.client(ip, &parts.headers),
+            None => ip,
+        };
         Ok(Self(ip))
+    }
+}
+
+#[cfg(test)]
+mod trusted_proxy_tests {
+    use super::*;
+    use axum::http::HeaderValue;
+
+    fn xff(values: &[&str]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for v in values {
+            h.append("x-forwarded-for", HeaderValue::from_str(v).unwrap());
+        }
+        h
+    }
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn an_untrusted_peer_is_the_client_whatever_it_forwards() {
+        let none = TrustedProxies::default();
+        assert_eq!(
+            none.client(ip("10.0.0.2"), &xff(&["1.2.3.4"])),
+            ip("10.0.0.2")
+        );
+        let one = TrustedProxies::new(&["10.0.0.2".parse::<IpAddr>().unwrap().into()]);
+        assert_eq!(
+            one.client(ip("10.0.0.9"), &xff(&["1.2.3.4"])),
+            ip("10.0.0.9")
+        );
+    }
+
+    #[test]
+    fn behind_trusted_proxies_the_rightmost_untrusted_hop_is_the_client() {
+        let p = TrustedProxies::new(&["10.0.0.0/8".parse().unwrap(), "::1/128".parse().unwrap()]);
+        // A client-sent (forged) left part is ignored: the proxy appended the real address last.
+        let h = xff(&["6.6.6.6, 203.0.113.7", "10.0.0.3"]);
+        assert_eq!(p.client(ip("10.0.0.2"), &h), ip("203.0.113.7"));
+        assert_eq!(p.client(ip("::ffff:10.0.0.2"), &h), ip("203.0.113.7"));
+        assert_eq!(
+            p.client(ip("::1"), &xff(&["2001:db8::1"])),
+            ip("2001:db8::1")
+        );
+        // No header, only proxies, or garbage: the last good address.
+        assert_eq!(p.client(ip("10.0.0.2"), &HeaderMap::new()), ip("10.0.0.2"));
+        assert_eq!(
+            p.client(ip("10.0.0.2"), &xff(&["10.0.0.5"])),
+            ip("10.0.0.5")
+        );
+        assert_eq!(
+            p.client(ip("10.0.0.2"), &xff(&["1.2.3.4, junk"])),
+            ip("10.0.0.2")
+        );
     }
 }

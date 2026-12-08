@@ -65,9 +65,10 @@ models stay where they are. Saved secrets (API keys, 2FA) are encrypted with the
 Compose publishes port 3030 on every interface over plain HTTP. On anything but a trusted LAN put
 it behind a TLS reverse proxy (Caddy, nginx, Traefik) and publish only on loopback:
 `ports: ["127.0.0.1:3030:3030"]`. Behind HTTPS the sign-in cookie gets `Secure` when the proxy
-sends `X-Forwarded-Proto: https`. The sign-in limiter counts attempts per client address and does
-not read `X-Forwarded-For` (anyone can forge it), so behind a proxy every client shares the proxy's
-address: rate-limit `/api/auth/login` and `/rest` in the proxy as well.
+sends `X-Forwarded-Proto: https`. The sign-in limiter counts attempts per client address: set
+`AETHER_TRUSTED_PROXIES` to the proxy's address (a proxy on the host or in the compose network
+reaches the container from a Docker bridge address: `172.16.0.0/12`), or every client shares the proxy's address and one person guessing at a username
+blocks its password sign-in for everyone. `X-Forwarded-For` from any other peer is ignored.
 
 ## Library
 
@@ -370,6 +371,7 @@ Upstream's names are kept.
 | `PORT` | `3030` | HTTP port. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` or `silent`. |
 | `ALLOWED_ORIGINS` | unset (any origin) | Comma-separated CORS origins. |
+| `AETHER_TRUSTED_PROXIES` | unset | Reverse proxies (IPs or CIDRs, comma-separated) whose `X-Forwarded-For` names the client for the sign-in limiter. |
 | `SESSION_SECRET` | generated | JWT signing secret; overrides the generated one. |
 | `SETTINGS_ENCRYPTION_KEY` | generated | Key for encrypted settings; overrides the generated one. |
 

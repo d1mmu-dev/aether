@@ -76,7 +76,13 @@ pub fn app_with_web(
             HeaderValue::from_static(value),
         ));
     }
-    app.layer(TraceLayer::new_for_http().make_span_with(span_for))
+    if !config.trusted_proxies.is_empty() {
+        tracing::info!(proxies = ?config.trusted_proxies, "trusting X-Forwarded-For from these proxies");
+    }
+    app.layer(axum::Extension(aether_api::auth::TrustedProxies::new(
+        &config.trusted_proxies,
+    )))
+    .layer(TraceLayer::new_for_http().make_span_with(span_for))
 }
 
 /// Query strings can contain credentials or private remote URLs on any route.
