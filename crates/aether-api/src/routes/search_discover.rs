@@ -95,7 +95,15 @@ async fn discover(
     RawQuery(raw): RawQuery,
 ) -> Result<(HeaderMap, Json<Value>), ApiError> {
     let filter = AiFilter::resolve(&state, user.profile, raw.as_deref()).await?;
-    let q = params.q.as_deref().unwrap_or("").trim().to_string();
+    // As `/api/search`: each distinct query goes to iTunes and into the cache (audit F-9).
+    let q: String = params
+        .q
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(500)
+        .collect();
     if q.is_empty() {
         return Ok((
             filter.headers(0),

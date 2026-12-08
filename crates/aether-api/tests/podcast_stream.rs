@@ -151,7 +151,7 @@ async fn stored_mime_type_wins_over_the_hosts_content_type(pool: PgPool) {
     res.assert_status_ok();
     assert_eq!(res.header(CONTENT_TYPE), "audio/ogg");
     assert_eq!(res.header(ACCEPT_RANGES), "bytes");
-    assert_eq!(res.header(CACHE_CONTROL), "public, max-age=3600");
+    assert_eq!(res.header(CACHE_CONTROL), "private, max-age=3600");
 }
 
 /// Audit F-1: a feed's `text/html;mpeg` enclosure must never reach a browser as a page.
@@ -413,7 +413,7 @@ async fn a_cached_episode_is_served_from_the_cache_without_asking_its_host(pool:
     assert_eq!(res.as_bytes().as_ref(), &cached[..]);
     assert_eq!(res.header(CONTENT_TYPE), "audio/ogg");
     assert_eq!(res.header(ACCEPT_RANGES), "bytes");
-    assert_eq!(res.header(CACHE_CONTROL), "public, max-age=3600");
+    assert_eq!(res.header(CACHE_CONTROL), "private, max-age=3600");
     assert_eq!(res.header(CONTENT_LENGTH), "5000");
     assert!(host.hits().is_empty(), "{:?}", host.hits());
     // Nothing to download: it is already cached.

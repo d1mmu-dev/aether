@@ -98,7 +98,8 @@ fn base(status: StatusCode, mime_type: &str) -> axum::http::response::Builder {
         // Opened as a page, the answer runs no script whatever its bytes are.
         .header(CONTENT_SECURITY_POLICY, SANDBOX)
         .header(ACCEPT_RANGES, "bytes")
-        .header(CACHE_CONTROL, "public, max-age=3600")
+        // A signed-in answer: browsers may keep it, shared caches may not (audit F-8).
+        .header(CACHE_CONTROL, "private, max-age=3600")
 }
 
 /// Answers from the cached file (upstream's `pipeCachedFile`): the whole file, one range as 206,

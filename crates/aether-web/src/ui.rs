@@ -237,8 +237,8 @@ pub fn pager(
     }
 }
 
-/// `/api/library/cover-art/<id>?size=<n>&token=<token>`: `<img>` cannot send headers, so the access token
-/// travels in the query, as in the legacy app. `None` when there is no art id or no session.
+/// `/api/library/cover-art/<id>?size=<n>&token=<token>`: `<img>` cannot send headers, so a stream
+/// token travels in the query (the server refuses an access token there, D-389). `None` when there is no art id or no session.
 pub fn cover_url(art_id: &str, size: u32, token: Option<&str>) -> Option<String> {
     if art_id.is_empty() {
         return None;

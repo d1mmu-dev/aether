@@ -236,7 +236,12 @@ fn row(ctx: &Ctx, n: &Notification, locale: Locale) -> DomNode {
         .as_ref()
         .and_then(|m| m.get("href"))
         .and_then(Json::as_str)
-        .filter(|h| h.starts_with('/') && !h.starts_with("//"))
+        .filter(|h| {
+            h.starts_with('/')
+                && !h.starts_with("//")
+                && !h.starts_with("/\\")
+                && !h.chars().any(char::is_control)
+        })
         .map(str::to_owned);
     let id = n.id;
     let close = bind!(ctx, |_| ctx.alerts.open.set(false));

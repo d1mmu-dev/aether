@@ -119,10 +119,13 @@ struct ClientAlert {
 /// Rows a browser may keep per profile (upstream `CLIENT_ROWS_PER_USER`).
 const CLIENT_ROWS: i64 = 50;
 
-/// An in-app path: `/` then not `/` or `\`, so never another site.
+/// An in-app path: `/` then not `/` or `\`, so never another site. Browsers drop tabs and
+/// newlines from URLs (`/\t/host` becomes `//host`), so no control character is allowed (F-6).
 fn in_app(href: &str) -> bool {
     let mut chars = href.chars();
-    chars.next() == Some('/') && chars.next().is_some_and(|c| c != '/' && c != '\\')
+    chars.next() == Some('/')
+        && chars.next().is_some_and(|c| c != '/' && c != '\\')
+        && !href.chars().any(char::is_control)
 }
 
 /// `POST /notifications`: an outcome the browser saw. Checked as upstream's schema: type
@@ -226,4 +229,25 @@ async fn clear_all(State(state): State<AppState>, user: AuthUser) -> Result<Json
     notifications::clear(&state.pool, profile.into_uuid(), None).await?;
     announce(&state, profile, json!({ "type": "notification:cleared" }));
     Ok(Json(json!({ "success": true })))
+}
+
+#[cfg(test)]
+mod href_tests {
+    #[test]
+    fn in_app_paths_only() {
+        for ok in ["/settings#library", "/a/b?c=d"] {
+            assert!(super::in_app(ok), "{ok}");
+        }
+        for bad in [
+            "//evil.example",
+            "/\\evil.example",
+            "/\t/evil.example",
+            "/\n/x",
+            "https://x",
+            "",
+            "/",
+        ] {
+            assert!(!super::in_app(bad), "{bad:?}");
+        }
+    }
 }
