@@ -52,6 +52,28 @@ impl Period {
     }
 }
 
+/// Reads the table [`materialize`] filled as CTE `p`, in place of [`listen_rows`].
+pub const MATERIALIZED: &str = "WITH p AS (SELECT * FROM stats_listens)";
+
+/// Folds the profile's listens for `period` once into a temporary table that lives until the
+/// transaction ends (audit D-1): a stats page reads it for every figure instead of walking the
+/// history once per figure, and on one connection instead of one per figure.
+pub async fn materialize(
+    conn: &mut sqlx::PgConnection,
+    profile: aether_core::profile::ProfileId,
+    period: Period,
+) -> sqlx::Result<()> {
+    // A typed UUID is safe to inline; CREATE TABLE AS takes no bind parameters.
+    let rows =
+        listen_rows(period, false).replace("$1", &format!("'{}'::uuid", profile.into_uuid()));
+    sqlx::query(&format!(
+        "CREATE TEMP TABLE stats_listens ON COMMIT DROP AS {rows} SELECT * FROM p"
+    ))
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Listens of profile `$1` (and track `$2` when `one_track`) as CTE `p`.
 ///
 /// Runs are found over the whole history, so a listen that started before the period stays

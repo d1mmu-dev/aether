@@ -2,7 +2,7 @@ use aether_core::profile::ProfileId;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::listens::{Period, listen_rows};
+use super::listens::{MATERIALIZED, Period, listen_rows, materialize};
 
 pub async fn track_play_count(pool: &PgPool, profile: ProfileId, track: Uuid) -> sqlx::Result<i64> {
     let sql = format!("{} SELECT count(*) FROM p", listen_rows(Period::All, true));
@@ -110,17 +110,17 @@ pub async fn listening_stats(
     tz: &str,
     period: Period,
 ) -> sqlx::Result<ListeningStats> {
-    let prefix = listen_rows(period, false);
+    let prefix = MATERIALIZED;
     let totals_sql = format!(
         "{prefix} SELECT count(*), coalesce(sum(least(p.duration,600)),0)::bigint, count(DISTINCT p.track_id), count(DISTINCT al.artist_id), count(DISTINCT p.album_id), min(p.played_at), max(p.played_at) FROM p JOIN albums al ON al.id=p.album_id"
     );
     let source_sql =
         format!("{prefix} SELECT source, count(*) FROM p GROUP BY source ORDER BY source");
     let clock_sql = format!(
-        "{prefix} SELECT extract(dow FROM played_at AT TIME ZONE $2)::int, extract(hour FROM played_at AT TIME ZONE $2)::int, count(*) FROM p GROUP BY 1,2 ORDER BY 1,2"
+        "{prefix} SELECT extract(dow FROM played_at AT TIME ZONE $1)::int, extract(hour FROM played_at AT TIME ZONE $1)::int, count(*) FROM p GROUP BY 1,2 ORDER BY 1,2"
     );
     let drift_sql = format!(
-        "{prefix} SELECT to_char(date_trunc('month',played_at AT TIME ZONE $2),'YYYY-MM') AS month, count(*) AS plays FROM p GROUP BY 1 ORDER BY 1"
+        "{prefix} SELECT to_char(date_trunc('month',played_at AT TIME ZONE $1),'YYYY-MM') AS month, count(*) AS plays FROM p GROUP BY 1 ORDER BY 1"
     );
     let artists_sql = format!(
         "{prefix} SELECT ar.id, coalesce(ar.display_name,ar.name) AS name, count(*) AS plays, coalesce(sum(least(p.duration,600)),0)::bigint AS estimated_seconds FROM p JOIN albums al ON al.id=p.album_id JOIN artists ar ON ar.id=al.artist_id GROUP BY 1,2 ORDER BY plays DESC, name, ar.id LIMIT 8"
@@ -137,28 +137,29 @@ pub async fn listening_stats(
         Option<time::OffsetDateTime>,
         Option<time::OffsetDateTime>,
     );
-    let (totals, by_source, clock_rows, drift, top_artists, top_tracks) = tokio::try_join!(
-        sqlx::query_as::<_, Totals>(&totals_sql)
-            .bind(profile)
-            .fetch_one(pool),
-        sqlx::query_as::<_, (String, i64)>(&source_sql)
-            .bind(profile)
-            .fetch_all(pool),
-        sqlx::query_as::<_, (i32, i32, i64)>(&clock_sql)
-            .bind(profile)
-            .bind(tz)
-            .fetch_all(pool),
-        sqlx::query_as::<_, DriftMonth>(&drift_sql)
-            .bind(profile)
-            .bind(tz)
-            .fetch_all(pool),
-        sqlx::query_as::<_, TopArtist>(&artists_sql)
-            .bind(profile)
-            .fetch_all(pool),
-        sqlx::query_as::<_, TopTrack>(&tracks_sql)
-            .bind(profile)
-            .fetch_all(pool),
-    )?;
+    let mut tx = pool.begin().await?;
+    materialize(&mut tx, profile, period).await?;
+    let totals = sqlx::query_as::<_, Totals>(&totals_sql)
+        .fetch_one(&mut *tx)
+        .await?;
+    let by_source = sqlx::query_as::<_, (String, i64)>(&source_sql)
+        .fetch_all(&mut *tx)
+        .await?;
+    let clock_rows = sqlx::query_as::<_, (i32, i32, i64)>(&clock_sql)
+        .bind(tz)
+        .fetch_all(&mut *tx)
+        .await?;
+    let drift = sqlx::query_as::<_, DriftMonth>(&drift_sql)
+        .bind(tz)
+        .fetch_all(&mut *tx)
+        .await?;
+    let top_artists = sqlx::query_as::<_, TopArtist>(&artists_sql)
+        .fetch_all(&mut *tx)
+        .await?;
+    let top_tracks = sqlx::query_as::<_, TopTrack>(&tracks_sql)
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
     let mut clock = [[0; 24]; 7];
     let mut peak: Option<Peak> = None;
     for (weekday, hour, plays) in clock_rows {
