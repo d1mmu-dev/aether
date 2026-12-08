@@ -857,3 +857,65 @@ async fn cleanup_removes_orphaned_temp_files_older_than_a_day(pool: PgPool) {
     assert!(busy.exists(), "a running download's temp file was removed");
     assert!(other.exists(), "a file that is not a temp file was removed");
 }
+
+/// Audit B-4: past the cap, the least recently played episodes go first.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn trim_keeps_the_cache_under_its_cap_least_recent_first(pool: PgPool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    let c = ctx(&pool, &data_dir, "http://127.0.0.1:9");
+    std::fs::create_dir_all(cache::cache_dir(&data_dir)).unwrap();
+    let (older, newer) = two_episodes(&pool).await;
+    let user = user(&pool, "ana").await;
+    for ep in [older, newer] {
+        std::fs::write(
+            cache::cache_dir(&data_dir).join(format!("{ep}.audio")),
+            b"x",
+        )
+        .unwrap();
+        podcasts::upsert_download(
+            &pool,
+            ProfileId::new(user),
+            ep,
+            &format!("podcast-audio/{ep}.audio"),
+            3.0,
+        )
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE podcast_downloads SET last_accessed_at = now() - interval '1 day' WHERE episode_id = $1")
+        .bind(older)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        cache::trim_to(&c, 6.0).await.unwrap(),
+        (0, 0.0),
+        "at the cap: nothing goes"
+    );
+    let (removed, freed) = cache::trim_to(&c, 4.0).await.unwrap();
+    assert_eq!((removed, freed), (1, 3.0));
+    assert!(
+        !cache::cache_dir(&data_dir)
+            .join(format!("{older}.audio"))
+            .exists()
+    );
+    assert!(
+        cache::cache_dir(&data_dir)
+            .join(format!("{newer}.audio"))
+            .exists()
+    );
+    assert!(
+        podcasts::download_record(&pool, older)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        podcasts::download_record(&pool, newer)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
