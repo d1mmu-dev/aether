@@ -1745,7 +1745,7 @@ pub async fn update_path(ctx: &LibraryCtx, rel: &str) -> Result<PathOutcome, Sca
     };
     let album_dir = vote::album_folder(&rel);
     let folder: HashMap<String, IndexedTrack> =
-        library::scan_index_album_folder(&ctx.pool, &dir_prefix(album_dir))
+        library::scan_index(&ctx.pool, Some(&dir_prefix(album_dir)))
             .await?
             .into_iter()
             .filter(|t| vote::album_folder(&t.path) == album_dir)
@@ -1841,7 +1841,7 @@ pub async fn reread_paths(
     let mut album_moved = false;
     for (folder, rels) in folders {
         let index: HashMap<String, IndexedTrack> =
-            library::scan_index_album_folder(&ctx.pool, &dir_prefix(&folder))
+            library::scan_index(&ctx.pool, Some(&dir_prefix(&folder)))
                 .await?
                 .into_iter()
                 .filter(|t| vote::album_folder(&t.path) == folder)

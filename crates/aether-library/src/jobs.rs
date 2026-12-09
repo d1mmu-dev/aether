@@ -120,14 +120,7 @@ pub async fn enqueue_reconcile_followup(pool: &PgPool) -> sqlx::Result<Option<Uu
 
 /// Queues a reconcile, or returns the id of the one already waiting or running.
 pub async fn request_reconcile(pool: &PgPool) -> sqlx::Result<Uuid> {
-    queue::enqueue_or_pending(
-        pool,
-        QUEUE,
-        "reconcile",
-        serde_json::json!({ "kind": "reconcile" }),
-        MAX_ATTEMPTS,
-    )
-    .await
+    queue::enqueue_or_pending(pool, QUEUE, "reconcile", MAX_ATTEMPTS).await
 }
 
 /// Starts exactly one queued/running re-file job; a second request reports a conflict.

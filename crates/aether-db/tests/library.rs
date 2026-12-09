@@ -424,9 +424,10 @@ async fn scan_index_filters_to_one_folder(pool: PgPool) {
         p.sort();
         p
     };
+    // An album folder includes its disc subfolders (D-164).
     assert_eq!(
         paths(library::scan_index(&pool, Some("A/B/")).await.unwrap()),
-        vec!["A/B/01.flac"]
+        vec!["A/B/01.flac", "A/B/CD2/01.flac"]
     );
     assert_eq!(
         paths(library::scan_index(&pool, Some("")).await.unwrap()),
