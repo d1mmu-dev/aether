@@ -393,7 +393,7 @@ impl FreePlaces {
         let mut tree = vec![0i64; n + 1];
         for i in 1..=n {
             tree[i] += 1;
-            let parent = i + (i & i.wrapping_neg());
+            let parent = i + i.isolate_lowest_one();
             if parent <= n {
                 tree[parent] += tree[i];
             }
@@ -426,7 +426,7 @@ impl FreePlaces {
         let mut i = at + 1;
         while i <= self.n {
             self.tree[i] -= 1;
-            i += i & i.wrapping_neg();
+            i += i.isolate_lowest_one();
         }
         self.count -= 1;
         at

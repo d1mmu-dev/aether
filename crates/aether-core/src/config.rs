@@ -13,6 +13,9 @@ pub struct Config {
     /// `AETHER_WEB_SSR_PORT`: the loopback port of the embedded SSR server.
     pub web_ssr_port: u16,
     pub allowed_origins: Vec<String>,
+    /// `AETHER_TRUSTED_PROXIES`: reverse proxies (IPs or CIDRs, comma-separated) whose
+    /// `X-Forwarded-For` names the client (audit A-5). Empty: the TCP peer is the client.
+    pub trusted_proxies: Vec<ipnet::IpNet>,
     pub log_level: String,
     pub session_secret: Option<String>,
     pub settings_encryption_key: Option<String>,
@@ -215,6 +218,7 @@ impl std::fmt::Debug for Config {
             .field("web_build_dir", &self.web_build_dir)
             .field("web_ssr_port", &self.web_ssr_port)
             .field("allowed_origins", &self.allowed_origins)
+            .field("trusted_proxies", &self.trusted_proxies)
             .field("log_level", &self.log_level)
             .field("session_secret", &hidden(&self.session_secret))
             .field(
@@ -367,6 +371,22 @@ pub enum ConfigError {
     },
     #[error("invalid combination: {0}")]
     Combination(String),
+}
+
+/// Parses `AETHER_TRUSTED_PROXIES`: comma-separated IPs (`10.0.0.2`) or CIDRs (`172.16.0.0/12`).
+pub fn parse_trusted_proxies(raw: &str) -> Result<Vec<ipnet::IpNet>, ConfigError> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse::<ipnet::IpNet>()
+                .or_else(|_| s.parse::<std::net::IpAddr>().map(ipnet::IpNet::from))
+                .map_err(|_| ConfigError::Invalid {
+                    name: "AETHER_TRUSTED_PROXIES",
+                    value: s.into(),
+                })
+        })
+        .collect()
 }
 
 impl Config {
@@ -625,6 +645,10 @@ impl Config {
             web_build_dir: value("AETHER_WEB_BUILD_DIR").map(PathBuf::from),
             web_ssr_port,
             allowed_origins,
+            trusted_proxies: value("AETHER_TRUSTED_PROXIES")
+                .map(|raw| parse_trusted_proxies(&raw))
+                .transpose()?
+                .unwrap_or_default(),
             log_level: value("LOG_LEVEL").unwrap_or_else(|| "info".into()),
             session_secret: value("SESSION_SECRET"),
             settings_encryption_key: value("SETTINGS_ENCRYPTION_KEY"),
@@ -1511,5 +1535,22 @@ mod tests {
             config.clap_runtime.ignored_cuda_settings(),
             ["AETHER_CUDA_DEVICE_ID"]
         );
+    }
+
+    #[test]
+    fn trusted_proxies_take_ips_and_cidrs_and_refuse_anything_else() {
+        let nets = parse_trusted_proxies(" 10.0.0.2, 172.16.0.0/12 ,::1,").unwrap();
+        let shown: Vec<String> = nets.iter().map(ToString::to_string).collect();
+        assert_eq!(shown, ["10.0.0.2/32", "172.16.0.0/12", "::1/128"]);
+        assert!(parse_trusted_proxies("").unwrap().is_empty());
+        for bad in ["proxy.local", "10.0.0.0/33", "*"] {
+            assert!(matches!(
+                parse_trusted_proxies(bad),
+                Err(ConfigError::Invalid {
+                    name: "AETHER_TRUSTED_PROXIES",
+                    ..
+                })
+            ));
+        }
     }
 }

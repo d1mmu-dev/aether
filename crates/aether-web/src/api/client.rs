@@ -204,6 +204,30 @@ impl ApiClient {
     }
 }
 
+/// A new access token from the `HttpOnly` refresh cookie (audit A-6), or `None` (no cookie, a
+/// signed-out or ended session, offline). Outside [`ApiClient`] on purpose: a refused renewal must
+/// not sign the page out while its current token still works.
+pub async fn refresh_from_cookie() -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        token: String,
+    }
+    let body = codec::encode(&serde_json::json!({})).ok()?;
+    let response = RequestBuilder::new(FetchMethod::POST, "/api/auth/refresh")
+        .body_json(body)
+        .call()
+        .await;
+    let (status, json) = response
+        .into(|status, body| match body {
+            vertigo::RequestBody::Json(json) => Some(Ok((status, json))),
+        })
+        .ok()?;
+    if status != 200 {
+        return None;
+    }
+    codec::decode::<Answer>(json).ok().map(|a| a.token)
+}
+
 /// Runs `fut` in the browser and exposes it as a loading/ready/error `Resource`. On the server (SSR)
 /// nothing is fetched: the page stays in `Loading` and the browser takes over.
 pub fn load<T: PartialEq + 'static>(

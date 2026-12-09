@@ -80,6 +80,11 @@ async fn show(State(state): State<AppState>, _admin: AdminUser) -> Result<Json<V
         "slskdUrl": kv.slskd_url.as_deref().unwrap_or(""),
         "slskdApiKey": "",
         "hasSlskdApiKey": kv.slskd_api_key.is_some(),
+        // M12 (D-395): remote machine-learning servers and how each answered its last check.
+        "machineLearningUrls": kv.machine_learning_urls,
+        "machineLearningServers": state.ident_ctx().embedding_runtime.remote_ml.statuses(),
+        "machineLearningApiKey": "",
+        "hasMachineLearningApiKey": kv.machine_learning_api_key.is_some(),
     })))
 }
 
@@ -173,6 +178,27 @@ fn changes(
                 }
                 out.push(Change::Plain(key, value.clone()));
             }
+            Key::MachineLearningApiKey => {
+                let change = secret_change(key, value)?;
+                if let Some(Change::Secret(_, Some(k))) = &change {
+                    aether_ml::remote::check_api_key(k)
+                        .map_err(|e| invalid(format!("{}: {e}", key.name())))?;
+                }
+                out.extend(change);
+            }
+            Key::MachineLearningUrls => {
+                let urls: Vec<String> = match value {
+                    Value::Null => Vec::new(),
+                    Value::Array(items) => items
+                        .iter()
+                        .map(|v| v.as_str().map(str::to_string))
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| invalid(format!("{} must hold strings", key.name())))?,
+                    _ => return Err(invalid(format!("{} must be a list of URLs", key.name()))),
+                };
+                let urls = aether_ident::remote_ml::parse_urls(&urls).map_err(invalid)?;
+                out.push(Change::Plain(key, json!(urls)));
+            }
             Key::AnalysisWorkers => match value.as_u64() {
                 Some(n)
                     if (1..=aether_db::settings_kv::MAX_ANALYSIS_WORKERS as u64).contains(&n) =>
@@ -234,10 +260,15 @@ async fn update(
     }
     let mut switch = None;
     let mut concurrency = None;
+    let mut ml_urls = None;
+    let mut ml_changed = false;
     for change in changes {
         match change {
             Change::Secret(key, value) => {
                 settings_kv::set_secret(&state.pool, &state.cipher, key, value.as_deref()).await?;
+                if key == Key::MachineLearningApiKey {
+                    ml_changed = true;
+                }
             }
             Change::Slskd(url, key) => {
                 let url = url.as_ref().map(Option::as_deref);
@@ -250,6 +281,9 @@ async fn update(
                 }
                 if key == Key::EnrichmentConcurrency {
                     concurrency = value.as_u64();
+                }
+                if key == Key::MachineLearningUrls {
+                    ml_urls = serde_json::from_value::<Vec<String>>(value).ok();
                 }
             }
         }
@@ -271,6 +305,15 @@ async fn update(
     if let Some(n) = concurrency {
         // Validated to 1-5 above.
         state.net.set_concurrency(n as u8);
+    }
+    if ml_urls.is_some() || ml_changed {
+        // Checked before answering, so the next read of the settings shows how each answered.
+        let remote = state.ident_ctx().embedding_runtime.remote_ml.clone();
+        remote.set_api_key(state.settings.get().await?.machine_learning_api_key.clone());
+        if let Some(urls) = ml_urls {
+            remote.set_urls(urls);
+        }
+        remote.check_all().await;
     }
     let patch = SettingsPatch {
         registration_open,

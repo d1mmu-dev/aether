@@ -236,6 +236,23 @@ pub async fn renew(pool: &PgPool, job: &Job, lease: Duration) -> sqlx::Result<bo
     Ok(result.rows_affected() == 1)
 }
 
+/// Finished jobs older than this are deleted ([`prune_finished`]; audit D-5).
+pub const FINISHED_KEEP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Deletes `done`/`failed` jobs whose `finished_at` is older than `older_than`.
+pub async fn prune_finished(pool: &PgPool, older_than: Duration) -> sqlx::Result<u64> {
+    let secs = i64::try_from(older_than.as_secs()).unwrap_or(i64::MAX);
+    let result = sqlx::query(
+        "DELETE FROM jobs WHERE state IN ('done', 'failed')
+         AND finished_at IS NOT NULL
+         AND finished_at < now() - make_interval(secs => $1)",
+    )
+    .bind(secs)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 /// Fails jobs whose lease ran out on their final attempt (their worker died).
 pub async fn reap(pool: &PgPool) -> sqlx::Result<u64> {
     let result = sqlx::query!(

@@ -10,3 +10,11 @@ target
 .env.*
 **/.data
 crates/aether-web/build
+# Audit E-3: the compose files' default data mounts live in the repo; never send the music
+# library, private model weights or database dumps as build context.
+music
+models
+organized
+**/*.dump
+**/*.onnx
+.remember

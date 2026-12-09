@@ -189,13 +189,11 @@ async fn try_rerank(
                 state.as_ref(),
                 seed_profile,
                 id.and_then(|id| profiles.get(&id)),
-            ) {
-                if let Some(closeness) = artist_match(a, b, &state.genres, state.genre_weight_sq())
-                {
-                    let distance = 1.0 - closeness;
-                    let delta = 0.1 * (1.0 - 2.0 * distance.clamp(0.0, 1.0));
-                    entry.r#match = (r.r#match + delta).clamp(0.0, 1.0);
-                }
+            ) && let Some(closeness) = artist_match(a, b, &state.genres, state.genre_weight_sq())
+            {
+                let distance = 1.0 - closeness;
+                let delta = 0.1 * (1.0 - 2.0 * distance.clamp(0.0, 1.0));
+                entry.r#match = (r.r#match + delta).clamp(0.0, 1.0);
             }
             Reranked {
                 entry,

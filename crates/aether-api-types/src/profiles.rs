@@ -50,6 +50,38 @@ pub struct ProfilesResponse {
     pub profiles: Vec<Profile>,
     pub current: Uuid,
     pub max: u32,
+    /// Whether the account has a profile PIN: a locked switch ([`switch_is_locked`]) then asks
+    /// for it, else for the account password. Sent only when set, so the list keeps its shape.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_pin: bool,
+}
+
+/// Whether switching from a `from` profile to a `to` profile needs the PIN or the password
+/// (audit A-1, owner decision 2026-12-04): into the main profile from any other, and out of a
+/// Kids profile into anything but Kids. An unknown kind is locked both ways.
+pub fn switch_is_locked(from: ProfileKind, to: ProfileKind) -> bool {
+    use ProfileKind::*;
+    match (from, to) {
+        (Unknown, _) | (_, Unknown) => true,
+        (Main, _) => false,
+        (_, Main) => true,
+        (Kids, Kids) => false,
+        (Kids, _) => true,
+        (Standard, _) => false,
+    }
+}
+
+/// The profile PIN: 4 to 8 digits.
+pub fn is_valid_pin(pin: &str) -> bool {
+    (4..=8).contains(&pin.len()) && pin.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// `PUT /api/profiles/pin` (main profile only): sets the PIN, or clears it with `"pin": null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetProfilePin {
+    pub password: String,
+    pub pin: Option<String>,
 }
 
 /// `POST /api/profiles` (main profile only): a kids or standard profile.
@@ -89,14 +121,16 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-/// `POST /api/profiles/{id}/switch`. `pin` is accepted and not checked until the optional
-/// main-profile PIN exists (D-249); any other field is refused, so the wire shape needs no
-/// change when the PIN arrives.
+/// `POST /api/profiles/{id}/switch`. A locked switch ([`switch_is_locked`]) needs `pin` when the
+/// account has one, else `password`; any other field is refused.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SwitchProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// The account password: unlocks a locked switch when the account has no PIN.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
 }
 
 /// A token pair for the profile switched to.
@@ -104,6 +138,38 @@ pub struct SwitchProfile {
 #[serde(rename_all = "camelCase")]
 pub struct SwitchResponse {
     pub token: String,
-    pub refresh_token: String,
+    /// Only for a token without a sign-in session; a session keeps its refresh token (the
+    /// switch moves the session to the new profile).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
     pub profile: Profile,
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+    use ProfileKind::*;
+
+    #[test]
+    fn main_and_leaving_kids_are_locked() {
+        assert!(!switch_is_locked(Main, Kids));
+        assert!(!switch_is_locked(Main, Standard));
+        assert!(switch_is_locked(Kids, Main));
+        assert!(switch_is_locked(Standard, Main));
+        assert!(switch_is_locked(Kids, Standard));
+        assert!(!switch_is_locked(Kids, Kids));
+        assert!(!switch_is_locked(Standard, Kids));
+        assert!(!switch_is_locked(Standard, Standard));
+        assert!(switch_is_locked(Unknown, Kids));
+    }
+
+    #[test]
+    fn pins_are_four_to_eight_digits() {
+        assert!(is_valid_pin("1234"));
+        assert!(is_valid_pin("12345678"));
+        assert!(!is_valid_pin("123"));
+        assert!(!is_valid_pin("123456789"));
+        assert!(!is_valid_pin("12a4"));
+        assert!(!is_valid_pin("١٢٣٤"));
+    }
 }

@@ -17,6 +17,8 @@ use crate::stages::embedding::EmbeddingRuntime;
 /// Cached result of initializing the CLAP audio runtime.
 #[derive(Default)]
 pub struct EmbeddingRuntimeState {
+    /// Remote machine-learning servers from Settings (D-395), tried before the local runtime.
+    pub remote_ml: Arc<crate::remote_ml::RemoteMl>,
     pub(crate) runtime:
         Mutex<Option<Result<Arc<EmbeddingRuntime>, aether_ml::CapabilityEvaluationReport>>>,
     pub(crate) text_runtime: Mutex<

@@ -1,5 +1,6 @@
 //! The `/api` HTTP surface the frontend talks to. Thin: logic lives in the domain crates.
 
+pub mod alerts;
 pub mod auth;
 pub mod error;
 pub mod events;
@@ -9,6 +10,7 @@ pub mod media;
 pub mod radio;
 pub mod range;
 mod routes;
+pub mod sessions;
 pub mod soulseek;
 pub mod state;
 pub mod update_check;

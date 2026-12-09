@@ -642,20 +642,31 @@ mod tests {
         let node = Node::new("song").attr("title", hostile).text(hostile);
         let xml = write_xml(&node);
         let mut reader = Reader::from_str(&xml);
-        let (mut attr, mut text) = (None, None);
+        let (mut attr, mut text) = (None, String::new());
         loop {
             match reader.read_event().expect("well-formed") {
                 XmlEvent::Start(e) => {
                     let a = e.attributes().next().unwrap().unwrap();
-                    attr = Some(a.unescape_value().unwrap().into_owned());
+                    attr = Some(
+                        a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .unwrap()
+                            .into_owned(),
+                    );
                 }
-                XmlEvent::Text(t) => text = Some(t.unescape().unwrap().into_owned()),
+                XmlEvent::Text(t) => text.push_str(&t.decode().unwrap()),
+                // Entity references arrive apart from the text since quick-xml 0.38.
+                XmlEvent::GeneralRef(r) => match r.resolve_char_ref().unwrap() {
+                    Some(c) => text.push(c),
+                    None => text.push_str(
+                        quick_xml::escape::resolve_predefined_entity(&r.decode().unwrap()).unwrap(),
+                    ),
+                },
                 XmlEvent::Eof => break,
                 _ => {}
             }
         }
         assert_eq!(attr.unwrap(), "a&b<c>\"d'efg");
-        assert_eq!(text.unwrap(), "a&b<c>\"d'efg");
+        assert_eq!(text, "a&b<c>\"d'efg");
         assert_eq!(write_json(&node)["title"], hostile);
     }
 
@@ -668,7 +679,11 @@ mod tests {
             match reader.read_event().unwrap() {
                 XmlEvent::Empty(e) => {
                     let a = e.attributes().next().unwrap().unwrap();
-                    assert_eq!(a.unescape_value().unwrap(), "a\nb\tc\r");
+                    assert_eq!(
+                        a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .unwrap(),
+                        "a\nb\tc\r"
+                    );
                     break;
                 }
                 XmlEvent::Eof => panic!("no element"),

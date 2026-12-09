@@ -12,6 +12,7 @@ use tower_http::trace::TraceLayer;
 use tracing::Span;
 
 pub mod jobs;
+pub mod ml_server;
 mod pwa;
 pub mod web_proxy;
 pub mod web_ssr;
@@ -31,10 +32,13 @@ const SECURITY_HEADERS: &[(&str, &str)] = &[
     ("x-dns-prefetch-control", "on"),
     (
         "content-security-policy",
-        "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; \
+        // No inline script (the pages load only `wasm_run.js` from 'self'); 'unsafe-eval' stays for
+        // WebAssembly and aether-web's `window.eval` bridges. No WebSocket is used: 'self' only.
+        "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: blob: https://cdn-images.dzcdn.net https://e-cdns-images.dzcdn.net \
          https://assets.pippa.io https://is1-ssl.mzstatic.com; media-src 'self' blob:; \
-         connect-src 'self' ws: wss:; font-src 'self' data:; frame-ancestors 'none'; worker-src 'self' blob:",
+         connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; worker-src 'self'; \
+         object-src 'none'; base-uri 'self'; form-action 'self'",
     ),
 ];
 
@@ -72,7 +76,13 @@ pub fn app_with_web(
             HeaderValue::from_static(value),
         ));
     }
-    app.layer(TraceLayer::new_for_http().make_span_with(span_for))
+    if !config.trusted_proxies.is_empty() {
+        tracing::info!(proxies = ?config.trusted_proxies, "trusting X-Forwarded-For from these proxies");
+    }
+    app.layer(axum::Extension(aether_api::auth::TrustedProxies::new(
+        &config.trusted_proxies,
+    )))
+    .layer(TraceLayer::new_for_http().make_span_with(span_for))
 }
 
 /// Query strings can contain credentials or private remote URLs on any route.

@@ -83,6 +83,7 @@ fn session(user: &User, profile: ProfileId, profile_kind: ProfileKind) -> AuthUs
         username: user.username.clone(),
         role: user.role.clone(),
         token_version: user.token_version,
+        session: None,
     }
 }
 
@@ -470,6 +471,7 @@ mod tests {
                 username: "ana".into(),
                 role: role.into(),
                 token_version: 0,
+                session: None,
             },
             method: AuthMethod::Password,
         };

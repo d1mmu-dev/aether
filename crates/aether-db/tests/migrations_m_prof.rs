@@ -38,7 +38,7 @@ const UNTOUCHED: [(&str, &str); 3] = [("playlist_items", "id"), ("jobs", "id"), 
 /// because no profile has chosen yet, and `users.username_key` (0073, D-390), which the server
 /// fills at start, not the migration, and the 2FA columns (0074, D-391), empty until someone turns
 /// it on.
-const LATER_COLUMNS: [(&str, &str); 10] = [
+const LATER_COLUMNS: [(&str, &str); 11] = [
     ("playlists", "mix_id"),
     ("user_settings", "ui_locale"),
     ("user_settings", "ui_theme"),
@@ -49,6 +49,7 @@ const LATER_COLUMNS: [(&str, &str); 10] = [
     ("users", "two_factor_pending"),
     ("users", "two_factor_pending_at"),
     ("users", "two_factor_last_step"),
+    ("users", "profile_pin_hash"),
 ];
 
 /// After the complete migration set every `LATER_COLUMNS` column exists and stays null on
@@ -343,6 +344,7 @@ async fn fresh_db_has_profiles_and_rekeyed_tables(pool: PgPool) {
     assert_eq!(
         to_users,
         vec![
+            "auth_sessions.auth_sessions_account_id_fkey",
             "autotag_runs.autotag_runs_created_by_fkey",
             "organizer_runs.organizer_runs_created_by_fkey",
             "podcast_episodes.podcast_episodes_ai_override_by_fkey",

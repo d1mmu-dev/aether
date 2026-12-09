@@ -2,6 +2,26 @@
 # Starts the bundled Postgres (unless DATABASE_URL points elsewhere), then aether; stops both cleanly.
 set -euo pipefail
 
+# GPU image: run the CLAP audio encoder on CUDA with the bundled GPU ONNX Runtime, unless the operator
+# chose otherwise. Without a visible GPU the server falls back to the CPU and says so in its log.
+select_gpu() {
+    if [ -e /opt/aether/gpu/ort/libonnxruntime.so ]; then
+        if [ "${ORT_DYLIB_PATH:-}" = /opt/aether/ort/libonnxruntime.so.1.22.0 ]; then
+            export ORT_DYLIB_PATH=/opt/aether/gpu/ort/libonnxruntime.so
+        fi
+        export AETHER_ONNX_PROVIDER="${AETHER_ONNX_PROVIDER:-cuda}"
+        if [ "$AETHER_ONNX_PROVIDER" = cuda ]; then
+            export AETHER_CUDA_LIB_DIR="${AETHER_CUDA_LIB_DIR:-/opt/aether/gpu/cuda}"
+        fi
+    fi
+}
+select_gpu
+
+# `ml`: only the remote machine-learning server (D-395): no database, no library.
+if [ "${1:-}" = ml ]; then
+    exec gosu aether aether ml
+fi
+
 PGDATA=/data/postgres
 PGPASS_FILE=/data/postgres-password
 # /data is writable by the unprivileged aether user; never follow a symlink planted there while running as root.
@@ -81,6 +101,7 @@ SQL
     # Extensions a non-superuser cannot create; the migrations then find them present.
     pg_sql aether <<'SQL'
 CREATE EXTENSION IF NOT EXISTS unaccent;
+CREATE EXTENSION IF NOT EXISTS vector;
 SQL
     export DATABASE_URL="postgres://aether:${PGPASS}@127.0.0.1:5432/aether"
     unset PGPASS

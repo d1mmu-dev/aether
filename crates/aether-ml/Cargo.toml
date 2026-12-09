@@ -8,6 +8,8 @@ rust-version.workspace = true
 
 [dependencies]
 ebur128 = "0.1.11"
+# Probes the NVIDIA driver before CUDA is used (same version ort loads its runtime with).
+libloading = "0.8"
 ort.workspace = true
 rubato.workspace = true
 rustfft = "6.4.1"

@@ -93,8 +93,6 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
         let seek = bind!(ctx, |v: String| { if let Ok(at) = v.parse() { ctx.player.seek(at); } });
         let volume = bind!(ctx, |v: String| { if let Ok(value) = v.parse() { ctx.player.set_volume(value); } });
         let progress = ctx.player.progress();
-        let at = progress.map(|(at, _)| at.to_string());
-        let max = progress.map(|(_, max)| max.max(1.0).to_string());
         let clock = progress.map(|(at, max)| format!("{} / {}", format_time(at), format_time(max)));
         let heading = ctx.player.current().render_value(bind!(ctx, |item: Option<aether_api_types::playback_state::QueueItem>| {
             let Some(item) = item else { return dom! { <span /> }; };
@@ -130,7 +128,7 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
                     <section class="min-w-0 space-y-4">
                         {heading}
                         {ctx.player.quality_view(ctx.prefs.locale.to_computed(), "full-player-quality")}
-                        <input type="range" data-testid="full-player-seek" class="w-full" min="0" max={max} value={at} step="0.1" aria-label={ctx.prefs.text(Msg::Seek)} on_input={seek}/>
+                        <input type="range" data-testid="full-player-seek" data-progress-range="" class="w-full" min="0" max="1" value="0" step="0.1" aria-label={ctx.prefs.text(Msg::Seek)} on_input={seek}/>
                         <p class="text-xs tabular-nums text-[var(--text-muted)]">{clock}</p>
                         <div class="flex gap-5 justify-center items-center">
                             <button type="button" class="w-12 h-12 flex items-center justify-center" aria-label={ctx.prefs.text(Msg::PreviousTrack)} on_click={prev}>{icon("skip-back", "w-6 h-6")}</button>

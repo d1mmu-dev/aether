@@ -24,16 +24,16 @@ fn floats(path: &std::path::Path) -> Vec<f32> {
         path.display()
     );
     bytes
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect()
 }
 
 fn rows<const N: usize>(flat: Vec<f32>) -> Vec<[f32; N]> {
     assert_eq!(flat.len() % N, 0);
-    flat.chunks_exact(N)
-        .map(|c| c.try_into().unwrap())
-        .collect()
+    flat.as_chunks::<N>().0.to_vec()
 }
 
 fn head_name(head: MusiCnnHead) -> &'static str {

@@ -26,11 +26,23 @@ const REGISTER_WORKER: &str = "if ('serviceWorker' in navigator) { navigator.ser
 pub fn render() -> DomNode {
     let session = Session::new(Rc::new(BrowserStorage));
     let router: Router<Route> = Router::new_history_router();
-    // A 401 from any call drops the session; the guard below then shows /login.
+    // A 401 from any call drops the session; the guard below then shows /login. The refresh
+    // cookie then gets one try (at most once a minute): an expired access token of a live sign-in
+    // comes back at once.
+    let last_resume = Rc::new(std::cell::Cell::new(i64::MIN));
     let client = ApiClient::new(
         session.token(),
-        bind!(session, || {
+        bind!(session, last_resume, || {
             session.clear();
+            let now = (get_driver().utc_now() / 1000) as i64;
+            if now.saturating_sub(last_resume.get()) >= 60 && session.has_record() {
+                last_resume.set(now);
+                get_driver().spawn(bind!(session, async move {
+                    if let Some(token) = crate::api::client::refresh_from_cookie().await {
+                        session.sign_in(&token);
+                    }
+                }));
+            }
         }),
     )
     .with_media(session.clone());
@@ -51,6 +63,7 @@ pub fn render() -> DomNode {
         vibe: Default::default(),
         home: Default::default(),
         moods: Default::default(),
+        alerts: Default::default(),
         prefs: Prefs::new(Rc::new(BrowserStorage), Prefs::browser_tag()),
     };
 
@@ -67,6 +80,29 @@ pub fn render() -> DomNode {
             loop {
                 session.ensure_media().await;
                 get_driver().sleep(60_000).await;
+            }
+        }));
+    }
+
+    // The access token is renewed through the refresh cookie before it expires (audit A-6); a page
+    // opened without one (or after a 401) tries the cookie once, which resumes a live sign-in.
+    if get_driver().is_browser() {
+        get_driver().spawn(bind!(session, async move {
+            let mut first = true;
+            loop {
+                let now = (get_driver().utc_now() / 1000) as i64;
+                let renew = match session.current_token() {
+                    // A record without a usable token (it got a 401 before this reload).
+                    None => first && session.has_record(),
+                    Some(token) => {
+                        crate::auth::should_renew(crate::auth::token_expires_at(&token), now)
+                    }
+                };
+                if renew && let Some(token) = crate::api::client::refresh_from_cookie().await {
+                    session.sign_in(&token);
+                }
+                first = false;
+                get_driver().sleep(10 * 60_000).await;
             }
         }));
     }

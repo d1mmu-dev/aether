@@ -44,12 +44,20 @@ async fn on(pool: PgPool) -> On {
     let res = server
         .post("/api/auth/2fa/enable")
         .authorization_bearer(&token)
-        .json(&json!({ "token": totp::code_at(&secret, now_step()) }))
+        .json(&json!({ "token": totp::code_at(&secret, now_step()) , "password": "password1" }))
         .await;
     res.assert_status_ok();
-    let recovery: Vec<String> =
-        serde_json::from_value(res.json::<Value>()["recoveryCodes"].clone()).unwrap();
+    let answer: Value = res.json();
+    let recovery: Vec<String> = serde_json::from_value(answer["recoveryCodes"].clone()).unwrap();
     assert_eq!(recovery.len(), 10);
+    // Turning 2FA on ends the other tokens; the answer carries this sign-in's next one.
+    let old = token;
+    let token = answer["token"].as_str().unwrap().to_owned();
+    server
+        .get("/api/auth/me")
+        .authorization_bearer(&old)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
     On {
         server,
         token,
@@ -184,7 +192,7 @@ async fn setup_and_enable_guard_their_state(pool: PgPool) {
     let res = server
         .post("/api/auth/2fa/enable")
         .authorization_bearer(&token)
-        .json(&json!({ "token": "123456" }))
+        .json(&json!({ "token": "123456" , "password": "password1" }))
         .await;
     res.assert_status(StatusCode::BAD_REQUEST);
     assert!(
@@ -209,15 +217,26 @@ async fn setup_and_enable_guard_their_state(pool: PgPool) {
     server
         .post("/api/auth/2fa/enable")
         .authorization_bearer(&token)
-        .json(&json!({ "token": totp::code_at(&first, now_step()) }))
+        .json(&json!({ "token": totp::code_at(&first, now_step()) , "password": "password1" }))
         .await
         .assert_status(StatusCode::BAD_REQUEST);
-    server
+    let enabled = server
         .post("/api/auth/2fa/enable")
         .authorization_bearer(&token)
-        .json(&json!({ "token": totp::code_at(&second, now_step()) }))
+        .json(&json!({ "token": totp::code_at(&second, now_step()) , "password": "password1" }))
+        .await;
+    enabled.assert_status_ok();
+    // Turning 2FA on ends the other sessions and hands this one a new token.
+    let old = token;
+    let token = enabled.json::<Value>()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    server
+        .get("/api/auth/me")
+        .authorization_bearer(&old)
         .await
-        .assert_status_ok();
+        .assert_status(StatusCode::UNAUTHORIZED);
     let res = server
         .post("/api/auth/2fa/setup")
         .authorization_bearer(&token)
@@ -239,12 +258,13 @@ async fn an_admin_reset_turns_it_off_and_ends_sessions(pool: PgPool) {
         .await
         .json();
     let secret = totp::secret_from_text(setup["secret"].as_str().unwrap()).unwrap();
-    server
+    let enabled: Value = server
         .post("/api/auth/2fa/enable")
         .authorization_bearer(&ana_token)
-        .json(&json!({ "token": totp::code_at(&secret, now_step()) }))
+        .json(&json!({ "token": totp::code_at(&secret, now_step()) , "password": "password1" }))
         .await
-        .assert_status_ok();
+        .json();
+    let ana_token = enabled["token"].as_str().unwrap().to_owned();
     let users: Value = server
         .get("/api/auth/users")
         .authorization_bearer(&admin_token)
@@ -277,4 +297,34 @@ async fn an_admin_reset_turns_it_off_and_ends_sessions(pool: PgPool) {
         .assert_status(StatusCode::UNAUTHORIZED);
     let res = login(&server, None).await;
     assert!(res.json::<Value>()["token"].is_string());
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn turning_on_needs_the_password(pool: PgPool) {
+    let state = common::state(pool);
+    let (_, token) = common::user_with_token(&state, "ana").await;
+    let server = TestServer::new(aether_api::router(state)).unwrap();
+    let setup: Value = server
+        .post("/api/auth/2fa/setup")
+        .authorization_bearer(&token)
+        .await
+        .json();
+    let secret = totp::secret_from_text(setup["secret"].as_str().unwrap()).unwrap();
+    for body in [
+        json!({ "token": totp::code_at(&secret, now_step()) }),
+        json!({ "token": totp::code_at(&secret, now_step()), "password": "wrong-pass" }),
+    ] {
+        server
+            .post("/api/auth/2fa/enable")
+            .authorization_bearer(&token)
+            .json(&body)
+            .await
+            .assert_status(StatusCode::BAD_REQUEST);
+    }
+    let status: Value = server
+        .get("/api/auth/2fa/status")
+        .authorization_bearer(&token)
+        .await
+        .json();
+    assert_eq!(status["enabled"], false);
 }

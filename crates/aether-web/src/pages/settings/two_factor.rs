@@ -86,10 +86,11 @@ pub(super) fn render(ctx: &Ctx) -> DomNode {
         let token = vertigo::transaction(|c| code.get(c)).trim().to_owned();
         let pass = vertigo::transaction(|c| password.get(c));
         let (path, body) = match current {
+            // Turning it on needs the password too: a stolen session alone cannot (audit A-3).
             Panel::Setup(_) => (
                 "/api/auth/2fa/enable",
                 TwoFactorProof {
-                    password: None,
+                    password: Some(pass),
                     token,
                 },
             ),
@@ -134,6 +135,10 @@ pub(super) fn render(ctx: &Ctx) -> DomNode {
                 };
                 match answer {
                     Ok(Some(list)) => {
+                        // Turning it on ended the other sign-ins; this one goes on with a new token.
+                        if let Some(token) = &list.token {
+                            ctx.session.sign_in(token);
+                        }
                         enabled.set(Some(true));
                         panel.set(Panel::Codes(list.recovery_codes));
                     }
@@ -194,6 +199,9 @@ pub(super) fn render(ctx: &Ctx) -> DomNode {
                     <img src={s.qr_code} alt={t(Msg::TwoFactorQrAlt)} width="220" height="220" class="rounded-lg bg-white p-2" />
                     <p class="text-xs text-[var(--text-muted)]">{t(Msg::TwoFactorSecretText)}</p>
                     <input id="two-factor-secret" readonly="readonly" spellcheck="false" aria-label={t(Msg::TwoFactorSecretText)} class={FIELD} value={s.secret} />
+                    <input type="password" name="two-factor-password" autocomplete="current-password"
+                        aria-label={t(Msg::CurrentPassword)} placeholder={t(Msg::CurrentPassword)} class={FIELD}
+                        value={password.clone()} on_input={bind!(password, |v: String| password.set(v))} />
                     {code_input}
                     {actions(Msg::TwoFactorEnable)}
                 </form>

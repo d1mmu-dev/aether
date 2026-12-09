@@ -299,10 +299,10 @@ fn sort_json(value: &mut Value, keys: &[&str]) {
     match value {
         Value::Object(map) => {
             for (key, v) in map.iter_mut() {
-                if keys.contains(&key.as_str()) {
-                    if let Value::Array(items) = v {
-                        items.sort_by_key(|i| i["id"].as_str().unwrap_or_default().to_owned());
-                    }
+                if keys.contains(&key.as_str())
+                    && let Value::Array(items) = v
+                {
+                    items.sort_by_key(|i| i["id"].as_str().unwrap_or_default().to_owned());
                 }
                 sort_json(v, keys);
             }
@@ -362,15 +362,16 @@ fn xml_to_json(xml: &str) -> Value {
         if s == "true" || s == "false" {
             return json!(s == "true");
         }
-        if let Ok(i) = s.parse::<i64>() {
-            if i.to_string() == s {
-                return json!(i);
-            }
+        if let Ok(i) = s.parse::<i64>()
+            && i.to_string() == s
+        {
+            return json!(i);
         }
-        if let Ok(f) = s.parse::<f64>() {
-            if f.is_finite() && f.to_string() == s {
-                return json!(f);
-            }
+        if let Ok(f) = s.parse::<f64>()
+            && f.is_finite()
+            && f.to_string() == s
+        {
+            return json!(f);
         }
         json!(s)
     }
@@ -381,7 +382,9 @@ fn xml_to_json(xml: &str) -> Value {
         for attr in start.attributes() {
             let attr = attr.unwrap();
             let key = String::from_utf8(attr.key.as_ref().to_vec()).unwrap();
-            let value = attr.unescape_value().unwrap();
+            let value = attr
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                .unwrap();
             // Ids and names are strings even when they look like numbers (`parent="1"`).
             let value = if STRING_ATTRS.contains(&key.as_str())
                 || (key == "id" && !path.ends_with("/musicFolder"))
@@ -394,10 +397,11 @@ fn xml_to_json(xml: &str) -> Value {
         }
         // Lists below this element exist even when XML wrote no element for them.
         for list in aether_subsonic::response::list_names() {
-            if let Some(rest) = list.strip_prefix(&format!("{path}/")) {
-                if !rest.contains('/') && path != "subsonic-response" {
-                    map.insert(rest.to_owned(), json!([]));
-                }
+            if let Some(rest) = list.strip_prefix(&format!("{path}/"))
+                && !rest.contains('/')
+                && path != "subsonic-response"
+            {
+                map.insert(rest.to_owned(), json!([]));
             }
         }
         Open {
@@ -466,9 +470,20 @@ fn xml_to_json(xml: &str) -> Value {
                 }
             }
             Event::Text(t) => {
-                let text = t.unescape().unwrap();
                 if let Some(top) = stack.last_mut() {
-                    top.text.push_str(&text);
+                    top.text.push_str(&t.decode().unwrap());
+                }
+            }
+            // Entity references arrive apart from the text since quick-xml 0.38.
+            Event::GeneralRef(r) => {
+                if let Some(top) = stack.last_mut() {
+                    match r.resolve_char_ref().unwrap() {
+                        Some(c) => top.text.push(c),
+                        None => top.text.push_str(
+                            quick_xml::escape::resolve_predefined_entity(&r.decode().unwrap())
+                                .unwrap(),
+                        ),
+                    }
                 }
             }
             Event::Eof => panic!("no root element"),

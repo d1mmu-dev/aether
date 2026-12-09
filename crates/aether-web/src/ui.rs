@@ -63,17 +63,37 @@ pub struct Ctx {
     pub home: crate::pages::home_cache::Shared,
     /// The library's mood summary for the collection band and card dots, kept across visits.
     pub moods: crate::library_moods::Shared,
+    /// The notification bell's count, list and panel (D-393), shared by both top bars.
+    pub alerts: crate::alerts::Shared,
     /// Interface language and theme (device-level in this slice).
     pub prefs: crate::prefs::Prefs,
 }
 
 impl Ctx {
+    /// Signs out: the server ends the session and drops the refresh cookie first (audit A-2), then
+    /// this page forgets the token. A failed call (offline) still signs the page out.
     pub fn sign_out(&self) {
-        self.client.retire();
-        self.player.stop();
-        self.session.sign_out();
-        get_driver().history_replace("/login");
-        vertigo::js! { window.location.replace("/login") };
+        self.end_session("/api/auth/logout");
+    }
+
+    /// Signs every device of the account out, this one included.
+    pub fn sign_out_everywhere(&self) {
+        self.end_session("/api/auth/logout-all");
+    }
+
+    fn end_session(&self, path: &'static str) {
+        let ctx = self.clone();
+        get_driver().spawn(async move {
+            let _ = ctx
+                .client
+                .post::<_, serde_json::Value>(path, &serde_json::json!({}))
+                .await;
+            ctx.client.retire();
+            ctx.player.stop();
+            ctx.session.sign_out();
+            get_driver().history_replace("/login");
+            vertigo::js! { window.location.replace("/login") };
+        });
     }
 
     /// Shows `message` in the toast for four seconds (a newer message replaces it and restarts the clock).
@@ -217,8 +237,8 @@ pub fn pager(
     }
 }
 
-/// `/api/library/cover-art/<id>?size=<n>&token=<token>`: `<img>` cannot send headers, so the access token
-/// travels in the query, as in the legacy app. `None` when there is no art id or no session.
+/// `/api/library/cover-art/<id>?size=<n>&token=<token>`: `<img>` cannot send headers, so a stream
+/// token travels in the query (the server refuses an access token there, D-389). `None` when there is no art id or no session.
 pub fn cover_url(art_id: &str, size: u32, token: Option<&str>) -> Option<String> {
     if art_id.is_empty() {
         return None;

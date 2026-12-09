@@ -466,23 +466,22 @@ async fn gather(ctx: &IdentCtx, a: &ArtistForEnrichment) -> Gathered {
                         .await
                         .map(|n| (n, "wikidata"));
                 }
-                if found.is_none() && current < image_rank(Some("fanart")) {
-                    if let (Some(id), Some(key)) = (mbid, ctx.fanart_key().await) {
-                        if let Outcome::Answered(Some(url)) =
-                            fanart::artist_image(net, &key, id).await
-                        {
-                            found = download_image(ctx, a.id, "fanart", &url)
-                                .await
-                                .map(|n| (n, "fanart"));
-                        }
-                    }
+                if found.is_none()
+                    && current < image_rank(Some("fanart"))
+                    && let (Some(id), Some(key)) = (mbid, ctx.fanart_key().await)
+                    && let Outcome::Answered(Some(url)) = fanart::artist_image(net, &key, id).await
+                {
+                    found = download_image(ctx, a.id, "fanart", &url)
+                        .await
+                        .map(|n| (n, "fanart"));
                 }
-                if found.is_none() && current < image_rank(Some("deezer")) {
-                    if let Some(url) = deezer_hit.as_ref().and_then(|h| h.picture.as_deref()) {
-                        found = download_image(ctx, a.id, "deezer", url)
-                            .await
-                            .map(|n| (n, "deezer"));
-                    }
+                if found.is_none()
+                    && current < image_rank(Some("deezer"))
+                    && let Some(url) = deezer_hit.as_ref().and_then(|h| h.picture.as_deref())
+                {
+                    found = download_image(ctx, a.id, "deezer", url)
+                        .await
+                        .map(|n| (n, "deezer"));
                 }
             }
             Local::None => {}

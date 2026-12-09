@@ -166,6 +166,7 @@ fn route_of(ctx: &Ctx) -> Computed<Route> {
 
 /// The whole signed-in frame around `page`.
 pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
+    crate::alerts::start(ctx);
     let route = route_of(ctx);
     let panel_open = Value::new(false);
     // The phone / tablet queue sheet, and the clear-queue dialog both queue views open.
@@ -198,6 +199,7 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
             {shortcut_listener(ctx)}
             {top_bar_desktop(ctx, route.clone(), version_chip(&ctx.prefs, &wn, open_whats_new.clone()))}
             {top_bar_mobile(ctx, route.clone())}
+            {crate::alerts::panel(ctx)}
             {drawer(ctx, &wn, open_whats_new)}
             <div class="flex-1 flex gap-2 p-2 pt-0 overflow-hidden tablet:contents">
                 {sidebar(ctx, route.clone())}
@@ -279,7 +281,13 @@ fn profile_switcher_data(ctx: &Ctx) -> DomNode {
             let picture = crate::pages::profiles::avatar(p);
             let name = p.name.clone();
             let profile = (*p).clone();
-            let click = bind!(ctx, busy, error, |_| crate::pages::profiles::choose(&ctx, profile.clone(), busy.clone(), error.clone()));
+            // A locked switch (audit A-1) asks for the PIN or password on the profiles page.
+            let locked = aether_api_types::profiles::switch_is_locked(current.kind, p.kind);
+            let click = bind!(ctx, busy, error, |_| if locked {
+                ctx.router.set(Route::Profiles);
+            } else {
+                crate::pages::profiles::choose(&ctx, profile.clone(), crate::api::profiles::Unlock::None, busy.clone(), error.clone());
+            });
             dom! { <button class="w-full flex items-center gap-3 p-2 rounded-lg hover:bg-white/10 text-left disabled:opacity-50" on_click={click} disabled={flag(busy.to_computed())}>{picture}<span>{name}</span></button> }
         }).collect();
         let manage = if crate::auth::is_main(Some(current)) {
@@ -443,6 +451,7 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>, version_chip: DomNode) -> 
                 </form>
             </div>
             <div class="w-72 flex items-center justify-end gap-2 px-2">
+                {crate::alerts::bell(ctx, false)}
                 <button on_click={scan} disabled={flag(scan_disabled)} class={sync_class}
                     aria-label={ctx.prefs.text(Msg::SyncLibrary)} title={ctx.prefs.text(Msg::SyncLibrary)} name="scan">
                     {spin}
@@ -478,6 +487,7 @@ fn top_bar_mobile(ctx: &Ctx, route: Computed<Route>) -> DomNode {
                         class="w-full h-11 pl-10 pr-3 bg-[var(--bg-hover)] hover:bg-(--border-subtle) border-2 border-transparent focus:border-white/20 rounded-full text-sm text-white placeholder-gray-400 transition-all duration-200 outline-none" />
                 </div>
             </form>
+            {crate::alerts::bell(ctx, true)}
             {profile_switcher(ctx)}
         </header>
     }
@@ -1236,6 +1246,7 @@ mod side_panel_tests {
             vibe: Default::default(),
             home: Default::default(),
             moods: Default::default(),
+            alerts: Default::default(),
             prefs: Prefs::new(Rc::new(MemoryStorage::default()), None),
         }
     }

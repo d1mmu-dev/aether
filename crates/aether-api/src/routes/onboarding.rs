@@ -52,8 +52,10 @@ async fn status(
 
 async fn register(
     State(state): State<AppState>,
+    headers: HeaderMap,
     ApiJson(body): ApiJson<Credentials>,
-) -> Result<Json<RegisterResponse>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
     let username = body.username.trim().to_string();
     if !(3..=users::MAX_USERNAME_CHARS).contains(&username.chars().count()) {
         return Err(ApiError::Invalid(
@@ -86,18 +88,23 @@ async fn register(
         Registration::Closed => Err(ApiError::Forbidden("Registration is closed")),
         Registration::UsernameTaken => Err(ApiError::BadRequest("Username already taken".into())),
         Registration::Created(user) => {
-            let token = state.jwt.issue_access(
-                user.account(),
-                user.main_profile(),
-                &user.username,
-                &user.role,
-                user.token_version,
-            );
+            let started = crate::sessions::start(
+                &state,
+                &crate::sessions::Owner {
+                    account: user.account(),
+                    profile: user.main_profile(),
+                    username: &user.username,
+                    role: &user.role,
+                    token_version: user.token_version,
+                },
+                &headers,
+            )
+            .await?;
             let profile =
                 crate::routes::auth::load_profile(&state, user.account(), user.main_profile())
                     .await?;
-            Ok(Json(RegisterResponse {
-                token,
+            let mut response = Json(RegisterResponse {
+                token: started.access,
                 user: UserSummary {
                     id: user.id,
                     username: user.username,
@@ -105,7 +112,10 @@ async fn register(
                     onboarding_complete: false,
                 },
                 profile: Some(profile),
-            }))
+            })
+            .into_response();
+            crate::sessions::set_cookie(&mut response, &started.refresh, &headers);
+            Ok(response)
         }
     }
 }

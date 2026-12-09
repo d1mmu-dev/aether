@@ -2,10 +2,19 @@
 //! and `/rest`.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::LazyLock;
 
 use aether_db::identity::CoverOwner;
 use aether_library::artwork;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
+
+/// Concurrent library-cover jobs (audit C-3): a cache miss decodes and resizes an image that can
+/// allocate hundreds of MiB, so only half the cores (at least 2) run at once.
+static COVER_JOBS: LazyLock<Semaphore> = LazyLock::new(|| {
+    let cpus = std::thread::available_parallelism().map_or(2, |n| n.get());
+    Semaphore::new((cpus / 2).max(2))
+});
 
 use super::MediaError;
 use crate::state::AppState;
@@ -121,6 +130,10 @@ async fn library_cover(
         cap,
         paths,
     };
+    let permit = COVER_JOBS
+        .acquire()
+        .await
+        .map_err(|e| MediaError::Internal(e.into()))?;
     let bytes = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Vec<u8>>> {
         // Another request can evict or remove this entry between our steps; build once more.
         match job.run() {
@@ -130,6 +143,7 @@ async fn library_cover(
     })
     .await
     .map_err(|e| MediaError::Internal(e.into()))??;
+    drop(permit);
     Ok(bytes)
 }
 

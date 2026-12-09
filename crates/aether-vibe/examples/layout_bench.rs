@@ -138,13 +138,17 @@ fn main() {
         let max_score = f64::from_le_bytes(bytes[8..16].try_into().unwrap());
         let mut at = 16;
         let idx: Vec<u32> = bytes[at..at + 4 * n * k]
-            .chunks_exact(4)
-            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b))
             .collect();
         at += 4 * n * k;
         let score: Vec<f64> = bytes[at..at + 8 * n * k]
-            .chunks_exact(8)
-            .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|b| f64::from_le_bytes(*b))
             .collect();
         let near = NearestColumns {
             k,

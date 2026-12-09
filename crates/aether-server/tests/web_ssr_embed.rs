@@ -55,6 +55,7 @@ fn config() -> Config {
         web_build_dir: None,
         web_ssr_port: aether_core::config::DEFAULT_WEB_SSR_PORT,
         allowed_origins: vec![],
+        trusted_proxies: vec![],
         log_level: "info".into(),
         session_secret: None,
         settings_encryption_key: None,

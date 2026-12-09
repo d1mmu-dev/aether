@@ -41,11 +41,48 @@ pub async fn list(client: &ApiClient) -> Result<ProfilesResponse, ApiError> {
     client.get(LIST_PATH).await
 }
 
-pub async fn switch(client: &ApiClient, profile: &Profile) -> Result<SwitchResponse, ApiError> {
+/// What unlocks a locked switch (audit A-1).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Unlock {
+    None,
+    Pin(String),
+    Password(String),
+}
+
+pub fn switch_body(unlock: Unlock) -> SwitchProfile {
+    match unlock {
+        Unlock::None => SwitchProfile::default(),
+        Unlock::Pin(pin) => SwitchProfile {
+            pin: Some(pin),
+            ..Default::default()
+        },
+        Unlock::Password(password) => SwitchProfile {
+            password: Some(password),
+            ..Default::default()
+        },
+    }
+}
+
+pub async fn switch(
+    client: &ApiClient,
+    profile: &Profile,
+    unlock: Unlock,
+) -> Result<SwitchResponse, ApiError> {
     client
-        .post(
-            &switch_path(&profile.id.to_string()),
-            &SwitchProfile::default(),
+        .post(&switch_path(&profile.id.to_string()), &switch_body(unlock))
+        .await
+}
+
+/// Sets the profile PIN (`Some`) or removes it (`None`); the account password confirms it.
+pub async fn set_pin(
+    client: &ApiClient,
+    password: String,
+    pin: Option<String>,
+) -> Result<serde_json::Value, ApiError> {
+    client
+        .put(
+            &format!("{LIST_PATH}/pin"),
+            &aether_api_types::profiles::SetProfilePin { password, pin },
         )
         .await
 }

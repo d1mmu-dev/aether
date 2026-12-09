@@ -163,10 +163,10 @@ fn check_request(request: &StationRequest<'_>) -> Result<(), String> {
     if request.seed.is_none() && request.offset > 0 {
         return Err("an offset needs the seed of the order it counts into".into());
     }
-    if let Some(seed) = request.seed {
-        if !seed_is_valid(seed) {
-            return Err("a seed is 1 to 128 letters, digits, - or _".into());
-        }
+    if let Some(seed) = request.seed
+        && !seed_is_valid(seed)
+    {
+        return Err("a seed is 1 to 128 letters, digits, - or _".into());
     }
     Ok(())
 }

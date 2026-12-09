@@ -384,7 +384,7 @@ pub async fn songs_by_genre(
 /// effective album genres. Genres group by `genres.key`; the name is the `genres` row's, else
 /// the person's spelling. A person's tag equal to the artist's name is dropped (as upstream).
 pub async fn genre_counts(pool: &PgPool) -> sqlx::Result<Vec<(String, i64, i64)>> {
-    let rows = sqlx::query!(
+    let rows = sqlx::query_as::<_, (String, i64, i64)>(
         r#"WITH tg AS (
                SELECT t.id AS track_id, t.album_id, g.key, g.name, 0 AS pri
                FROM track_genres_effective e
@@ -408,22 +408,23 @@ pub async fn genre_counts(pool: &PgPool) -> sqlx::Result<Vec<(String, i64, i64)>
                JOIN artist_own_genres o ON o.artist_id = al.artist_id
                WHERE o.key <> lower(regexp_replace(btrim(ar.name), '\s+', ' ', 'g'))),
            names AS (
-               SELECT DISTINCT ON (key) key, name FROM tg ORDER BY key, pri, name)
-           SELECT n.name AS "name!",
-                  (SELECT count(DISTINCT tg.track_id) FROM tg WHERE tg.key = n.key) AS "songs!",
-                  (SELECT count(DISTINCT ag.album_id) FROM ag
-                    WHERE ag.key = n.key
-                      AND EXISTS (SELECT 1 FROM tracks t
-                                  WHERE t.album_id = ag.album_id AND t.missing_since IS NULL)) AS "albums!"
+               SELECT DISTINCT ON (key) key, name FROM tg ORDER BY key, pri, name),
+           songs AS (
+               SELECT key, count(DISTINCT track_id) AS n FROM tg GROUP BY key),
+           albums AS (
+               SELECT ag.key, count(DISTINCT ag.album_id) AS n FROM ag
+               WHERE EXISTS (SELECT 1 FROM tracks t
+                             WHERE t.album_id = ag.album_id AND t.missing_since IS NULL)
+               GROUP BY ag.key)
+           SELECT n.name, coalesce(songs.n, 0), coalesce(albums.n, 0)
            FROM names n
-           ORDER BY lower(n.name), n.name, n.key"#
+           LEFT JOIN songs ON songs.key = n.key
+           LEFT JOIN albums ON albums.key = n.key
+           ORDER BY lower(n.name), n.name, n.key"#,
     )
     .fetch_all(pool)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| (r.name, r.songs, r.albums))
-        .collect())
+    Ok(rows)
 }
 
 /// The artist's songs, most played first (plays of all users), then by title. The name is matched

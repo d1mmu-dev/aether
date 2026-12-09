@@ -527,6 +527,25 @@ pub async fn set_password(
     Ok(version)
 }
 
+/// The account's profile PIN hash, if it has one.
+pub async fn profile_pin_hash(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT profile_pin_hash FROM users WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map(Option::flatten)
+}
+
+/// Sets (or with `None` clears) the account's profile PIN hash.
+pub async fn set_profile_pin_hash(pool: &PgPool, id: Uuid, hash: Option<&str>) -> sqlx::Result<()> {
+    sqlx::query("UPDATE users SET profile_pin_hash = $2 WHERE id = $1")
+        .bind(id)
+        .bind(hash)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn bump_token_version(pool: &PgPool, id: Uuid) -> sqlx::Result<i32> {
     sqlx::query_scalar!(
         "UPDATE users SET token_version = token_version + 1 WHERE id = $1 RETURNING token_version",

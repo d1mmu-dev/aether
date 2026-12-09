@@ -134,7 +134,7 @@ struct Inner {
     ffmpeg: PathBuf,
     timeout: Option<Duration>,
     start_gate: Option<Arc<Semaphore>>,
-    permits: Semaphore,
+    permits: Arc<Semaphore>,
     running: Mutex<HashMap<String, Running>>,
     evict_lock: Mutex<()>,
     spawned: AtomicUsize,
@@ -210,7 +210,7 @@ impl Transcoder {
                 ffmpeg: options.ffmpeg.unwrap_or_else(|| PathBuf::from("ffmpeg")),
                 timeout: options.timeout,
                 start_gate: options.start_gate,
-                permits: Semaphore::new(limit.max(1)),
+                permits: Arc::new(Semaphore::new(limit.max(1))),
                 running: Mutex::new(HashMap::new()),
                 evict_lock: Mutex::new(()),
                 spawned: AtomicUsize::new(0),
@@ -262,6 +262,22 @@ impl Transcoder {
             }
             Plan::Start => {}
         }
+        // Take a process slot before the temp file exists: waiting requests hold no fd (audit C-2).
+        let permit = self
+            .inner
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| std::io::Error::other("transcoder closed"))?;
+        match self.plan(&key, &final_path, None) {
+            Plan::Join(out) => return Ok(out),
+            Plan::Cached => {
+                touch(&final_path);
+                return Ok(TranscodeOutput::Cached(final_path));
+            }
+            Plan::Start => {}
+        }
         std::fs::create_dir_all(&self.inner.dir)?;
         let part = tempfile::Builder::new()
             .prefix(&format!("{key}-"))
@@ -286,6 +302,7 @@ impl Transcoder {
         let inner = self.inner.clone();
         let source = source.to_path_buf();
         tokio::spawn(async move {
+            let _permit = permit;
             let mut guard = Guard {
                 inner: inner.clone(),
                 key,
@@ -356,11 +373,6 @@ impl Transcoder {
 
 /// Waits for a process slot, then runs ffmpeg under a deadline.
 async fn transcode(inner: &Inner, source: &Path, dest: &Path, kbps: u32) -> Result<(), String> {
-    let _permit = inner
-        .permits
-        .acquire()
-        .await
-        .map_err(|_| "transcoder closed".to_string())?;
     let deadline = match inner.timeout {
         Some(t) => t,
         None => {

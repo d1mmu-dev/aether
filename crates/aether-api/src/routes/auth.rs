@@ -2,11 +2,13 @@ use std::time::Instant;
 
 use aether_api_types::auth::{Credentials, LoginResponse, MeResponse, UserSummary};
 use aether_api_types::profiles::{Profile, ProfileKind};
-use aether_core::auth::{TokenKind, hash_password, verify_dummy, verify_password};
+use aether_core::auth::{hash_password, verify_dummy, verify_password};
 use aether_core::profile::{AccountId, ProfileId};
 use aether_db::profiles;
 use aether_db::users::{self, Deletion, MAX_USERNAME_CHARS};
+use axum::body::Bytes;
 use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -18,6 +20,7 @@ use crate::auth::{AdminUser, AuthUser, ClientIp};
 use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::revoke_sessions;
+use crate::sessions;
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
@@ -25,6 +28,7 @@ pub fn routes() -> Router<AppState> {
         .route("/auth/login", post(login))
         .route("/auth/refresh", post(refresh))
         .route("/auth/logout", post(logout))
+        .route("/auth/logout-all", post(logout_all))
         .route("/auth/me", get(me))
         .route("/auth/stream-ticket", post(stream_ticket))
         .route("/auth/change-password", post(change_password))
@@ -74,6 +78,7 @@ fn rate_limited(blocked: crate::login_limit::Blocked) -> ApiError {
 async fn login(
     State(state): State<AppState>,
     ClientIp(ip): ClientIp,
+    headers: HeaderMap,
     ApiJson(body): ApiJson<Credentials>,
 ) -> Result<axum::response::Response, ApiError> {
     use axum::response::IntoResponse;
@@ -162,19 +167,21 @@ async fn login(
     }
     // A sign-in lands in the main profile; the client offers the others from there.
     let profile = load_profile(&state, user.account(), user.main_profile()).await?;
-    Ok(Json(LoginResponse {
-        token: state.jwt.issue_access(
-            user.account(),
-            user.main_profile(),
-            &user.username,
-            &user.role,
-            user.token_version,
-        ),
-        refresh_token: state.jwt.issue_refresh(
-            user.account(),
-            user.main_profile(),
-            user.token_version,
-        ),
+    let started = sessions::start(
+        &state,
+        &sessions::Owner {
+            account: user.account(),
+            profile: user.main_profile(),
+            username: &user.username,
+            role: &user.role,
+            token_version: user.token_version,
+        },
+        &headers,
+    )
+    .await?;
+    let mut response = Json(LoginResponse {
+        token: started.access,
+        refresh_token: started.refresh.clone(),
         user: UserSummary {
             id: user.id,
             username: user.username,
@@ -183,61 +190,144 @@ async fn login(
         },
         profile: Some(profile),
     })
-    .into_response())
+    .into_response();
+    sessions::set_cookie(&mut response, &started.refresh, &headers);
+    Ok(response)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct RefreshBody {
     refresh_token: Option<String>,
 }
 
-async fn refresh(
-    State(state): State<AppState>,
-    ApiJson(body): ApiJson<RefreshBody>,
-) -> Result<Json<Value>, ApiError> {
-    let token = body
-        .refresh_token
-        .filter(|t| !t.is_empty())
-        .ok_or_else(|| ApiError::BadRequest("Refresh token required".into()))?;
-    let claims = state
-        .jwt
-        .decode(&token)
-        .ok()
-        .filter(|c| c.kind() == Some(TokenKind::Refresh))
-        .ok_or(ApiError::Unauthorized("Invalid refresh token"))?;
-    // The profile must still belong to the account (deleted, or a `profileId` of another
-    // account, is refused); a refresh keeps the token's profile.
-    let Some(session) =
-        users::find_session(&state.pool, claims.account(), claims.profile()).await?
-    else {
-        let account_exists = users::find_by_id(&state.pool, claims.user_id)
-            .await?
-            .is_some();
-        return Err(ApiError::Unauthorized(if account_exists {
-            "Profile not found"
-        } else {
-            "User not found"
-        }));
+/// The refresh token of a request: the JSON body's (non-browser clients), else the cookie's.
+/// The flag says whether it came from the cookie.
+fn presented_refresh(
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<Option<(String, bool)>, ApiError> {
+    let from_body = if body.is_empty() {
+        None
+    } else {
+        serde_json::from_slice::<RefreshBody>(body)
+            .map_err(|_| ApiError::BadRequest("Invalid request body".into()))?
+            .refresh_token
+            .filter(|t| !t.is_empty())
     };
-    if session.token_version != claims.token_version {
-        return Err(ApiError::Unauthorized("Token invalidated"));
+    if let Some(token) = from_body {
+        return Ok(Some((token, false)));
     }
-    Ok(Json(json!({
-        "token": state.jwt.issue_access(
-            session.account,
-            session.profile,
-            &session.username,
-            &session.role,
-            session.token_version,
-        ),
-        "refreshToken": state.jwt.issue_refresh(session.account, session.profile, session.token_version),
-    })))
+    if !sessions::same_origin(headers) {
+        return Err(ApiError::Forbidden("Cross-site request refused"));
+    }
+    Ok(sessions::cookie_token(headers).map(|t| (t, true)))
 }
 
-/// Tokens are stateless; the client forgets them.
-async fn logout() -> Json<Value> {
-    Json(json!({ "message": "Logged out" }))
+/// A new access token for the session the refresh token names, and a new refresh token in its
+/// place (audit A-2): in the cookie when it came in one, else in the body. A replaced token used
+/// again ends the session.
+async fn refresh(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<axum::response::Response, ApiError> {
+    use aether_db::auth_sessions::Rotation;
+    use axum::response::IntoResponse;
+    let (token, from_cookie) = presented_refresh(&headers, &body)?
+        .ok_or_else(|| ApiError::BadRequest("Refresh token required".into()))?;
+    let (next, next_hash) = aether_core::auth::new_refresh_token();
+    let rotation = aether_db::auth_sessions::rotate(
+        &state.pool,
+        &aether_core::auth::refresh_hash(&token),
+        &next_hash,
+        sessions::ttl(),
+        time::Duration::seconds(aether_core::auth::REFRESH_GRACE_SECS),
+    )
+    .await?;
+    let (session, rotated) = match rotation {
+        Rotation::Rotated(s) => (s, true),
+        Rotation::Grace(s) => (s, false),
+        Rotation::Reused => {
+            tracing::warn!("a replaced refresh token was used again; its session is ended");
+            return Err(ApiError::Unauthorized("Invalid refresh token"));
+        }
+        Rotation::Unknown => return Err(ApiError::Unauthorized("Invalid refresh token")),
+    };
+    let Some(user) = users::find_session(&state.pool, session.account, session.profile).await?
+    else {
+        aether_db::auth_sessions::delete(&state.pool, session.id).await?;
+        return Err(ApiError::Unauthorized("Profile not found"));
+    };
+    // A password change, 2FA change or admin reset since the sign-in ends it.
+    if user.token_version != session.token_version {
+        aether_db::auth_sessions::delete(&state.pool, session.id).await?;
+        return Err(ApiError::Unauthorized("Token invalidated"));
+    }
+    let access = state.jwt.issue_session_access(
+        user.account,
+        user.profile,
+        &user.username,
+        &user.role,
+        user.token_version,
+        session.id,
+    );
+    let mut response = if rotated && !from_cookie {
+        Json(json!({ "token": access, "refreshToken": next })).into_response()
+    } else {
+        Json(json!({ "token": access })).into_response()
+    };
+    if rotated && from_cookie {
+        sessions::set_cookie(&mut response, &next, &headers);
+    }
+    Ok(response)
+}
+
+/// Ends this sign-in: the session named by the refresh token (cookie or body) and by the access
+/// token. Always succeeds, so a client can always forget its tokens.
+async fn logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    if let Ok(Some((token, _))) = presented_refresh(&headers, &body) {
+        aether_db::auth_sessions::delete_by_token(
+            &state.pool,
+            &aether_core::auth::refresh_hash(&token),
+        )
+        .await?;
+    }
+    if let Some(sid) = crate::auth::bearer_token(&headers)
+        .and_then(|t| state.jwt.decode(t).ok())
+        .and_then(|c| c.sid)
+    {
+        aether_db::auth_sessions::delete(&state.pool, sid).await?;
+    }
+    let mut response = Json(json!({ "message": "Logged out" })).into_response();
+    sessions::clear_cookie(&mut response, &headers);
+    Ok(response)
+}
+
+/// Ends every sign-in of the account, this one too, and every token issued to it.
+async fn logout_all(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    headers: HeaderMap,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    if !auth.is_main_profile() {
+        return Err(ApiError::Forbidden(
+            "Only the main profile can sign out everywhere",
+        ));
+    }
+    let ended = aether_db::auth_sessions::delete_account(&state.pool, auth.account, None).await?;
+    users::bump_token_version(&state.pool, auth.account.into_uuid()).await?;
+    revoke_sessions(&state, auth.account);
+    tracing::info!(user = %auth.account.into_uuid(), ended, "signed out everywhere");
+    let mut response = Json(json!({ "message": "Signed out everywhere" })).into_response();
+    sessions::clear_cookie(&mut response, &headers);
+    Ok(response)
 }
 
 /// The account (`id`, `username`, ... as upstream) plus the profile the session acts as.
@@ -334,11 +424,32 @@ async fn change_password(
         .await?
         .ok_or_else(|| ApiError::Conflict("Password was changed concurrently, please retry"))?;
     tx.commit().await?;
+    // Every other sign-in ends; this one goes on with a token of the new version.
+    aether_db::auth_sessions::delete_account(&state.pool, auth.account, auth.session).await?;
+    if let Some(sid) = auth.session {
+        aether_db::auth_sessions::set_version(&state.pool, sid, version).await?;
+    }
     revoke_sessions(&state, auth.account);
+    let token = match auth.session {
+        Some(sid) => state.jwt.issue_session_access(
+            auth.account,
+            auth.profile,
+            &auth.username,
+            &auth.role,
+            version,
+            sid,
+        ),
+        None => state.jwt.issue_access(
+            auth.account,
+            auth.profile,
+            &auth.username,
+            &auth.role,
+            version,
+        ),
+    };
     Ok(Json(json!({
         "message": "Password changed successfully",
-        "token": state.jwt.issue_access(auth.account, auth.profile, &auth.username, &auth.role, version),
-        "refreshToken": state.jwt.issue_refresh(auth.account, auth.profile, version),
+        "token": token,
     })))
 }
 

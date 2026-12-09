@@ -109,6 +109,21 @@ catalogue! {
     ),
     CachesClear => ("Clear caches", "Wyczyść pamięć podręczną"),
     WorkersTitle => ("Audio analysis workers", "Wątki analizy dźwięku"),
+    RemoteMlTitle => ("Remote machine learning", "Zdalne uczenie maszynowe"),
+    RemoteMlHint => (
+        "Audio analysis runs on the first of these servers that answers (start one with the \"aether ml\" command, usually on a machine with a GPU). Without one, it runs on this server: on its GPU, else on the processor.",
+        "Analiza dźwięku działa na pierwszym z tych serwerów, który odpowiada (uruchom go poleceniem „aether ml”, zwykle na komputerze z GPU). Bez niego działa na tym serwerze: na jego GPU, a bez GPU na procesorze.",
+    ),
+    RemoteMlUrls => ("Server URLs, one per line, tried in order", "Adresy serwerów, jeden w linii, sprawdzane po kolei"),
+    RemoteMlSave => ("Save servers", "Zapisz serwery"),
+    RemoteMlKey => ("API key (optional, the same for every server: its AETHER_ML_API_KEY)", "Klucz API (opcjonalny, ten sam dla wszystkich serwerów: ich AETHER_ML_API_KEY)"),
+    RemoteMlKeySet => ("A key is saved. Type a new one to replace it.", "Klucz jest zapisany. Wpisz nowy, aby go zastąpić."),
+    RemoteMlKeyNone => ("No key: the servers must accept requests without one.", "Brak klucza: serwery muszą przyjmować zapytania bez niego."),
+    RemoteMlKeyClear => ("Remove key", "Usuń klucz"),
+    RemoteMlSaved => ("Servers saved and checked", "Serwery zapisane i sprawdzone"),
+    RemoteMlNone => ("No remote server: analysis runs on this server.", "Brak zdalnego serwera: analiza działa na tym serwerze."),
+    RemoteMlUnchecked => ("Not checked yet", "Jeszcze niesprawdzony"),
+    RemoteMlUnavailableTitle => ("Machine learning server unavailable", "Serwer uczenia maszynowego niedostępny"),
     WorkersHint => (
         "How many songs are analysed at once. More is faster and uses more processor and memory.",
         "Ile utworów jest analizowanych naraz. Więcej to szybciej, ale większe użycie procesora i pamięci.",
@@ -250,6 +265,19 @@ catalogue! {
     ChooseProfile => ("Choose profile", "Wybierz profil"),
     SwitchProfile => ("Switch profile", "Zmień profil"),
     WhoIsListening => ("Who's listening?", "Kto słucha?"),
+    ProfilePinAsk => ("Enter the profile PIN", "Wpisz PIN profilu"),
+    ProfilePasswordAsk => ("Enter the account password", "Wpisz hasło konta"),
+    ProfileUnlock => ("Switch", "Przełącz"),
+    ProfilePinTitle => ("Profile PIN", "PIN profilu"),
+    ProfilePinHint => ("Needed to switch into this profile from another one, or out of a Kids profile. Without a PIN the account password is asked.", "Wymagany przy przejściu na ten profil z innego oraz przy wyjściu z profilu dziecięcego. Bez PIN-u pytamy o hasło konta."),
+    ProfilePinNew => ("New PIN (4 to 8 digits)", "Nowy PIN (od 4 do 8 cyfr)"),
+    ProfilePinSave => ("Save PIN", "Zapisz PIN"),
+    ProfilePinRemove => ("Remove PIN", "Usuń PIN"),
+    ProfilePinSaved => ("PIN saved", "PIN zapisany"),
+    ProfilePinRemoved => ("PIN removed", "PIN usunięty"),
+    ProfilePinInvalid => ("The PIN must be 4 to 8 digits", "PIN musi mieć od 4 do 8 cyfr"),
+    SignOutEverywhere => ("Sign out everywhere", "Wyloguj wszędzie"),
+    SignOutEverywhereHint => ("Ends every sign-in of this account, on every device, this one included.", "Kończy wszystkie logowania tego konta na każdym urządzeniu, także na tym."),
     ManageProfiles => ("Manage profiles", "Zarządzaj profilami"),
     SignOut => ("Sign out", "Wyloguj się"),
     // library scan toasts
@@ -405,6 +433,17 @@ catalogue! {
     ),
     /// The change-password success (200); the server's body is not shown.
     PasswordChanged => ("Password changed successfully", "Hasło zostało zmienione"),
+    Notifications => ("Notifications", "Powiadomienia"),
+    NoAlerts => ("No alerts: you're all caught up", "Brak powiadomień: wszystko przeczytane"),
+    MarkAsRead => ("Mark as read", "Oznacz jako przeczytane"),
+    MarkAllAsRead => ("Mark all as read", "Oznacz wszystkie jako przeczytane"),
+    ClearAll => ("Clear all", "Wyczyść wszystkie"),
+    NewAlert => ("New: ", "Nowe: "),
+    View => ("View", "Pokaż"),
+    DownloadComplete => ("Download complete", "Pobieranie zakończone"),
+    DownloadFailed => ("Download failed", "Pobieranie nieudane"),
+    EnrichmentFailuresTitle => ("Enrichment failures", "Błędy wzbogacania danych"),
+    UnreadableSecretHint => ("The stored value could not be decrypted, so it counts as not set. Restore the server's settings key, or enter the value again in Settings.", "Zapisanej wartości nie da się odszyfrować, więc liczy się jako nieustawiona. Przywróć klucz ustawień serwera albo wpisz wartość ponownie w Ustawieniach."),
     TwoFactorTitle => ("Two-factor sign-in", "Logowanie dwuetapowe"),
     TwoFactorOn => ("On: sign-in asks for a code from your authenticator app", "Włączone: logowanie wymaga kodu z aplikacji uwierzytelniającej"),
     TwoFactorOff => ("Off", "Wyłączone"),
@@ -3349,6 +3388,212 @@ pub fn soulseek_results(locale: Locale, total: usize, shown: usize) -> String {
         Locale::En => format!("{total} {}", if total == 1 { "file" } else { "files" }),
         Locale::Pl if shown < total => format!("Pokazano {shown} z {total} plików"),
         Locale::Pl => pl_count(n, "plik", "pliki", "plików"),
+    }
+}
+
+// ---- remote machine learning (M12, D-395) -------------------------------------------------------------------------
+
+/// A server's error as the hub words it, in the interface language when it is a known one.
+fn remote_ml_reason(locale: Locale, error: &str) -> String {
+    match (locale, error) {
+        (Locale::Pl, "cannot connect") => "nie można się połączyć".into(),
+        (Locale::Pl, "no answer in time") => "brak odpowiedzi na czas".into(),
+        (Locale::Pl, "the API key is missing or wrong") => "brak klucza API albo zły klucz".into(),
+        (Locale::Pl, e) if e.starts_with("it runs a different model") => {
+            format!(
+                "działa na innym modelu{}",
+                &e["it runs a different model".len()..]
+            )
+        }
+        (_, e) => e.to_owned(),
+    }
+}
+
+/// `Working on CUDA · 12 tracks`.
+pub fn remote_ml_ok(locale: Locale, provider: &str, tracks: u64) -> String {
+    let on = provider.to_uppercase();
+    match locale {
+        Locale::En => format!(
+            "Working on {on} · {tracks} {} analysed",
+            if tracks == 1 { "track" } else { "tracks" }
+        ),
+        Locale::Pl => format!("Działa na {on} · przeanalizowane utwory: {tracks}"),
+    }
+}
+
+/// `Not working: cannot connect. Analysis runs on this server.`
+pub fn remote_ml_error(locale: Locale, error: &str) -> String {
+    let why = remote_ml_reason(locale, error);
+    match locale {
+        Locale::En => format!("Not working: {why}. Analysis runs on this server meanwhile."),
+        Locale::Pl => format!("Nie działa: {why}. Do tego czasu analiza działa na tym serwerze."),
+    }
+}
+
+// ---- notifications (M8, D-393) ----------------------------------------------------------------------------------
+
+/// The bell's accessible name, with the unread count.
+pub fn notifications_label(locale: Locale, unread: i64) -> String {
+    let n = whole(unread);
+    match (locale, n) {
+        (Locale::En, 0) => "Notifications".into(),
+        (Locale::En, n) => format!("Notifications ({n} unread)"),
+        (Locale::Pl, 0) => "Powiadomienia".into(),
+        (Locale::Pl, n) => format!("Powiadomienia (nieprzeczytane: {n})"),
+    }
+}
+
+/// The panel's header: `3 alerts · 1 new`.
+pub fn alerts_count(locale: Locale, total: usize, unread: usize) -> String {
+    let t = total as u64;
+    let head = match (locale, pl_plural(t)) {
+        (Locale::En, _) => format!("{t} {}", if t == 1 { "alert" } else { "alerts" }),
+        (Locale::Pl, PlPlural::One) => format!("{t} powiadomienie"),
+        (Locale::Pl, PlPlural::Few) => format!("{t} powiadomienia"),
+        (Locale::Pl, PlPlural::Many) => format!("{t} powiadomień"),
+    };
+    match (locale, unread) {
+        (_, 0) => head,
+        (Locale::En, u) => format!("{head} · {u} new"),
+        (Locale::Pl, u) => format!("{head} · nowe: {u}"),
+    }
+}
+
+fn files(locale: Locale, n: i64) -> String {
+    let n = whole(n);
+    match (locale, pl_plural(n)) {
+        (Locale::En, _) => format!("{n} {}", if n == 1 { "file" } else { "files" }),
+        (Locale::Pl, PlPlural::One) => format!("{n} plik"),
+        (Locale::Pl, PlPlural::Few) => format!("{n} pliki"),
+        (Locale::Pl, PlPlural::Many) => format!("{n} plików"),
+    }
+}
+
+fn failure_reason(locale: Locale, reason: &str) -> String {
+    match (locale, reason) {
+        (Locale::Pl, "remote_rejected") => "źródło odmówiło".into(),
+        (Locale::Pl, "remote_failed") => "błąd po stronie źródła".into(),
+        (Locale::Pl, "timed_out") => "przekroczono czas".into(),
+        (Locale::Pl, "source_missing") => "brak pliku u źródła".into(),
+        (Locale::Pl, "destination_exists") => "plik już istnieje".into(),
+        (Locale::Pl, "ingest_failed") => "nie udało się dodać do biblioteki".into(),
+        (Locale::Pl, "settings_changed") => "zmieniono ustawienia".into(),
+        (Locale::Pl, "manual") => "przerwano ręcznie".into(),
+        (Locale::Pl, _) => "błąd".into(),
+        (Locale::En, r) => r.replace('_', " "),
+    }
+}
+
+/// A Soulseek download alert's line: `Post by Bjork: 3 files added to your library`.
+pub fn download_alert(
+    locale: Locale,
+    done: bool,
+    album: &str,
+    artist: &str,
+    n: i64,
+    reason: Option<&str>,
+) -> String {
+    let count = files(locale, n);
+    let few = matches!(pl_plural(whole(n)), PlPlural::Few);
+    match (locale, done) {
+        (Locale::En, true) => format!("{album} by {artist}: {count} added to your library"),
+        (Locale::En, false) => format!(
+            "{album} by {artist}: {count} could not be downloaded ({})",
+            failure_reason(locale, reason.unwrap_or("failed"))
+        ),
+        (Locale::Pl, true) => format!(
+            "{album} – {artist}: {count} {} do biblioteki",
+            if n == 1 {
+                "dodany"
+            } else if few {
+                "dodane"
+            } else {
+                "dodanych"
+            }
+        ),
+        (Locale::Pl, false) => format!(
+            "{album} – {artist}: nie udało się pobrać ({count}; {})",
+            failure_reason(locale, reason.unwrap_or("failed"))
+        ),
+    }
+}
+
+/// The enrichment failures alert's line, from its counts.
+pub fn enrichment_failures(locale: Locale, total: i64, parts: &[(&str, i64)]) -> String {
+    let named: Vec<String> = parts
+        .iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(k, n)| {
+            let (one, many) = match (locale, *k) {
+                (Locale::En, "artist") => ("artist", "artists"),
+                (Locale::En, "track") => ("track", "tracks"),
+                (Locale::En, "audio") => ("audio analysis", "audio analyses"),
+                (Locale::En, "vibe") => ("vibe embedding", "vibe embeddings"),
+                (Locale::En, "scan") => ("fingerprint", "fingerprints"),
+                (Locale::En, _) => ("podcast", "podcasts"),
+                (Locale::Pl, "artist") => ("wykonawcy", "wykonawcy"),
+                (Locale::Pl, "track") => ("utwory", "utwory"),
+                (Locale::Pl, "audio") => ("analizy dźwięku", "analizy dźwięku"),
+                (Locale::Pl, "vibe") => ("wektory brzmienia", "wektory brzmienia"),
+                (Locale::Pl, "scan") => ("odciski", "odciski"),
+                (Locale::Pl, _) => ("podcasty", "podcasty"),
+            };
+            match locale {
+                // English counts first, as the server writes it: `2 tracks`.
+                Locale::En => format!("{n} {}", if *n == 1 { one } else { many }),
+                // Polish names the kind first, so one plural form fits every count: `utwory 2`.
+                Locale::Pl => format!("{many} {n}"),
+            }
+        })
+        .collect();
+    let t = whole(total);
+    match locale {
+        Locale::En => format!(
+            "{t} {} could not be enriched: {}.",
+            if t == 1 { "item" } else { "items" },
+            named.join(", ")
+        ),
+        Locale::Pl => format!(
+            "Nie udało się wzbogacić {t} {}: {}.",
+            "pozycji",
+            named.join(", ")
+        ),
+    }
+}
+
+/// `The slskd API key cannot be read`.
+pub fn unreadable_secret(locale: Locale, key: &str) -> String {
+    match (locale, key) {
+        (Locale::En, "acoustidApiKey") => "The AcoustID API key cannot be read".into(),
+        (Locale::En, "fanartApiKey") => "The fanart.tv API key cannot be read".into(),
+        (Locale::En, "slskdApiKey") => "The slskd API key cannot be read".into(),
+        (Locale::En, "machineLearningApiKey") => {
+            "The machine learning API key cannot be read".into()
+        }
+        (Locale::En, _) => "A stored secret cannot be read".into(),
+        (Locale::Pl, "acoustidApiKey") => "Nie można odczytać klucza API AcoustID".into(),
+        (Locale::Pl, "fanartApiKey") => "Nie można odczytać klucza API fanart.tv".into(),
+        (Locale::Pl, "slskdApiKey") => "Nie można odczytać klucza API slskd".into(),
+        (Locale::Pl, "machineLearningApiKey") => {
+            "Nie można odczytać klucza API uczenia maszynowego".into()
+        }
+        (Locale::Pl, _) => "Nie można odczytać zapisanego sekretu".into(),
+    }
+}
+
+/// How long ago, from seconds: `just now`, `5 min ago`, `3 h ago`, `2 days ago`.
+pub fn time_ago(locale: Locale, secs: i64) -> String {
+    let secs = secs.max(0);
+    let (m, h, d) = (secs / 60, secs / 3600, secs / 86_400);
+    match locale {
+        Locale::En if m < 1 => "just now".into(),
+        Locale::En if h < 1 => format!("{m} min ago"),
+        Locale::En if d < 1 => format!("{h} h ago"),
+        Locale::En => format!("{d} {} ago", if d == 1 { "day" } else { "days" }),
+        Locale::Pl if m < 1 => "przed chwilą".into(),
+        Locale::Pl if h < 1 => format!("{m} min temu"),
+        Locale::Pl if d < 1 => format!("{h} godz. temu"),
+        Locale::Pl => format!("{d} {} temu", if d == 1 { "dzień" } else { "dni" }),
     }
 }
 

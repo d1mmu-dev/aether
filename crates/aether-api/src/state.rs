@@ -126,7 +126,17 @@ pub struct AppState {
     pub update_check: Arc<crate::update_check::UpdateFlight>,
     /// Counts `password_permit()` calls, so tests can prove no argon2 work was started.
     password_permits: Arc<AtomicU64>,
+    /// Callers waiting for a password permit now.
+    password_waiting: Arc<std::sync::atomic::AtomicUsize>,
 }
+
+/// The most callers that wait for argon2 work at once (see [`AppState::password_permit`]).
+pub const MAX_PASSWORD_WAITING: usize = 64;
+
+/// Too many sign-ins are already waiting for password work: answered 429.
+#[derive(Debug, thiserror::Error)]
+#[error("too many sign-in attempts at once")]
+pub struct PasswordQueueFull;
 
 impl AppState {
     pub fn new(pool: PgPool, session_secret: &str) -> Self {
@@ -175,6 +185,7 @@ impl AppState {
             releases: aether_mixes::catalog::releases().into(),
             update_check: Arc::default(),
             password_permits: Arc::new(AtomicU64::new(0)),
+            password_waiting: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 
@@ -348,12 +359,23 @@ impl AppState {
         self
     }
 
-    /// Waits for a slot to run one argon2 hash or verify. Move the permit into the
-    /// `spawn_blocking` closure: held by the handler, it would be freed when a client hangs
-    /// up while the blocking work keeps running.
+    /// A permit for one argon2 hash or verify. At most [`MAX_PASSWORD_WAITING`] callers wait
+    /// for one; any more are refused at once with [`PasswordQueueFull`] (a 429), so a flood of
+    /// sign-in attempts under fresh names cannot queue unbounded CPU work (audit A-4). Move the
+    /// permit into the `spawn_blocking` closure: held by the handler, it would be freed when a
+    /// client hangs up while the blocking work keeps running.
     pub async fn password_permit(&self) -> anyhow::Result<OwnedSemaphorePermit> {
         self.password_permits.fetch_add(1, Ordering::Relaxed);
-        Ok(self.password_work.clone().acquire_owned().await?)
+        if let Ok(permit) = self.password_work.clone().try_acquire_owned() {
+            return Ok(permit);
+        }
+        if self.password_waiting.fetch_add(1, Ordering::AcqRel) >= MAX_PASSWORD_WAITING {
+            self.password_waiting.fetch_sub(1, Ordering::AcqRel);
+            return Err(PasswordQueueFull.into());
+        }
+        let permit = self.password_work.clone().acquire_owned().await;
+        self.password_waiting.fetch_sub(1, Ordering::AcqRel);
+        Ok(permit?)
     }
 
     /// How many password permits have been requested so far.

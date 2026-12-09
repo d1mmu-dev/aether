@@ -733,47 +733,47 @@ impl Live {
             rb = rb.header(ACCEPT, "application/json");
             let mut res = rb.send().await.map_err(reqwest_failure)?;
             let status = res.status();
-            if status.is_redirection() {
-                if let Some(location) = res.headers().get(LOCATION) {
-                    self.record(
-                        method,
-                        &url,
-                        Some(base),
-                        body.as_deref(),
-                        status,
-                        res.headers(),
-                        &[],
-                        secrets,
-                    );
-                    if hops == MAX_REDIRECTS {
-                        return Err(permanent(
-                            "TOO_MANY_REDIRECTS",
-                            format!("more than {MAX_REDIRECTS} redirects"),
-                        ));
-                    }
-                    let next = location
-                        .to_str()
-                        .ok()
-                        .and_then(|l| url.join(l).ok())
-                        .filter(|next| redirect_allowed(url.as_str(), next.as_str()));
-                    let Some(next) = next else {
-                        return Err(permanent(
-                            "REDIRECT_REFUSED",
-                            format!("redirect from {} refused", url.scheme()),
-                        ));
-                    };
-                    // 307 and 308 repeat the request; the others continue with a GET.
-                    if !matches!(
-                        status,
-                        StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
-                    ) {
-                        method = Method::Get;
-                        body = None;
-                    }
-                    url = next;
-                    hops += 1;
-                    continue;
+            if status.is_redirection()
+                && let Some(location) = res.headers().get(LOCATION)
+            {
+                self.record(
+                    method,
+                    &url,
+                    Some(base),
+                    body.as_deref(),
+                    status,
+                    res.headers(),
+                    &[],
+                    secrets,
+                );
+                if hops == MAX_REDIRECTS {
+                    return Err(permanent(
+                        "TOO_MANY_REDIRECTS",
+                        format!("more than {MAX_REDIRECTS} redirects"),
+                    ));
                 }
+                let next = location
+                    .to_str()
+                    .ok()
+                    .and_then(|l| url.join(l).ok())
+                    .filter(|next| redirect_allowed(url.as_str(), next.as_str()));
+                let Some(next) = next else {
+                    return Err(permanent(
+                        "REDIRECT_REFUSED",
+                        format!("redirect from {} refused", url.scheme()),
+                    ));
+                };
+                // 307 and 308 repeat the request; the others continue with a GET.
+                if !matches!(
+                    status,
+                    StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
+                ) {
+                    method = Method::Get;
+                    body = None;
+                }
+                url = next;
+                hops += 1;
+                continue;
             }
             let retry_after = res
                 .headers()

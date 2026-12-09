@@ -1,6 +1,7 @@
 //! Existing enrichment progress and reversible operator controls.
 mod hidden;
 mod maintenance;
+mod remote_ml;
 mod upkeep;
 use serde::Deserialize;
 

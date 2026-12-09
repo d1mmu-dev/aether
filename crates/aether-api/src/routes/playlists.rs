@@ -337,10 +337,10 @@ async fn unhide(
     user: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    if let Ok(p) = id.parse::<Uuid>() {
-        if playlists::unhide(&state.pool, user.profile, p).await? {
-            announce(&state, user.profile, p, false);
-        }
+    if let Ok(p) = id.parse::<Uuid>()
+        && playlists::unhide(&state.pool, user.profile, p).await?
+    {
+        announce(&state, user.profile, p, false);
     }
     Ok(Json(
         json!({ "message": "Playlist unhidden", "isHidden": false }),

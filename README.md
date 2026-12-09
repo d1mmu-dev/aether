@@ -38,6 +38,38 @@ The bundled Postgres gets a random password on first start (`/data/postgres-pass
 root only) and aether connects as an unprivileged `aether` role. Put your
 music in `./music` or set `MUSIC_DIR` to its location (mounted read-write at `/music`; embeddings keep a private snapshot directory `/music/.aether-snapshots` on the same mount, see [docs/m4-input-snapshots.md](docs/m4-input-snapshots.md)); the `.aether-snapshots` directory is visible in the library on the host. A read-only library cannot hold the snapshots: either disable embeddings (`DISABLE_CLAP=true`) or use a separate read-write mount with reflink support (Btrfs, XFS `reflink=1`) for the library and the snapshot directory.
 
+### Backups and upgrades
+
+Back up the database before every upgrade: a new image runs its migrations on start, and there
+is no downgrade. With the bundled Postgres (run in the directory of your compose file):
+
+```bash
+# backup (the server can keep running)
+docker compose exec -T aether gosu postgres pg_dump -Fc aether > aether.dump
+
+# upgrade
+git pull && docker compose up -d --build
+
+# restore (stops aether, loads the dump into /data/postgres, starts aether again)
+docker compose stop aether
+docker compose run --rm --no-deps -T --entrypoint bash aether -c 'gosu postgres pg_ctl -D /data/postgres -w start >/dev/null && gosu postgres pg_restore --clean --if-exists -d aether; rc=$?; gosu postgres pg_ctl -D /data/postgres -w stop >/dev/null; exit $rc' < aether.dump
+docker compose start aether
+```
+
+The dump holds accounts, playlists, plays and analysis results; the music, the cover cache and the
+models stay where they are. Saved secrets (API keys, 2FA) are encrypted with the key in
+`/data/secrets.json`: keep the `aether_data` volume, or a copy of that file, with the dump.
+
+### Exposing it
+
+Compose publishes port 3030 on every interface over plain HTTP. On anything but a trusted LAN put
+it behind a TLS reverse proxy (Caddy, nginx, Traefik) and publish only on loopback:
+`ports: ["127.0.0.1:3030:3030"]`. Behind HTTPS the sign-in cookie gets `Secure` when the proxy
+sends `X-Forwarded-Proto: https`. The sign-in limiter counts attempts per client address: set
+`AETHER_TRUSTED_PROXIES` to the proxy's address (a proxy on the host or in the compose network
+reaches the container from a Docker bridge address: `172.16.0.0/12`), or every client shares the proxy's address and one person guessing at a username
+blocks its password sign-in for everyone. `X-Forwarded-For` from any other peer is ignored.
+
 ## Library
 
 The library is whatever is under `MUSIC_PATH` (`/music` in the image). Tags are read from the
@@ -168,6 +200,39 @@ never run automatically; use it only when you want that.
 
 A real-model end-to-end run on 30 generated tracks passed (`docs/testing/vibe-e2e.md`); the 20-real-track parity and
 recall gates have not been run.
+
+### GPU image
+
+Audio analysis (the CLAP audio encoder) can run on an NVIDIA GPU. Build the GPU image and start it with the GPU
+override (linux/amd64 only; the host needs an NVIDIA driver for CUDA 12 and the NVIDIA Container Toolkit):
+
+```sh
+AETHER_MODELS_DIR=/path/to/models docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+```
+
+The image bundles ONNX Runtime GPU 1.22 with the CUDA 12 and cuDNN 9 libraries it needs (the image is about 6 GB, the CPU
+image 1.4 GB), each pinned by SHA-256 in `scripts/provision-ort-gpu.py`; their licences are in `/opt/aether/gpu/notices`.
+The models are not in the image: `AETHER_MODELS_DIR` must hold the CLAP model in `clap/` and the vibe assets in
+`vibe/`. Without a usable GPU the server runs the analysis on the CPU and says why in its log (`cpu_fallback`).
+`AETHER_ONNX_PROVIDER=cpu` forces the CPU.
+
+### Remote machine learning
+
+Like Immich's machine-learning server, the audio analysis can run on another machine, typically one with a GPU.
+Start the ML server there (it needs only the CLAP model, no library and no database):
+
+```sh
+AETHER_MODELS_DIR=/path/to/models docker compose -f docker-compose.ml.yml up -d --build
+# or, without Docker: AETHER_CLAP_MODEL_DIR=/path/to/models/clap aether ml   (port AETHER_ML_PORT, default 3033)
+```
+
+Then list `http://<that-machine>:3033` in **Settings → Library → Remote machine learning**, one URL per line. The hub
+sends each track's analysis to the first server that answers and tries the next one when it fails; with none
+answering it analyses locally (its GPU, else the CPU), shows the error next to the URL and alerts the administrators
+until the server is back. Optionally protect the server with a key: start it with `AETHER_ML_API_KEY` (16-200 visible
+ASCII characters, e.g. `openssl rand -hex 32`) and enter the same key under the URLs in Settings; it is stored
+encrypted, sent as `Authorization: Bearer`, and a server refusing it shows "the API key is missing or wrong". The
+traffic is plain HTTP unless you put the server behind TLS, so keep its port on a trusted network either way.
 
 **CLAP audio speed (D-252).** Unset values are chosen from the CPU cores and the provider; out-of-range values or
 combinations that cannot be admitted stop the server with the allowed range in the message.
@@ -306,6 +371,7 @@ Upstream's names are kept.
 | `PORT` | `3030` | HTTP port. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` or `silent`. |
 | `ALLOWED_ORIGINS` | unset (any origin) | Comma-separated CORS origins. |
+| `AETHER_TRUSTED_PROXIES` | unset | Reverse proxies (IPs or CIDRs, comma-separated) whose `X-Forwarded-For` names the client for the sign-in limiter. |
 | `SESSION_SECRET` | generated | JWT signing secret; overrides the generated one. |
 | `SETTINGS_ENCRYPTION_KEY` | generated | Key for encrypted settings; overrides the generated one. |
 

@@ -361,12 +361,12 @@ fn decode_pass(
                     digest.update(mono.to_bits().to_le_bytes());
 
                     actual = actual.checked_add(1).ok_or(AudioError::BufferOverflow)?;
-                    if let Some(collector) = &mut collector {
-                        if actual <= expected.unwrap_or(0) {
-                            collector
-                                .push(&[mono])
-                                .map_err(|e| AudioError::CorruptAudio(e.to_string()))?;
-                        }
+                    if let Some(collector) = &mut collector
+                        && actual <= expected.unwrap_or(0)
+                    {
+                        collector
+                            .push(&[mono])
+                            .map_err(|e| AudioError::CorruptAudio(e.to_string()))?;
                     }
 
                     if ring_buffer.len() == window_capacity {

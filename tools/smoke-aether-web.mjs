@@ -100,7 +100,10 @@ try {
     '/settings#people', '/settings#apps', '/settings#playback', '/settings#appearance']);
 
   kids = await api(t, '/api/profiles', { method: 'POST', body: JSON.stringify({ name: 'Smoke Kids', kind: 'kids' }) });
-  const kidsSession = await api(t, `/api/profiles/${kids.id ?? kids.profile?.id}/switch`, { method: 'POST' });
+  // A switch moves its sign-in session to the new profile (D-396): switch a separate sign-in, so
+  // the admin token above stays valid for the cleanup.
+  const second = await api(null, '/api/auth/login', { method: 'POST', body: JSON.stringify({ username: process.env.ADMIN_USER, password: process.env.ADMIN_PASS }) });
+  const kidsSession = await api(second.token, `/api/profiles/${kids.id ?? kids.profile?.id}/switch`, { method: 'POST' });
   await signIn(kidsSession);
   await visit('kids', [...shared, ...(await own(kidsSession.token)), '/settings#apps', '/settings#playback']);
   current = 'signed out /login';

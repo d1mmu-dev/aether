@@ -123,50 +123,50 @@ impl Live {
                 Err(e) => return Step::Done(reqwest_failure(e)),
             };
             let status = res.status();
-            if status.is_redirection() {
-                if let Some(location) = res.headers().get(LOCATION) {
-                    self.record(
-                        Method::Get,
-                        &url,
-                        None,
-                        None,
-                        status,
-                        res.headers(),
-                        &[],
-                        &secrets,
-                    );
-                    if hops == MAX_REDIRECTS {
-                        return Step::Done(permanent(
-                            "TOO_MANY_REDIRECTS",
-                            format!("more than {MAX_REDIRECTS} redirects"),
-                        ));
-                    }
-                    let Some(next) = location.to_str().ok().and_then(|l| url.join(l).ok()) else {
-                        return Step::Done(permanent(
-                            "REDIRECT_REFUSED",
-                            format!("{host} redirected to an unreadable location"),
-                        ));
-                    };
-                    if !is_http(&next) {
-                        return Step::Done(permanent(
-                            "BAD_SCHEME",
-                            format!("{host} redirected to {}", next.scheme()),
-                        ));
-                    }
-                    if !redirect_allowed(url.as_str(), next.as_str()) {
-                        return Step::Done(permanent(
-                            "REDIRECT_REFUSED",
-                            format!(
-                                "redirect from {} to {} refused",
-                                url.scheme(),
-                                next.scheme()
-                            ),
-                        ));
-                    }
-                    url = next;
-                    hops += 1;
-                    continue;
+            if status.is_redirection()
+                && let Some(location) = res.headers().get(LOCATION)
+            {
+                self.record(
+                    Method::Get,
+                    &url,
+                    None,
+                    None,
+                    status,
+                    res.headers(),
+                    &[],
+                    &secrets,
+                );
+                if hops == MAX_REDIRECTS {
+                    return Step::Done(permanent(
+                        "TOO_MANY_REDIRECTS",
+                        format!("more than {MAX_REDIRECTS} redirects"),
+                    ));
                 }
+                let Some(next) = location.to_str().ok().and_then(|l| url.join(l).ok()) else {
+                    return Step::Done(permanent(
+                        "REDIRECT_REFUSED",
+                        format!("{host} redirected to an unreadable location"),
+                    ));
+                };
+                if !is_http(&next) {
+                    return Step::Done(permanent(
+                        "BAD_SCHEME",
+                        format!("{host} redirected to {}", next.scheme()),
+                    ));
+                }
+                if !redirect_allowed(url.as_str(), next.as_str()) {
+                    return Step::Done(permanent(
+                        "REDIRECT_REFUSED",
+                        format!(
+                            "redirect from {} to {} refused",
+                            url.scheme(),
+                            next.scheme()
+                        ),
+                    ));
+                }
+                url = next;
+                hops += 1;
+                continue;
             }
             let code = status.as_u16();
             if code == 429 {

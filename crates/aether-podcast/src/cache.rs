@@ -32,6 +32,10 @@ const WHOLE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 /// The most any download may write before it is abandoned (2 GiB), whatever `Content-Length`
 /// the host declares; upstream has no cap (D-217).
 pub const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// The whole episode cache is kept under this many megabytes (audit B-4): any profile may stream
+/// any episode, and each stream caches it, so without a total one user could fill the data disk.
+pub const MAX_CACHE_MB: f64 = 10.0 * 1024.0;
 const EXPIRE_AFTER_DAYS: i64 = 30;
 /// A temp file this old whose episode has no queued or running download is a leftover of a
 /// hard kill; [`cleanup`] removes it. Far above the longest download (headers plus body, 20 min).
@@ -283,16 +287,52 @@ pub async fn download_with_limits(
         .into_owned();
     // The profile may have been deleted while the job waited (its rows went with it): the file
     // stays cached for everyone, the row cannot be written, and no retry changes that.
-    match aether_db::podcasts::upsert_download(&ctx.pool, profile, episode, &relative, size_mb)
-        .await
-    {
-        Err(sqlx::Error::Database(e))
-            if e.constraint() == Some("podcast_downloads_profile_id_fkey") =>
+    let stored =
+        match aether_db::podcasts::upsert_download(&ctx.pool, profile, episode, &relative, size_mb)
+            .await
         {
-            Err(CacheError::NoProfile)
-        }
-        other => other.map_err(CacheError::from),
+            Err(sqlx::Error::Database(e))
+                if e.constraint() == Some("podcast_downloads_profile_id_fkey") =>
+            {
+                Err(CacheError::NoProfile)
+            }
+            other => other.map_err(CacheError::from),
+        };
+    if let Err(error) = trim_to(ctx, MAX_CACHE_MB).await {
+        tracing::warn!(%error, "could not trim the podcast cache");
     }
+    stored
+}
+
+/// Deletes cached episodes, least recently played first, until the cache holds at most `cap_mb`
+/// megabytes. Returns how many episodes were removed and how many megabytes were freed.
+pub async fn trim_to(ctx: &PodcastCtx, cap_mb: f64) -> sqlx::Result<(u64, f64)> {
+    let rows: Vec<(Uuid, String, f64)> = sqlx::query_as(
+        "SELECT episode_id, min(local_path), max(file_size_mb) FROM podcast_downloads
+         GROUP BY episode_id ORDER BY max(last_accessed_at), episode_id",
+    )
+    .fetch_all(&ctx.pool)
+    .await?;
+    let mut total: f64 = rows.iter().map(|(_, _, mb)| mb).sum();
+    let (mut removed, mut freed) = (0u64, 0.0);
+    for (episode, path, mb) in rows {
+        if total <= cap_mb {
+            break;
+        }
+        let _ = tokio::fs::remove_file(ctx.data_dir.join(&path)).await;
+        aether_db::podcasts::delete_downloads_for_episode(&ctx.pool, episode).await?;
+        total -= mb;
+        freed += mb;
+        removed += 1;
+    }
+    if removed > 0 {
+        tracing::info!(
+            removed,
+            freed_mb = freed,
+            "trimmed the podcast cache to its cap"
+        );
+    }
+    Ok((removed, freed))
 }
 
 /// The most bytes a body may have: `expected` plus the size tolerance, never more than the cap
@@ -337,15 +377,15 @@ async fn write_body(
     if written == 0 {
         return Err(CacheError::Empty);
     }
-    if let Some(expected) = expected {
-        if expected > 0 {
-            let variance = (written as f64 - expected as f64).abs() / expected as f64;
-            if variance > SIZE_TOLERANCE {
-                return Err(CacheError::Incomplete {
-                    got: written,
-                    expected,
-                });
-            }
+    if let Some(expected) = expected
+        && expected > 0
+    {
+        let variance = (written as f64 - expected as f64).abs() / expected as f64;
+        if variance > SIZE_TOLERANCE {
+            return Err(CacheError::Incomplete {
+                got: written,
+                expected,
+            });
         }
     }
     Ok(written)
@@ -388,10 +428,10 @@ async fn list_audio_files(dir: &Path) -> Option<Vec<String>> {
     let mut rd = tokio::fs::read_dir(dir).await.ok()?;
     let mut names = Vec::new();
     while let Ok(Some(entry)) = rd.next_entry().await {
-        if let Some(name) = entry.file_name().to_str() {
-            if name.ends_with(".audio") {
-                names.push(name.to_string());
-            }
+        if let Some(name) = entry.file_name().to_str()
+            && name.ends_with(".audio")
+        {
+            names.push(name.to_string());
         }
     }
     Some(names)
@@ -464,7 +504,8 @@ pub async fn cleanup(ctx: &PodcastCtx) -> sqlx::Result<(u64, f64)> {
         deleted += 1;
         freed_mb += row.file_size_mb;
     }
-    Ok((deleted, freed_mb))
+    let (trimmed, trimmed_mb) = trim_to(ctx, MAX_CACHE_MB).await?;
+    Ok((deleted + trimmed, freed_mb + trimmed_mb))
 }
 
 /// Removes `*.tmp` files in the cache dir last modified more than `older_than` ago whose

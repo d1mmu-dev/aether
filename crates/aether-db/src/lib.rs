@@ -11,6 +11,7 @@ pub mod analysis;
 pub mod analysis_claim;
 pub mod api_keys;
 pub mod attention;
+pub mod auth_sessions;
 pub mod autotag;
 pub mod bookmarks;
 pub mod browse;
@@ -23,6 +24,7 @@ pub mod library;
 pub mod lyrics;
 pub mod mixes;
 pub mod ml;
+pub mod notifications;
 pub mod organizer;
 pub mod playback;
 pub mod playlists;
@@ -50,8 +52,37 @@ pub mod vibe;
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
+/// The application pool (audit D-3): a request waits at most 10 s for a connection, and no
+/// statement runs longer than 60 s unless its transaction raises the limit with `SET LOCAL`
+/// (the vibe, library and rerun transactions do). A transaction left idle for 5 min is ended.
 pub async fn connect(url: &str) -> sqlx::Result<PgPool> {
-    PgPoolOptions::new().max_connections(20).connect(url).await
+    PgPoolOptions::new()
+        .max_connections(20)
+        .acquire_timeout(std::time::Duration::from_secs(10))
+        .idle_timeout(std::time::Duration::from_secs(300))
+        .after_connect(|conn, _| {
+            Box::pin(async move {
+                sqlx::query("SET statement_timeout = '60s'")
+                    .execute(&mut *conn)
+                    .await?;
+                sqlx::query("SET idle_in_transaction_session_timeout = '5min'")
+                    .execute(&mut *conn)
+                    .await?;
+                Ok(())
+            })
+        })
+        .connect(url)
+        .await
+}
+
+/// Runs pending migrations on a connection of their own, outside the pool's statement limit:
+/// an index build on a large library may take minutes.
+pub async fn migrate(url: &str) -> Result<(), sqlx::migrate::MigrateError> {
+    use sqlx::Connection;
+    let mut conn = sqlx::PgConnection::connect(url).await?;
+    MIGRATOR.run(&mut conn).await?;
+    conn.close().await?;
+    Ok(())
 }
 
 /// Postgres answered `deadlock_detected` (40P01) or `serialization_failure` (40001): this

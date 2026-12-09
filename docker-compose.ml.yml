@@ -1,0 +1,33 @@
+# A remote machine-learning server (M12, D-395) for other Aether hubs: on the GPU machine run
+#   AETHER_MODELS_DIR=/path/to/models docker compose -f docker-compose.ml.yml up -d --build
+# then list http://<this-machine>:3033 in the hub's Settings → Library → Remote machine learning.
+# It runs only the CLAP audio model and holds no library or database. Optional: set AETHER_ML_API_KEY
+# (16-200 visible ASCII characters, e.g. `openssl rand -hex 32`) and enter the same key in the hub's Settings;
+# requests without it get 401. Keep port 3033 on a trusted network either way.
+services:
+  aether-ml:
+    build:
+      context: .
+      args:
+        AETHER_GPU: "1"
+    image: aether:gpu
+    command: ["ml"]
+    gpus: all
+    ports:
+      # Every interface by default. Docker's published ports bypass the host's INPUT firewall
+      # rules: bind one address instead (e.g. "192.168.1.10:3033:3033") or filter in DOCKER-USER.
+      - "3033:3033"
+    volumes:
+      - ${AETHER_MODELS_DIR:-./models}/clap:/models/clap:ro
+    environment:
+      - AETHER_CLAP_MODEL_DIR=/models/clap
+      - AETHER_ML_API_KEY=${AETHER_ML_API_KEY:-}
+      # 8 GB cards: leave room for the desktop. Unset = no limit.
+      # - AETHER_CUDA_MEM_LIMIT_MIB=4096
+    # The image's check probes the hub's port 3030; the ML server answers /health on 3033.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3033 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -qE '^HTTP/1\\.[01] 200' <&3"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+    restart: unless-stopped

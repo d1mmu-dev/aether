@@ -85,26 +85,24 @@ pub async fn similar(
             .as_ref(),
     );
     let mut rows = Vec::new();
-    if let (Ok(id), Some(probe)) = (Uuid::parse_str(&source), probe(&state).await) {
-        if let Some(ctx) = rank::matching_context(&state.pool, &probe, &[id])
+    if let (Ok(id), Some(probe)) = (Uuid::parse_str(&source), probe(&state).await)
+        && let Some(ctx) = rank::matching_context(&state.pool, &probe, &[id])
             .await
             .map_err(|e| failure(ERROR, e))?
-        {
-            if ctx.tracks.contains_key(&id) {
-                rows = rank::rank_matches(
-                    &state.pool,
-                    &ctx,
-                    &[WeightedInput {
-                        track_id: id,
-                        weight: 1.0,
-                    }],
-                    limit as i64,
-                    &[id],
-                )
-                .await
-                .map_err(|e| failure(ERROR, e))?;
-            }
-        }
+        && ctx.tracks.contains_key(&id)
+    {
+        rows = rank::rank_matches(
+            &state.pool,
+            &ctx,
+            &[WeightedInput {
+                track_id: id,
+                weight: 1.0,
+            }],
+            limit as i64,
+            &[id],
+        )
+        .await
+        .map_err(|e| failure(ERROR, e))?;
     }
     if rows.is_empty() {
         return Ok((StatusCode::NOT_FOUND,Json(json!({"error":"No similar tracks found","message":"This track may not have been analyzed yet, or no analyzer is running"}))).into_response());

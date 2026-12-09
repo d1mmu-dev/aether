@@ -12,7 +12,17 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let config = Config::from_env()?;
+    // `aether ml`: only the remote machine-learning server (D-395); it needs no database.
+    let ml_mode = std::env::args().nth(1).as_deref() == Some("ml");
+    let config = if ml_mode {
+        Config::from_lookup(|key| {
+            std::env::var(key)
+                .ok()
+                .or_else(|| (key == "DATABASE_URL").then(|| "postgres://unused".into()))
+        })?
+    } else {
+        Config::from_env()?
+    };
     // Upstream's `silent` has no EnvFilter equivalent; `off` is the same thing.
     let level = if config.log_level == "silent" {
         "off"
@@ -22,6 +32,9 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::new(format!("{level},tower_http=info")))
         .init();
+    if ml_mode {
+        return aether_server::ml_server::run(&config, shutdown_signal()).await;
+    }
 
     // Before anything starts: a bad expression must fail startup, not the first fire.
     let sync_cron = config
@@ -58,13 +71,12 @@ async fn main() -> anyhow::Result<()> {
         config.session_secret.clone(),
         config.settings_encryption_key.clone(),
     )?;
+    aether_db::migrate(&config.database_url)
+        .await
+        .context("running migrations")?;
     let pool = aether_db::connect(&config.database_url)
         .await
         .context("connecting to Postgres")?;
-    aether_db::MIGRATOR
-        .run(&pool)
-        .await
-        .context("running migrations")?;
     aether_db::users::backfill_username_keys(&pool)
         .await
         .context("filling username keys")?;
@@ -295,6 +307,11 @@ async fn main() -> anyhow::Result<()> {
         acoustid_hold: Default::default(),
     };
     info!(config = ?ident_ctx.config, "identification");
+    // Remote machine-learning servers (D-395): checked now and every 30 s; Settings changes the list.
+    let remote_ml = ident_ctx.embedding_runtime.remote_ml.clone();
+    remote_ml.set_api_key(kv.machine_learning_api_key.clone());
+    remote_ml.set_urls(kv.machine_learning_urls.clone());
+    remote_ml.spawn_checks(shutdown.clone());
     let clap_status = aether_ident::stages::embedding::initialize(&ident_ctx)
         .await
         .context("initializing CLAP blocking worker")?;
@@ -362,6 +379,8 @@ async fn main() -> anyhow::Result<()> {
     // The day's radio covers are picked ahead for recent listeners (upstream's `radio-covers` cycle: first after 60 s,
     // then 5 min after each run); stopped by the shutdown token.
     aether_api::radio::spawn_radio_covers(state.clone(), shutdown.clone());
+    // Administrator alerts (D-393): enrichment failures and unreadable stored secrets, every 5 min.
+    aether_api::alerts::spawn(state.clone(), shutdown.clone());
     registry.register_autotag(ident_ctx.clone());
     // The mood snapshot follows the statistics between cycles (every 30 s); stopped by the shutdown token.
     let mood_snapshots =

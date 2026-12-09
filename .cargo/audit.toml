@@ -1,0 +1,13 @@
+# Advisories accepted after the 1.0 audit (docs/DIVERGENCES.md D-398). Review on every vertigo-cli
+# or sqlx upgrade; drop an entry once its crate leaves the lockfile.
+[advisories]
+ignore = [
+    # cookie 0.16 and h2 0.3 come only through vertigo-cli's actix server, which serves the
+    # embedded SSR on loopback to aether itself; neither forked processes nor HTTP/2 peers reach it.
+    "RUSTSEC-2026-0594",
+    "RUSTSEC-2026-0258",
+    # rsa and libsqlite3-sys come only through sqlx's build-time macros (MySQL/SQLite drivers);
+    # neither is linked into the aether binary.
+    "RUSTSEC-2023-0071",
+    "RUSTSEC-2026-0459",
+]

@@ -1085,34 +1085,40 @@ fn run_embedding_blocking(ctx: &IdentCtx, root: &Path, path: &Path) -> EmbedOutc
         Ok(decoded) => decoded,
         Err(error) => return EmbedOutcome::DecodeError(error),
     };
-    match compute_embedding(&runtime, &windows, rate) {
+    match compute_embedding(&runtime, &ctx.embedding_runtime.remote_ml, &windows, rate) {
         Ok(embedding) => EmbedOutcome::Computed(Box::new(embedding), runtime.provenance.clone()),
         Err(error) => latching_outcome(ctx, compute_failure(&runtime.provider, error)),
     }
 }
 
-/// Native-rate windows -> CLAP inference -> [`finish_audio_vector`].
+/// Native-rate windows -> mel -> CLAP inference -> [`finish_audio_vector`]. The model runs on the
+/// first remote server that answers (D-395), else here, one window at a time either way.
 fn compute_embedding(
     runtime: &EmbeddingRuntime,
+    remote: &crate::remote_ml::RemoteMl,
     windows: &[Vec<f32>],
     rate: u32,
 ) -> Result<aether_ml::clap::ClapEmbedding, ComputeError> {
     let preprocess = |e: &dyn std::fmt::Display| ComputeError::Preprocess(e.to_string());
-    let mut window_embeddings = Vec::with_capacity(windows.len());
+    let mut mels = Vec::with_capacity(windows.len());
     for window in windows {
         let prepared = prepare_window(window, rate).map_err(|e| preprocess(&e))?;
         let frames = runtime.mel.compute(&prepared).map_err(|e| preprocess(&e))?;
-        let mut flat = Vec::with_capacity(frames.len() * 64);
-        for frame in &frames {
-            flat.extend_from_slice(frame);
+        mels.push(frames.concat());
+    }
+    let mut window_embeddings = Vec::with_capacity(mels.len());
+    for group in mels.chunks(aether_ml::clap::MAX_CLAP_WINDOWS) {
+        if let Some(outputs) = remote.infer_blocking(&group.concat(), group.len()) {
+            window_embeddings.extend(outputs);
+            continue;
         }
-        let outputs = runtime
-            .session
-            .infer(&flat, 1)
-            .map_err(|e| ComputeError::Inference(e.to_string()))?;
-        let mut vector = [0f32; aether_ml::clap::CLAP_EMBEDDING_DIM];
-        vector.copy_from_slice(&outputs[0]);
-        window_embeddings.push(vector);
+        for mel in group {
+            let outputs = runtime
+                .session
+                .infer(mel, 1)
+                .map_err(|e| ComputeError::Inference(e.to_string()))?;
+            window_embeddings.push(outputs[0]);
+        }
     }
     finish_audio_vector(&window_embeddings).map_err(ComputeError::Preprocess)
 }

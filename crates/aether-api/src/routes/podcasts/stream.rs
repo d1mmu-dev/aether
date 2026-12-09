@@ -8,11 +8,13 @@
 
 use aether_net::{AudioResponse, Outcome};
 use aether_podcast::ctx::PodcastCtx;
+use aether_podcast::feed::served_audio_type;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::header::{
-    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE,
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
+    CONTENT_TYPE, RANGE,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
@@ -36,6 +38,9 @@ pub fn routes() -> Router<AppState> {
 /// How long admission and the host's headers may take before the caller gets a busy or
 /// gateway answer (`open_audio`'s `first_byte`).
 const FIRST_BYTE: Duration = Duration::from_secs(30);
+
+/// The policy of every proxied episode answer: no script, no plugin, no same-origin access.
+pub(super) const SANDBOX: &str = "sandbox; default-src 'none'";
 
 fn header(v: impl AsRef<str>) -> HeaderValue {
     HeaderValue::from_str(v.as_ref()).unwrap_or_else(|_| HeaderValue::from_static(""))
@@ -89,9 +94,12 @@ async fn open(state: &AppState, url: &str, range: Option<&str>) -> Result<AudioR
 fn base(status: StatusCode, mime_type: &str) -> axum::http::response::Builder {
     Response::builder()
         .status(status)
-        .header(CONTENT_TYPE, header(mime_type))
+        .header(CONTENT_TYPE, served_audio_type(Some(mime_type)))
+        // Opened as a page, the answer runs no script whatever its bytes are.
+        .header(CONTENT_SECURITY_POLICY, SANDBOX)
         .header(ACCEPT_RANGES, "bytes")
-        .header(CACHE_CONTROL, "public, max-age=3600")
+        // A signed-in answer: browsers may keep it, shared caches may not (audit F-8).
+        .header(CACHE_CONTROL, "private, max-age=3600")
 }
 
 /// Answers from the cached file (upstream's `pipeCachedFile`): the whole file, one range as 206,
@@ -163,10 +171,10 @@ async fn stream(
             net: state.net.clone(),
             data_dir: data_dir.clone(),
         };
-        if let Some(path) = aether_podcast::cache::cached_path(&ctx, episode_id).await {
-            if let Some(res) = serve_cached(&path, mime_type, &headers).await? {
-                return Ok(res);
-            }
+        if let Some(path) = aether_podcast::cache::cached_path(&ctx, episode_id).await
+            && let Some(res) = serve_cached(&path, mime_type, &headers).await?
+        {
+            return Ok(res);
         }
         // Not cached yet: cache it in the background while this play streams from the host.
         // Deduplicated by the queue (a queued or running download for the episode wins).

@@ -1,6 +1,13 @@
 name: ci
 on: [push, pull_request]
 jobs:
+  # Audit 1.0 E-6: known vulnerabilities in the locked dependencies (accepted ones: .cargo/audit.toml).
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --deny warnings --ignore RUSTSEC-2026-0543 --ignore RUSTSEC-2024-0436
   rust:
     runs-on: ubuntu-latest
     services:
@@ -62,8 +69,10 @@ jobs:
           rm /mnt/aether-reflink/probe /mnt/aether-reflink/probe.clone
           findmnt /mnt/aether-reflink
           echo "AETHER_TEST_REFLINK_DIR=/mnt/aether-reflink" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned toolchains (audit E-4): a new release never changes a green build by itself.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.0
           components: rustfmt, clippy
       - name: Build pinned patched dynamic libsoxr (private prefix)
         run: |
@@ -137,8 +146,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # aether-web builds on stable and nightly (see crates/aether-web/README.md); nightly keeps parity with dev.
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: nightly-2026-12-01
           targets: wasm32-unknown-unknown
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -151,7 +161,9 @@ jobs:
       # wasm-opt (binaryen) is required by `vertigo build`; apt's binaryen is too old, use the release.
       - name: Install wasm-opt
         run: |
-          curl -sL https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz | tar xz -C "$RUNNER_TEMP"
+          curl -fsSL -o "$RUNNER_TEMP/binaryen.tar.gz" https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz
+          echo "2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489  $RUNNER_TEMP/binaryen.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/binaryen-version_133/bin" >> "$GITHUB_PATH"
       - run: tools/verify-wasm-toolchain.sh
       - run: cargo fmt -p aether-web --check

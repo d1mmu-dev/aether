@@ -444,40 +444,40 @@ async fn walk(
     }
 
     // Rungs 4-5: the ISRC, the name search.
-    if found.is_none() {
-        if let Some(f) = lower_rungs(net, &expected, &mut w).await? {
-            found = Some(f);
-        }
+    if found.is_none()
+        && let Some(f) = lower_rungs(net, &expected, &mut w).await?
+    {
+        found = Some(f);
     }
 
     // Last: AcoustID's pick that agrees only by length.
-    if found.is_none() {
-        if let Some(lo) = length_only {
-            // A candidate on the fetched tracklist brings its ISRCs and genres with it.
-            if let Some(c) = &tracklist {
-                let rows: Vec<&musicbrainz::Track> = c.release.tracks().collect();
-                let entry = lo
-                    .candidates
-                    .iter()
-                    .find_map(|id| rows.iter().copied().find(|r| r.recording.id == *id));
-                if let Some(entry) = entry {
-                    return Ok(from_catalogue(
-                        t,
-                        Rung::AcoustIdLength,
-                        entry,
-                        c,
-                        &w,
-                        lo.extra,
-                    ));
-                }
+    if found.is_none()
+        && let Some(lo) = length_only
+    {
+        // A candidate on the fetched tracklist brings its ISRCs and genres with it.
+        if let Some(c) = &tracklist {
+            let rows: Vec<&musicbrainz::Track> = c.release.tracks().collect();
+            let entry = lo
+                .candidates
+                .iter()
+                .find_map(|id| rows.iter().copied().find(|r| r.recording.id == *id));
+            if let Some(entry) = entry {
+                return Ok(from_catalogue(
+                    t,
+                    Rung::AcoustIdLength,
+                    entry,
+                    c,
+                    &w,
+                    lo.extra,
+                ));
             }
-            found = lo.candidates.first().map(|&recording| Found {
-                recording,
-                rung: Rung::AcoustIdLength,
-                extra: lo.extra,
-                candidates: lo.candidates.clone(),
-            });
         }
+        found = lo.candidates.first().map(|&recording| Found {
+            recording,
+            rung: Rung::AcoustIdLength,
+            extra: lo.extra,
+            candidates: lo.candidates.clone(),
+        });
     }
 
     let Some(found) = found else {

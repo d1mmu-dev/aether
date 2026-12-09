@@ -17,8 +17,10 @@ fn synthetic_waveforms_match_pinned_librosa_at_multiple_rates() {
     ];
     for &(rate, bytes) in cases {
         let reference: Vec<f32> = bytes
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
             .collect();
         let actual = prepare_window(&input, rate).unwrap();
         let repeated = 480_000 / reference.len() * reference.len();
@@ -157,5 +159,11 @@ fn ceiling_output_repeats_then_zero_pads() {
     // fills 480000 exactly. A nearest-rounded implementation uses one sample.
     let output = prepare_window(&[1.0, 0.0, 0.0, 0.0, 0.0], 192_000).unwrap();
     assert_ne!(output[0], output[1]);
-    assert!(output.chunks_exact(2).all(|pair| pair == &output[..2]));
+    assert!(
+        output
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .all(|pair| pair[..] == output[..2])
+    );
 }
