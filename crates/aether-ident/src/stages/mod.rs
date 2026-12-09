@@ -30,6 +30,16 @@ use crate::IdentCtx;
 /// How long a claim is held before it is offered again (`STAGE_CLAIM_LEASE_MS`). The claim
 /// statement writes the same 15 minutes as an SQL interval, on the database clock.
 pub const CLAIM_LEASE: Duration = Duration::from_secs(15 * 60);
+/// A claim still waiting for a worker this long after the batch was claimed is released
+/// instead of started (audit D-8): on a slow host the last claims of a batch would otherwise
+/// start with little of their lease left and be redelivered while they run.
+pub const START_WITHIN: Duration = Duration::from_secs(CLAIM_LEASE.as_secs() / 2);
+
+/// Whether a claim may still start `waited` after its batch was claimed ([`START_WITHIN`]).
+pub(crate) fn may_start(waited: Duration) -> bool {
+    waited < START_WITHIN
+}
+
 /// A claim redelivered this many times is closed as `LOST_WORKER` (`STAGE_REDELIVERY_CAP`).
 pub const REDELIVERY_CAP: i16 = 3;
 /// Reported failures after which an `INCONCLUSIVE` row is terminal (`STAGE_RETRY_CAP`).
@@ -291,6 +301,7 @@ where
         ..BatchReport::default()
     };
     let permits = Arc::new(Semaphore::new(workers.max(1)));
+    let claimed_at = std::time::Instant::now();
     let mut set = JoinSet::new();
     let mut pending = claims.into_iter();
     let mut unstarted = Vec::new();
@@ -301,7 +312,7 @@ where
             _ = stop.cancelled() => None,
             p = permits.clone().acquire_owned() => Some(p.expect("the semaphore is never closed")),
         };
-        let Some(permit) = permit else {
+        let Some(permit) = permit.filter(|_| may_start(claimed_at.elapsed())) else {
             unstarted.push(claim);
             unstarted.extend(pending);
             break;
@@ -332,5 +343,17 @@ where
     match first_err {
         Some(e) => Err(e),
         None => Ok(report),
+    }
+}
+
+#[cfg(test)]
+mod lease_tests {
+    #[test]
+    fn late_claims_are_released_not_started() {
+        use super::{START_WITHIN, may_start};
+        assert!(may_start(std::time::Duration::ZERO));
+        assert!(may_start(START_WITHIN - std::time::Duration::from_secs(1)));
+        assert!(!may_start(START_WITHIN));
+        assert_eq!(START_WITHIN.as_secs(), 450);
     }
 }
