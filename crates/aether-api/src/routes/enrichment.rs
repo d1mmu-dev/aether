@@ -250,12 +250,22 @@ async fn rerun(
     })))
 }
 
+/// Failure reports carry track titles and error text with paths: every signed-in user may read
+/// them (upstream `mountAccess`), a Kids profile may not (audit A-13).
+fn not_kids(user: &AuthUser) -> Result<(), ApiError> {
+    if user.profile_kind == aether_core::profile::ProfileKind::Kids {
+        return Err(ApiError::Forbidden("Not available on a Kids profile"));
+    }
+    Ok(())
+}
+
 /// `limit` and `offset` as upstream's `parseInt`: an unreadable value is as if absent.
 async fn failures(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     Query(q): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
+    not_kids(&user)?;
     let number = |key: &str, default: i64| {
         q.get(key)
             .and_then(|v| v.trim().parse::<i64>().ok())
@@ -272,8 +282,9 @@ async fn failures(
 
 async fn failure_counts(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
 ) -> Result<Json<Value>, ApiError> {
+    not_kids(&user)?;
     Ok(Json(json!(enrichment::failure_counts(&state.pool).await?)))
 }
 

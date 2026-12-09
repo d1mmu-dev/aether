@@ -95,7 +95,8 @@ pub async fn genre_track_ids(pool: &PgPool, value: &str, take: usize) -> sqlx::R
     let artists: Vec<(Uuid, Vec<String>)> = sqlx::query_as(
         "SELECT ar.id, COALESCE(ar.user_genres, '{}')
          FROM artists ar
-         WHERE EXISTS (SELECT 1 FROM albums b JOIN tracks t ON t.album_id = b.id WHERE b.artist_id = ar.id)
+         WHERE EXISTS (SELECT 1 FROM albums b JOIN tracks t ON t.album_id = b.id
+                       WHERE b.artist_id = ar.id AND t.missing_since IS NULL)
          ORDER BY ar.id",
     )
     .fetch_all(pool)
@@ -116,7 +117,7 @@ pub async fn genre_track_ids(pool: &PgPool, value: &str, take: usize) -> sqlx::R
     }
     sqlx::query_scalar(
         "SELECT t.id FROM tracks t JOIN albums b ON b.id = t.album_id
-         WHERE b.artist_id = ANY($1) ORDER BY random() LIMIT $2",
+         WHERE b.artist_id = ANY($1) AND t.missing_since IS NULL ORDER BY random() LIMIT $2",
     )
     .bind(&tagged)
     .bind(take as i64)

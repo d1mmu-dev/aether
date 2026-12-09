@@ -207,7 +207,8 @@ async fn subscribe(
                 ));
             }
         };
-        let parsed = aether_podcast::feed::parse(&text, time::OffsetDateTime::now_utc())
+        let parsed = aether_podcast::feed::parse_blocking(text, time::OffsetDateTime::now_utc())
+            .await
             .map_err(|e| ApiError::BadFeed(e.to_string()))?;
         let mut verified = None;
         for candidate in [apple.as_deref(), parsed.show.itunes_id.as_deref()]

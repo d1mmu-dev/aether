@@ -92,23 +92,30 @@ pub fn stream_url(item_id: &str, token: &str) -> String {
     }
 }
 
-/// The queue without podcast episodes and the current index in it, for `/api/playback-state`
-/// (which restores library tracks only). `None` when the current item is an episode.
-pub fn library_only(queue: &[QueueItem], index: usize) -> Option<(Vec<QueueItem>, usize)> {
+/// The `/api/playback-state` save for `queue` at `index`. Episodes stay in the queue (D-215),
+/// so a reload brings an episode back; Subsonic's queue skips them (they are no song ids).
+pub fn save_body(queue: &[QueueItem], index: usize, shuffle: bool) -> Option<SavePlaybackState> {
     let current = queue.get(index)?;
-    if episode_ids(&current.id).is_some() {
-        return None;
-    }
-    let before = queue[..index]
+    let episode = episode_ids(&current.id).is_some();
+    Some(SavePlaybackState {
+        playback_type: if episode { "podcast" } else { "track" }.into(),
+        track_id: (!episode).then(|| current.id.clone()),
+        queue: Some(queue.to_vec()),
+        current_index: Some(index as i32),
+        is_shuffle: Some(shuffle),
+    })
+}
+
+/// Where a restored episode resumes: its saved progress, unless it was finished.
+pub fn episode_resume(
+    listening: &aether_api_types::podcasts::Listening,
+    episode: &str,
+) -> Option<f64> {
+    let row = listening
+        .in_progress
         .iter()
-        .filter(|i| episode_ids(&i.id).is_some())
-        .count();
-    let kept = queue
-        .iter()
-        .filter(|i| episode_ids(&i.id).is_none())
-        .cloned()
-        .collect();
-    Some((kept, index - before))
+        .find(|row| row.episode.id.to_string() == episode)?;
+    crate::pages::podcasts::resume_point(row.episode.progress.as_ref())
 }
 
 /// Seconds of listening between two progress saves of an episode (upstream
@@ -862,19 +869,8 @@ impl Player {
     fn persist(&self) {
         let queue = Self::read(&self.0.queue);
         let index = Self::read(&self.0.index);
-        let Some(current) = queue.get(index) else {
+        let Some(body) = save_body(&queue, index, Self::read(&self.0.shuffle)) else {
             return;
-        };
-        // The web playback state stores library tracks; an episode's place is its progress.
-        let Some((queue, index)) = library_only(&queue, index) else {
-            return;
-        };
-        let body = SavePlaybackState {
-            playback_type: "track".into(),
-            track_id: Some(current.id.clone()),
-            queue: Some(queue),
-            current_index: Some(index as i32),
-            is_shuffle: Some(Self::read(&self.0.shuffle)),
         };
         let client = self.0.client.clone();
         get_driver().spawn(async move {
@@ -925,15 +921,30 @@ impl Player {
                 && !queue.is_empty()
             {
                 let index = (state.current_index.max(0) as usize).min(queue.len() - 1);
-                // The backend has no in-track position for web saves; ours is stored client-side.
-                let resume = position::restore_point(
-                    me.0.session
-                        .position_key()
-                        .and_then(|key| me.0.session.storage().get(&key))
-                        .as_deref(),
-                    &queue[index].id,
-                    queue[index].duration,
-                );
+                let current = &queue[index];
+                let resume = if let Some((_, episode)) = episode_ids(&current.id) {
+                    // An episode's place is its server-side progress (D-215).
+                    let listening = crate::api::podcasts::listening(&me.0.client, true).await;
+                    let resume = listening.ok().and_then(|l| episode_resume(&l, episode));
+                    me.0.episode_marks
+                        .borrow_mut()
+                        .insert(current.id.clone(), resume.unwrap_or(0.0));
+                    resume
+                } else {
+                    // The backend has no in-track position for web saves; ours is client-side.
+                    position::restore_point(
+                        me.0.session
+                            .position_key()
+                            .and_then(|key| me.0.session.storage().get(&key))
+                            .as_deref(),
+                        &current.id,
+                        current.duration,
+                    )
+                };
+                // The user may have started something while the progress was read.
+                if !Self::read(&me.0.queue).is_empty() {
+                    return;
+                }
                 me.apply_saved_state(queue, index, state.is_shuffle, resume);
             }
         });
@@ -2692,8 +2703,9 @@ mod tests {
         );
     }
 
+    /// D-215: an episode is saved like a track, so a reload brings it back.
     #[test]
-    fn playback_state_keeps_library_tracks_only() {
+    fn playback_state_saves_the_whole_queue_with_episodes() {
         let item = |id: &str| QueueItem {
             id: id.into(),
             title: id.into(),
@@ -2707,14 +2719,58 @@ mod tests {
             item("podcast:s:e2"),
             item("t2"),
         ];
-        let (kept, index) = library_only(&queue, 3).unwrap();
+        let ids = |body: &SavePlaybackState| {
+            body.queue
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|i| i.id.clone())
+                .collect::<Vec<_>>()
+        };
+        let track = save_body(&queue, 3, true).unwrap();
+        assert_eq!(track.playback_type, "track");
+        assert_eq!(track.track_id.as_deref(), Some("t2"));
+        assert_eq!(track.current_index, Some(3));
+        assert_eq!(track.is_shuffle, Some(true));
+        assert_eq!(ids(&track), ["podcast:s:e1", "t1", "podcast:s:e2", "t2"]);
+        let episode = save_body(&queue, 2, false).unwrap();
+        assert_eq!(episode.playback_type, "podcast");
+        assert_eq!(episode.track_id, None);
+        assert_eq!(episode.current_index, Some(2));
+        assert_eq!(ids(&episode).len(), 4);
+        assert!(save_body(&[], 0, false).is_none());
+        assert!(save_body(&queue, 4, false).is_none());
+    }
+
+    #[test]
+    fn a_restored_episode_resumes_at_its_saved_progress() {
+        use aether_api_types::podcasts::{Listening, ListeningRow};
+        let row = |episode: &str, at: f64, finished: bool| -> ListeningRow {
+            serde_json::from_value(serde_json::json!({
+                "episode": {
+                    "id": episode, "title": "E", "description": null, "duration": 600,
+                    "publishedAt": "2026-01-01T00:00:00Z", "coverUrl": null,
+                    "progress": {"currentTime": at, "progress": 0.5, "isFinished": finished,
+                                 "lastPlayedAt": "2026-01-02T00:00:00Z"}
+                },
+                "podcast": {"id": "01a00000-0000-7000-8000-000000000001", "title": "S",
+                            "author": null, "coverUrl": null}
+            }))
+            .unwrap()
+        };
+        let e1 = "01a00000-0000-7000-8000-0000000000e1";
+        let e2 = "01a00000-0000-7000-8000-0000000000e2";
+        let listening = Listening {
+            in_progress: vec![row(e1, 123.5, false), row(e2, 300.0, true)],
+            new_episodes: vec![],
+            ai_hidden: 0,
+        };
+        assert_eq!(episode_resume(&listening, e1), Some(123.5));
+        assert_eq!(episode_resume(&listening, e2), None, "finished");
         assert_eq!(
-            kept.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
-            ["t1", "t2"]
+            episode_resume(&listening, "01a00000-0000-7000-8000-0000000000e3"),
+            None
         );
-        assert_eq!(index, 1);
-        assert!(library_only(&queue, 2).is_none());
-        assert_eq!(library_only(&queue, 1).unwrap().1, 0);
     }
 
     #[test]

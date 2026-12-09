@@ -16,7 +16,7 @@ Roadmap: `docs/superpowers/plans/2026-10-16-kima-rs-roadmap.md` (row M9, "Notes 
 Builds on: M0–M8 as merged on `main` (HEAD `2014543`): crates `kima-core`, `kima-db`, `kima-jobs`, `kima-library`,
 `kima-ident`, `kima-net`, `kima-api`, `kima-subsonic`, `kima-server`; the forked Next.js 16 frontend served as a
 static export by `kima-server::frontend` (`tower_http::ServeDir` + legacy-route redirects, D-011).
-Researched directly (read-only, this repo and `/home/dimmu/projects/vertigo` checked out locally, **not modified**):
+Researched directly (read-only, this repo and `$HOME/projects/vertigo` checked out locally, **not modified**):
 `vertigo` 0.6.3 at the time (pinned to `=0.13.4` since Task 2; see the version note below) (`crates/vertigo/src/{router.rs, fetch/*, driver_module/*, lib.rs}`, `tutorial.md`) and `vertigo-cli`
 0.6.3 (`crates/vertigo-cli/{README.md, Cargo.toml, src/main.rs, src/serve/{mod.rs, serve_run.rs, serve_opts.rs,
 server_state.rs}, src/commons/models.rs}`), plus the `examples/router` and `examples/counter` crates. The second
@@ -93,7 +93,7 @@ Non-goals (left to M10 or later, explicitly out of scope here):
 > `--proxy`, `--ssr-fetch-base` and hydration options. The in-process `serve::run` embedding claims below are
 > re-checked against 0.13.4 in Task 3, not assumed.
 
-Read directly from the checked-out `vertigo` repo (`/home/dimmu/projects/vertigo`, version 0.6.3; **read-only**,
+Read directly from the checked-out `vertigo` repo (`$HOME/projects/vertigo`, version 0.6.3; **read-only**,
 used only to ground this design):
 
 - **Component model.** A function decorated `#[component]` (or the bare `#[main]` entry point) becomes a struct

@@ -110,7 +110,7 @@ This bounded slice addresses the two Important findings in independent review
   Disabled/unavailable CLAP with outstanding work therefore cannot falsely imply full
   completion; capability status explains why work is unavailable.
 - Regression evidence and exact source manifests are retained outside Git at
-  `/home/dimmu/.hermes/cache/scratch/m4-fix-bddde9ca/`. Real audio/text/private-model
+  `$SCRATCH/m4-fix-bddde9ca/`. Real audio/text/private-model
   inference evidence is explicitly separate from ordinary model-free DB/API tests.
   The API status test uses the production router with the shared runtime and checks
   the before/after infrastructure failure path, not a fabricated status response.
@@ -233,7 +233,7 @@ caller still owns decode, eligibility, claims and publication.
   This is Essentia-frontend-to-Rust-frontend plus ONNX-core/head parity against
   the real pinned bytes, not a TensorFlow-to-ONNX conversion re-validation.
   Reference generation and evidence live outside this repository
-  (`~/.hermes/cache/scratch/m4-musicnn-compute/`, private, not redistributed);
+  (`$SCRATCH/m4-musicnn-compute/`, private, not redistributed);
   the test fails closed with an explicit panic (`KIMA_MUSICNN_REFERENCE_DIR`/
   `KIMA_MUSICNN_MODEL_DIR` unset) rather than skipping when the private
   prerequisites are absent.
@@ -329,14 +329,14 @@ schema/column.
   `KIMA_MUSICNN_REFERENCE_DIR` is unset). It reuses, unmodified, the real
   per-patch model outputs the prior D-151/compute slice already captured from
   pinned upstream `musicnn_onnx.py` against the verified private model bytes
-  (`~/.hermes/cache/scratch/m4-musicnn-compute/private-reference/{period17,
+  (`$SCRATCH/m4-musicnn-compute/private-reference/{period17,
   gate30,chirp90}/*.f32`; cosine parity against this Rust ONNX path was
   already established there at ≥0.999, measured min 0.9999999999989). This
   test does **not** re-run ONNX or Essentia — that parity is not repeated
   here — it isolates and proves only the per-track reduction step: it builds
   a `MusicnnPatchOutputs` directly from those real arrays via `try_new`, calls
   `aggregate_patches`, and compares against a **separately generated**
-  reference (`~/.hermes/cache/scratch/m4-musicnn-compute/reference_aggregate.py`,
+  reference (`$SCRATCH/m4-musicnn-compute/reference_aggregate.py`,
   hash-checked against the same pinned `analyzer.py` fetched for this slice,
   `private-reference/aggregate-reference.json`) that transcribes
   `_extract_ml_features`/`positive_prob` **verbatim** over the same real
@@ -345,7 +345,7 @@ schema/column.
   `1e-6` absolute — effectively exact, since both sides consume the same
   pre-computed real-model floats and only the pure reduction math can differ.
   Evidence (private, not redistributed):
-  `~/.hermes/cache/scratch/m4-musicnn-compute/{analyzer.py,
+  `$SCRATCH/m4-musicnn-compute/{analyzer.py,
   reference_aggregate.py, aggregate-reference.json}`.
 - **Verification, bounded (<300s/tranche):**
   `cargo test -p kima-ml --lib musicnn:: --test musicnn_aggregate -- --include-ignored`
@@ -555,7 +555,7 @@ Verification (all Cargo commands `--offline --locked`):
 - Every runner invocation verifies `ORT_DYLIB_PATH` from a no-follow,
   nonblocking regular-file descriptor against the repository-pinned SHA-256
   `7520bc1b4f649ee8fa956442a66ded303e8fd3b465b0159b7e893bdc87df4e38`.
-  Runtime: `/home/dimmu/.hermes/cache/scratch/m4-ort-trusted/libonnxruntime.so.1.22.0`.
+  Runtime: `$SCRATCH/m4-ort-trusted/libonnxruntime.so.1.22.0`.
   No model asset was used.
 
 **Unresolved verification blocker:** the first complete ML attempt stopped at
@@ -571,10 +571,10 @@ instability needs separate diagnosis and independent review before claiming a
 reliable ML gate. It was not hidden with ignored tests or a runtime waiver.
 
 Local evidence is retained under
-`/home/dimmu/.hermes/cache/scratch/m4-publish-evidence/` (RED/GREEN logs,
+`$SCRATCH/m4-publish-evidence/` (RED/GREEN logs,
 initial/per-command inventories, run-owned database allowlist, full-suite
 listing and stress logs); the credential-private scope-checking runner is
-`/home/dimmu/.hermes/cache/scratch/m4-publish-db-run.py`.
+`$SCRATCH/m4-publish-db-run.py`.
 These tests establish the adapter-to-Postgres boundary only, not a combined
 real-model/attempt-to-server pipeline, scheduler registration, or model parity.
 No commit/push/merge was performed; independent review remains required.
@@ -647,13 +647,13 @@ Verification on the installed system library, all Cargo commands offline/locked:
   New cold-start regression: 7/10 default and 8/10 feature repetitions pass;
   remaining repetitions fail on waveform mismatch. Passing old stress gates
   therefore do not clear the blocker.
-- ORT path `/home/dimmu/.hermes/cache/scratch/m4-ort-trusted/libonnxruntime.so.1.22.0`
+- ORT path `$SCRATCH/m4-ort-trusted/libonnxruntime.so.1.22.0`
   was opened no-follow/nonblocking, required to be regular and bounded, and
   SHA-256 verified as
   `7520bc1b4f649ee8fa956442a66ded303e8fd3b465b0159b7e893bdc87df4e38`
   before the verification runner. Only synthetic test ONNX was exercised.
 
-Private evidence: `/home/dimmu/.hermes/cache/scratch/m4-native-resampling/`:
+Private evidence: `$SCRATCH/m4-native-resampling/`:
 `verification-results.json`, `test-counts.json`, failed `*-cold-stress-*.log`,
 `cold-000.log`, preserved executables/linkage/hash manifest, `trace-000.log`,
 `duplicate-init-gdb.log`, `duplicate-init.core`, standalone `native-cold.c`,
@@ -672,7 +672,7 @@ private model access/download/packaging, development DB mutation or broad
 cleanup was performed.
 
 The read-only review in
-`~/.hermes/cache/delegation/live/deleg_37403aec/task-0.log` supports the
+`$WORKSPACE/cache/delegation/live/deleg_37403aec/task-0.log` supports the
 initialization-only fix for the inspected FFT4G/OpenMP lifetime, not a universal
 configuration claim. `native/soxr/fft-cache-init.patch` now carries that patch;
 `scripts/build-soxr.sh` downloads pinned libsoxr 0.1.3, checks SHA-256, patches
@@ -704,7 +704,7 @@ SIGSEGV instruction is still unknown. General native safety, real-model parity,
 production ML/server wiring, or M4 completion is not established.
 
 Actual verification and retained failures (private evidence directory
-`/home/dimmu/.hermes/cache/scratch/m4-soxr-packaging/`):
+`$SCRATCH/m4-soxr-packaging/`):
 
 - One uninstrumented system-library cold run passed; a single deliberately
   preempted run with duplicate-lock trap failed with **intentional SIGTRAP**
@@ -761,7 +761,7 @@ Actual verification and retained failures (private evidence directory
 
 ### Bounded local CI continuation (uncommitted minor corrections)
 
-Evidence root: `~/.hermes/cache/scratch/m4-ci-continuation/`.
+Evidence root: `$SCRATCH/m4-ci-continuation/`.
 `gate-summary.json`, `reconciliation.json`, `exact-test-records.json`,
 `feature-ml-reconciliation.json` and per-invocation JSON/logs retain HEAD,
 commands, exit/time/log hashes, source-file hashes and DB inventories. No
@@ -829,7 +829,7 @@ checksums and partial coverage; scratch targets/source exports are also kept.
 
 ### Later isolated-gates run: the previously-missing gates, closed
 
-Evidence root: `~/.hermes/cache/scratch/m4-isolated-gates/` (`summary.json`,
+Evidence root: `$SCRATCH/m4-isolated-gates/` (`summary.json`,
 `combined-workspace-reconciliation.json`, `verification-notes.md`). This run
 closes the gates the bounded continuation above left **"Still missing"**; it
 does not supersede or erase that history (the 15-test filtering, the
@@ -886,7 +886,7 @@ first attempt).
   `TMPDIR` set to a fresh scratch directory (the `RUNNER_TEMP`-equivalent),
   all 7 shell linkage cases pass (positive and missing-dependency negative
   cases both reproduced locally).
-- **Private CI-continuation runner** (`~/.hermes/cache/scratch/m4-ci-continuation/run.py`,
+- **Private CI-continuation runner** (`$SCRATCH/m4-ci-continuation/run.py`,
   not part of the repository): the previous version (preserved as
   `run.py.orig-1dd7cf3`) failed open on two points a reviewer flagged as
   Important: a missing `preexisting-collisions.json` silently became `[]`
@@ -905,7 +905,7 @@ first attempt).
   long-lived shared cluster. `connect_cluster()`'s real docker/psql calls
   moved out of module import into an explicit function so importing the
   module for tests touches nothing live.
-  `~/.hermes/cache/scratch/m4-ci-continuation/test_run_guards.py` exercises
+  `$SCRATCH/m4-ci-continuation/test_run_guards.py` exercises
   this with fake `inventory`/`Popen`/`docker_inspect` sentinels only (11
   tests, all passing): a missing collision inventory aborts before
   `inventory()`/`Popen` run; an unrecognized shape (e.g. a bare shell
@@ -1293,7 +1293,7 @@ pinned bytes before enabling the upgraded capability.
   `needless_range_loop` finding in the new `key.rs`, fixed, then clean).
   tranche 2 — full `cargo test -p kima-ml --all-targets --no-fail-fast` with
   `ORT_DYLIB_PATH` set to the trusted provisioned runtime
-  (`~/.hermes/cache/scratch/m4-ort-trusted/libonnxruntime.so.1.22.0`): 89
+  (`$SCRATCH/m4-ort-trusted/libonnxruntime.so.1.22.0`): 89
   lib tests (includes the 27 new dsp tests) + all 24 integration test
   binaries green, 0 failed; the previously-documented `clap_cold_start`
   libsoxr FFT4G/OpenMP race flake (unrelated pitfall) reproduced once on a
@@ -1944,5 +1944,5 @@ completion policy `analysis_groups_resolved` (D-157) into one `run_batch`/
   independent review of this round's diff; commit (push only with approval);
   post-M4 cleanup of this round's new isolated Docker Postgres container
   (left Up, localhost-only, port recorded in
-  `~/.hermes/cache/scratch/analysis-coord-port.txt`) alongside the other
+  `$SCRATCH/analysis-coord-port.txt`) alongside the other
   tracked leftover test containers from earlier slices.

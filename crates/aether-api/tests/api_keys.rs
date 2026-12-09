@@ -457,3 +457,109 @@ async fn create_counts_against_account_cap(pool: PgPool) {
     create(&server, &main, "m30").await;
     assert_eq!(names(&server, &main).await.len(), 31);
 }
+
+/// D-073: an app token also signs in on `/api` as `X-API-Key`, as its own profile.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn an_app_token_signs_in_on_the_api(pool: PgPool) {
+    let state = common::state(pool);
+    let (_, jwt) = common::user_with_token(&state, "ana").await;
+    let server = serve(&state);
+    let body = create(&server, &jwt, "script").await;
+    let token = body["apiKey"].as_str().unwrap();
+
+    let me = server
+        .get("/api/auth/me")
+        .add_header("x-api-key", token)
+        .await;
+    me.assert_status_ok();
+    assert_eq!(me.json::<Value>()["username"], "ana");
+
+    let wrong = server
+        .get("/api/auth/me")
+        .add_header("x-api-key", "0".repeat(64))
+        .await;
+    wrong.assert_status(StatusCode::UNAUTHORIZED);
+    let none = server.get("/api/auth/me").await;
+    none.assert_status(StatusCode::UNAUTHORIZED);
+}
+
+/// D-073: an app token cannot manage credentials, profiles or users, nor mint a session: those
+/// need a signed-in session, as Subsonic's user management needs the password (D-098).
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn an_app_token_cannot_manage_credentials(pool: PgPool) {
+    let state = common::state(pool);
+    let (ana, jwt) = common::user_with_token(&state, "ana").await;
+    let server = serve(&state);
+    let body = create(&server, &jwt, "script").await;
+    let token = body["apiKey"].as_str().unwrap();
+    let listed: Value = server
+        .get("/api/api-keys")
+        .authorization_bearer(&jwt)
+        .await
+        .json();
+    let key_id = listed["apiKeys"][0]["id"].as_str().unwrap().to_owned();
+    let main = ana.main_profile().into_uuid();
+    let other = Uuid::now_v7();
+    let refused: Vec<(&str, String, Value)> = vec![
+        (
+            "POST",
+            "/api/auth/change-password".into(),
+            json!({"currentPassword": "password1", "newPassword": "password2"}),
+        ),
+        ("POST", "/api/auth/logout-all".into(), json!({})),
+        (
+            "POST",
+            "/api/api-keys".into(),
+            json!({"deviceName": "more"}),
+        ),
+        ("DELETE", format!("/api/api-keys/{key_id}"), json!({})),
+        ("POST", "/api/auth/2fa/setup".into(), json!({})),
+        (
+            "POST",
+            "/api/auth/2fa/disable".into(),
+            json!({"password": "password1"}),
+        ),
+        (
+            "POST",
+            "/api/profiles".into(),
+            json!({"name": "Kid", "kind": "kids"}),
+        ),
+        (
+            "PUT",
+            "/api/profiles/pin".into(),
+            json!({"pin": "1234", "password": "password1"}),
+        ),
+        ("POST", format!("/api/profiles/{main}/switch"), json!({})),
+        (
+            "POST",
+            "/api/auth/create-user".into(),
+            json!({"username": "bob", "password": "password1"}),
+        ),
+        ("DELETE", format!("/api/auth/users/{other}"), json!({})),
+        (
+            "POST",
+            format!("/api/auth/users/{other}/reset-2fa"),
+            json!({}),
+        ),
+    ];
+    for (method, path, body) in refused {
+        let req = match method {
+            "POST" => server.post(&path),
+            "PUT" => server.put(&path),
+            _ => server.delete(&path),
+        };
+        let res = req.add_header("x-api-key", token).json(&body).await;
+        assert_eq!(
+            res.status_code(),
+            StatusCode::FORBIDDEN,
+            "{method} {path}: {}",
+            res.text()
+        );
+    }
+    // Still there: the refused revoke did nothing.
+    let me = server
+        .get("/api/auth/me")
+        .add_header("x-api-key", token)
+        .await;
+    me.assert_status_ok();
+}

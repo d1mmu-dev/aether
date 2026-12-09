@@ -255,7 +255,8 @@ async fn refresh_inner(
             etag,
             last_modified,
         } => {
-            let parsed = crate::feed::parse(&text, time::OffsetDateTime::now_utc())
+            let parsed = crate::feed::parse_blocking(text, time::OffsetDateTime::now_utc())
+                .await
                 .map_err(|error| RefreshError::Processing(error.into()))?;
             // The `ai-content` tags are re-read for every listed episode, stored ones included
             // (D-206: a disclosure added later must apply).

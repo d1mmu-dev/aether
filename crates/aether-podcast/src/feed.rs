@@ -321,6 +321,15 @@ fn ai_content<'a>(parent: &'a El, scope: &Scope<'a>) -> Option<bool> {
 }
 
 /// Reads a feed (`rss-parser.ts:120-190`). `now` dates an episode without a readable date.
+/// [`parse`] on the blocking pool: a feed may be 32 MiB of XML, too much work for an async
+/// worker thread (audit B-6).
+pub async fn parse_blocking(xml: String, now: OffsetDateTime) -> Result<Feed, FeedError> {
+    match tokio::task::spawn_blocking(move || parse(&xml, now)).await {
+        Ok(parsed) => parsed,
+        Err(e) => std::panic::resume_unwind(e.into_panic()),
+    }
+}
+
 pub fn parse(xml: &str, now: OffsetDateTime) -> Result<Feed, FeedError> {
     let root = tree(xml)?;
     let version = root.attr("version");

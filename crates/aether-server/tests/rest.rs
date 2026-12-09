@@ -94,3 +94,30 @@ async fn rest_paths_never_fall_to_a_page_route(pool: PgPool) {
     assert!(body.contains("subsonic-response"), "{body}");
     assert!(body.contains("Required parameter is missing: u"), "{body}");
 }
+
+/// D-089: a client stuck in a loop is stopped per address; other counts are untouched.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn runaway_clients_get_429(pool: PgPool) {
+    let server = server(pool, &config(&[]));
+    for _ in 0..1500 {
+        server.get("/rest/ping.view").await;
+    }
+    let refused = server.get("/rest/ping.view").await;
+    refused.assert_status(axum::http::StatusCode::TOO_MANY_REQUESTS);
+    let wait: u64 = refused
+        .header("retry-after")
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=60).contains(&wait), "{wait}");
+    // Covers, the web API and health checks count apart.
+    let cover = server.get("/rest/getCoverArt.view").await;
+    assert_ne!(
+        cover.status_code(),
+        axum::http::StatusCode::TOO_MANY_REQUESTS
+    );
+    let me = server.get("/api/auth/me").await;
+    me.assert_status(axum::http::StatusCode::UNAUTHORIZED);
+    server.get("/api/health").await.assert_status_ok();
+}

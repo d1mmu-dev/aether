@@ -211,7 +211,7 @@ impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let hidden = |v: &Option<String>| v.as_ref().map(|_| "..");
         f.debug_struct("Config")
-            .field("database_url", &self.database_url)
+            .field("database_url", &redact_url_password(&self.database_url))
             .field("data_dir", &self.data_dir)
             .field("music_path", &self.music_path)
             .field("bind_addr", &self.bind_addr)
@@ -371,6 +371,22 @@ pub enum ConfigError {
     },
     #[error("invalid combination: {0}")]
     Combination(String),
+}
+
+/// `scheme://user:***@host/...`: the URL with its password hidden, for logs (audit E-18).
+pub fn redact_url_password(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let (authority, tail) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    match authority.rsplit_once('@') {
+        Some((userinfo, host)) => {
+            let user = userinfo.split_once(':').map_or(userinfo, |(u, _)| u);
+            let hidden = if userinfo.contains(':') { ":***" } else { "" };
+            format!("{scheme}://{user}{hidden}@{host}{tail}")
+        }
+        None => url.to_string(),
+    }
 }
 
 /// Parses `AETHER_TRUSTED_PROXIES`: comma-separated IPs (`10.0.0.2`) or CIDRs (`172.16.0.0/12`).
@@ -1552,5 +1568,26 @@ mod tests {
                 })
             ));
         }
+    }
+
+    #[test]
+    fn database_url_password_is_hidden_in_debug() {
+        assert_eq!(
+            redact_url_password("postgres://aether:s3cr@t:x@127.0.0.1:5432/aether?sslmode=disable"),
+            "postgres://aether:***@127.0.0.1:5432/aether?sslmode=disable"
+        );
+        assert_eq!(
+            redact_url_password("postgres://aether@db/aether"),
+            "postgres://aether@db/aether"
+        );
+        assert_eq!(
+            redact_url_password("postgres:///aether"),
+            "postgres:///aether"
+        );
+        let cfg = Config::from_lookup(|k| {
+            (k == "DATABASE_URL").then(|| "postgres://u:hunter22@h/d".into())
+        })
+        .unwrap();
+        assert!(!format!("{cfg:?}").contains("hunter22"));
     }
 }

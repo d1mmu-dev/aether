@@ -316,6 +316,7 @@ async fn logout_all(
     headers: HeaderMap,
 ) -> Result<axum::response::Response, ApiError> {
     use axum::response::IntoResponse;
+    auth.require_session()?;
     if !auth.is_main_profile() {
         return Err(ApiError::Forbidden(
             "Only the main profile can sign out everywhere",
@@ -382,6 +383,7 @@ async fn change_password(
     auth: AuthUser,
     ApiJson(body): ApiJson<ChangePassword>,
 ) -> Result<Json<Value>, ApiError> {
+    auth.require_session()?;
     // The password is the account's: only its main profile may change it (D-241).
     if !auth.is_main_profile() {
         return Err(ApiError::Forbidden(
@@ -484,9 +486,10 @@ struct CreateUser {
 
 async fn create_user(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    AdminUser(admin): AdminUser,
     ApiJson(body): ApiJson<CreateUser>,
 ) -> Result<Json<Value>, ApiError> {
+    admin.require_session()?;
     let username = body.username.trim().to_string();
     if username.is_empty() || body.password.is_empty() {
         return Err(ApiError::BadRequest(
@@ -535,6 +538,7 @@ async fn delete_user(
     AdminUser(auth): AdminUser,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
+    auth.require_session()?;
     let id: Uuid = id
         .parse()
         .map_err(|_| ApiError::NotFound("User not found"))?;

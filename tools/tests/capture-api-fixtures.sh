@@ -20,7 +20,7 @@ fi
 source <(sed -n '/^cleanup() {/,/^}/p' "$script")
 sleep 60 & server_pid=$!
 container_name=offline-capture-test
-tmp="$(mktemp -d "${TMPDIR:-$HOME/.hermes/cache/scratch}/msync18-safety.XXXXXXXX")"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/msync18-safety.XXXXXXXX")"
 db_removed_early=0
 docker() {
   if kill -0 "$server_pid" 2>/dev/null; then db_removed_early=1; fi

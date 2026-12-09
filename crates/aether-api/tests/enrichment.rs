@@ -1096,3 +1096,47 @@ async fn reports_a_failed_re_run_as_a_500_and_starts_nothing(pool: PgPool) {
         .unwrap();
     assert_eq!(status, "completed");
 }
+
+/// Audit A-13: failure reports (track titles, error text with paths) are for grown-ups. Signed-in
+/// standard users keep them (upstream `mountAccess`), a Kids profile does not.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn kids_profiles_cannot_read_failure_reports(pool: PgPool) {
+    use aether_core::profile::ProfileKind;
+    use aether_db::profiles::{self, NewProfile};
+    let state = common::state(pool);
+    let (ana, main_token) = common::user_with_token(&state, "ana").await;
+    let (_, bob) = common::user_with_token(&state, "bob").await;
+    let kids = profiles::create(
+        &state.pool,
+        ana.account(),
+        NewProfile {
+            name: "Kids".into(),
+            kind: ProfileKind::Kids,
+            avatar: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let srv = TestServer::new(aether_api::router(state)).unwrap();
+    let res = srv
+        .post(&format!("/api/profiles/{}/switch", kids.id))
+        .authorization_bearer(&main_token)
+        .json(&json!({}))
+        .await;
+    res.assert_status_ok();
+    let kids_token = res.json::<Value>()["token"].as_str().unwrap().to_owned();
+    for path in [
+        "/api/enrichment/failures",
+        "/api/enrichment/failures/counts",
+    ] {
+        srv.get(path)
+            .authorization_bearer(&kids_token)
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+        srv.get(path)
+            .authorization_bearer(&bob)
+            .await
+            .assert_status_ok();
+    }
+}

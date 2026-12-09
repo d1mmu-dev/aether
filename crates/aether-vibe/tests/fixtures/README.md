@@ -30,7 +30,7 @@ Produced by `tools/vibe-goldens/run.mjs`, which runs upstream's own pure modules
 `mapLayout`, `mapCompute`, `neighbours`) from the pinned clone under Node and records IEEE-754 bit patterns
 (16 hex digits per f64).
 
-- Node `v26.7.0` (`~/.hermes/tools/node-26.7.0-linux-x64`), native TypeScript type stripping. **No `tsx`**: the
+- Node `v26.7.0` (`$TOOLS/node-26.7.0-linux-x64`), native TypeScript type stripping. **No `tsx`**: the
   modules are copied to a temp dir with `.ts` import suffixes, `./worker` stubbed, and `gaussian` exported (the only edits).
 - `ts-golden-exactmath.json`: 2,000 inputs each for `exp`, `log`, `atan2`, `pow` (including NaN/inf/zero/subnormal
   edges), the first 1,000 outputs of `seededRandom(42)` and of `gaussian(seededRandom(1234))`.

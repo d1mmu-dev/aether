@@ -7,12 +7,15 @@ pub mod events;
 pub mod extract;
 pub mod login_limit;
 pub mod media;
+pub mod mood_counts;
 pub mod radio;
 pub mod range;
+pub mod rate_limit;
 mod routes;
 pub mod sessions;
 pub mod soulseek;
 pub mod state;
+pub mod throttle;
 pub mod update_check;
 pub mod vibe_cache;
 

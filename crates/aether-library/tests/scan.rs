@@ -96,6 +96,63 @@ fn bump_mtime(path: &Path) {
         .unwrap();
 }
 
+/// Audit C-6: folders of bands whose names start with dots are part of the library.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn names_with_leading_dots_are_indexed(pool: PgPool) {
+    if !require_ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    make_audio(
+        root,
+        ".38 Special/Wild-Eyed Southern Boys/01.flac",
+        tags(
+            ".38 Special",
+            "Wild-Eyed Southern Boys",
+            "Hold On Loosely",
+            "1981",
+            "1",
+        ),
+    );
+    make_audio(
+        root,
+        "...And You Will Know Us by the Trail of Dead/Source Tags & Codes/01.flac",
+        tags(
+            "...And You Will Know Us by the Trail of Dead",
+            "Source Tags & Codes",
+            "Invocation",
+            "2002",
+            "1",
+        ),
+    );
+    make_audio(
+        root,
+        ".Trash-1000/files/old.flac",
+        tags("Old", "Old", "x", "1990", "1"),
+    );
+    make_audio(
+        root,
+        "A/B/.aether-stage-7-01 - T.flac",
+        tags("A", "B", "T", "2000", "1"),
+    );
+
+    let report = scan::reconcile(&ctx(&pool, root)).await.unwrap();
+    assert_eq!(report.added, 2, "{report:?}");
+    assert!(report.failed.is_empty(), "{report:?}");
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM artists ORDER BY name")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        names,
+        [
+            ".38 Special",
+            "...And You Will Know Us by the Trail of Dead"
+        ]
+    );
+}
+
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn reconcile_indexes_messy_tree(pool: PgPool) {
     if !require_ffmpeg() {

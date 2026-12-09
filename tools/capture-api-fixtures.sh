@@ -72,7 +72,7 @@ fi
 umask 077
 run="$(date +%s)-$$"
 container_name="msync18-capture-${run}"
-tmp="$(mktemp -d "${TMPDIR:-$HOME/.hermes/cache/scratch}/msync18-capture.XXXXXXXX")"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/msync18-capture.XXXXXXXX")"
 server_pid=''
 mock_pid=''
 harness_pid=''

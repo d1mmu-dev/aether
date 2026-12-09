@@ -113,6 +113,8 @@ pub struct AppState {
     pub progress_memo: Arc<Mutex<Option<(Instant, serde_json::Value)>>>,
     /// Failed password sign-ins, per (client IP, username).
     pub login_limit: Arc<LoginLimiter>,
+    /// Limits app-token `last_used_at` writes to one a minute per token, on `/api` and `/rest`.
+    pub app_token_touch: Arc<crate::throttle::Throttle>,
     /// The authenticated library-global map's compressed response (one content version).
     pub vibe_map_cache: Arc<crate::vibe_cache::VibeMapCache>,
     /// Verified native text inference in production; injectable for synthetic tests only.
@@ -124,6 +126,8 @@ pub struct AppState {
     pub releases: Arc<[aether_api_types::releases::Release]>,
     /// The update check in flight (M5b Task 17, upstream `inFlight`): callers that arrive while it runs share it.
     pub update_check: Arc<crate::update_check::UpdateFlight>,
+    /// The mood pages' song counts ([`crate::mood_counts`]).
+    pub mood_counts: Arc<crate::mood_counts::MoodCounts>,
     /// Counts `password_permit()` calls, so tests can prove no argon2 work was started.
     password_permits: Arc<AtomicU64>,
     /// Callers waiting for a password permit now.
@@ -179,13 +183,30 @@ impl AppState {
             ident: None,
             progress_memo: Arc::new(Mutex::new(None)),
             login_limit: Arc::new(LoginLimiter::new()),
+            app_token_touch: Arc::new(crate::throttle::Throttle::new(
+                crate::throttle::TOUCH_INTERVAL,
+            )),
             vibe_map_cache: Arc::default(),
             vibe_text_embedder: Arc::new(aether_ident::stages::embedding::NativeTextEmbedder),
             listeners: Arc::default(),
             releases: aether_mixes::catalog::releases().into(),
             update_check: Arc::default(),
+            mood_counts: Arc::default(),
             password_permits: Arc::new(AtomicU64::new(0)),
             password_waiting: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        }
+    }
+
+    /// Records that an app token was used, at most once a minute, without making the request
+    /// wait.
+    pub fn app_token_used(&self, key_id: uuid::Uuid, now: std::time::Instant) {
+        if self.app_token_touch.allow(key_id, now) {
+            let pool = self.pool.clone();
+            tokio::spawn(async move {
+                if let Err(error) = aether_db::api_keys::touch(&pool, key_id).await {
+                    tracing::warn!(key_id = %key_id, ?error, "cannot record app token use");
+                }
+            });
         }
     }
 

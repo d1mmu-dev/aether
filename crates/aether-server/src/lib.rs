@@ -65,11 +65,19 @@ pub fn app_with_web(
     if let Some(proxy) = web_proxy {
         web = web_proxy::layer(web, proxy);
     }
+    // Runaway limits sit inside CORS, so a refusal still carries the CORS headers (D-089).
+    let limits = std::sync::Arc::new(aether_api::rate_limit::RateLimits::default());
+    let limit =
+        || axum::middleware::from_fn_with_state(limits.clone(), aether_api::rate_limit::limit);
     // `/rest` has its own CORS policy (D-090); the app-wide one must not apply to it.
     let rest = Router::new()
         .nest("/rest", aether_subsonic::router(state))
+        .layer(limit())
         .layer(rest_cors());
-    let mut app = web.layer(cors(&config.allowed_origins)).merge(rest);
+    let mut app = web
+        .layer(limit())
+        .layer(cors(&config.allowed_origins))
+        .merge(rest);
     for &(name, value) in SECURITY_HEADERS {
         app = app.layer(SetResponseHeaderLayer::if_not_present(
             HeaderName::from_static(name),

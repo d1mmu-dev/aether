@@ -6,7 +6,8 @@ services:
       POSTGRES_PASSWORD: aether
       POSTGRES_DB: aether
     ports:
-      - "5456:5432"
+      # Loopback only: fixed development credentials (audit E-8).
+      - "127.0.0.1:5456:5432"
     volumes:
       - aether_pg:/var/lib/postgresql/data
 volumes:

@@ -412,7 +412,7 @@ in-flight milestone claimed it first).
       3.48/4.28/7.19; albums 22.41/29.85/24.75; tracks 5.42/6.89/11.93; search 1.94/2.09/4.39; playlists
       6.43/10.98/15.70; playlist 4.56/1.92/6.72; settings 2.43/2.89/4.78; player 10.56/22.60/19.99 (1440/1024/390).
       Every page but login is over the 1 % / 8 % / 0.93 bounds: kima-web still draws the v1.11 shell. Screenshots
-      were kept in scratch only (`~/.hermes/cache/scratch/t19-evidence/visual/`, gitignored, temporary).
+      were kept in scratch only (`$SCRATCH/t19-evidence/visual/`, gitignored, temporary).
   - **Step 2 (shared styling layer):** implement the tokens once in `kima-web` (vertigo `css!`/a shared stylesheet
     served with the build, no runtime dependency on Node/Tailwind at build time) and rebuild the shared pieces
     (header/nav, track row, buttons, inputs, cards, player bar) on top of it before touching pages.
