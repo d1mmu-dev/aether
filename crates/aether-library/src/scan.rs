@@ -308,9 +308,22 @@ fn rel_of(root: &Path, path: &Path) -> Option<String> {
     Some(s.replace('\\', "/"))
 }
 
-/// Dot-prefixed names (hidden files and folders, `._` AppleDouble files) are never indexed.
-fn is_hidden(name: &str) -> bool {
-    name.starts_with('.')
+/// Hidden files and folders are never indexed: AppleDouble `._` files, aether's own `.aether*`
+/// staging and temp names, and dot names without
+/// whitespace whose next character is not a dot or digit (`.Trash-1000`, `.aether-snapshots`).
+/// Band and album names that start with dots stay visible: `.38 Special`, `...And You Will
+/// Know Us by the Trail of Dead`, `.5: The Gray Chapter` (audit C-6).
+pub fn is_hidden(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix('.') else {
+        return false;
+    };
+    // AppleDouble, and aether's own staging and temp names, which may carry a title with spaces.
+    if rest.starts_with('_') || rest.starts_with("aether") {
+        return true;
+    }
+    let looks_like_a_title = rest.starts_with(|c: char| c == '.' || c.is_ascii_digit())
+        || rest.contains(char::is_whitespace);
+    !looks_like_a_title
 }
 
 /// The file at `rel`, or any folder above it under `root`, is a symlink. The
@@ -1945,6 +1958,35 @@ fn has_audio(root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit C-6: band and album names may start with dots; system folders are still skipped.
+    #[test]
+    fn real_names_with_leading_dots_are_not_hidden() {
+        for shown in [
+            ".38 Special",
+            "...And You Will Know Us by the Trail of Dead",
+            ".5: The Gray Chapter",
+            "...Baby One More Time",
+            ".38",
+        ] {
+            assert!(!is_hidden(shown), "{shown}");
+        }
+        for hidden in [
+            ".aether-snapshots",
+            ".Trash-1000",
+            ".DS_Store",
+            ".AppleDouble",
+            "._01 Song.mp3",
+            "._x",
+            ".git",
+            ".@__thumb",
+            ".aether-stage-7-01 - T.flac",
+            ".aether-unstage-7-t.flac",
+        ] {
+            assert!(is_hidden(hidden), "{hidden}");
+        }
+        assert!(!is_hidden("Normal Album"));
+    }
 
     #[test]
     fn mode_year_prefers_most_common_then_earliest() {

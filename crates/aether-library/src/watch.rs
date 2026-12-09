@@ -443,7 +443,7 @@ fn rel_of(root: &Path, path: &Path) -> Option<String> {
         match c {
             Component::Normal(s) => {
                 let s = s.to_str()?;
-                if s.starts_with('.') {
+                if crate::scan::is_hidden(s) {
                     return None;
                 }
                 parts.push(s);
@@ -563,7 +563,7 @@ async fn expand(ctx: &LibraryCtx, path: &Path, rel: String, expand_dirs: bool) -
                 walkdir::WalkDir::new(&dir)
                     .follow_links(true)
                     .into_iter()
-                    .filter_entry(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                    .filter_entry(|e| !crate::scan::is_hidden(&e.file_name().to_string_lossy()))
                     .filter_map(Result::ok)
                     .filter(|e| e.file_type().is_file() && tags::is_audio(e.path()))
                     .filter_map(|e| rel_of(&root, e.path()))
