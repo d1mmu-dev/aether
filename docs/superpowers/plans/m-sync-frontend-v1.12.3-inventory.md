@@ -22,7 +22,7 @@ M10 deletes it).
   (`PlayerModeWrapper`, `usePlayerMode`, home `PodcastsGrid`, library `AlbumsGrid`/`ArtistsGrid` — deleted here
   too; `SimilarPodcasts` kept for the podcast slice); 11 were added on both sides by earlier slices (kept ours,
   settings `pages.ts`/`SettingsScreen.tsx` re-aligned to upstream's library anchors).
-- Machine-readable log of the apply: `~/.hermes/cache/scratch/t19-evidence/apply-log.json` (scratch, temporary).
+- Machine-readable log of the apply: `$SCRATCH/t19-evidence/apply-log.json` (scratch, temporary).
 
 ## Result against v1.12.3 (536 upstream files)
 
@@ -792,5 +792,5 @@ appear (D-170 follow-up).
 
 Done in worktree `kima-rust-hub-m-sync-frontend`, branch `feature/m-sync-frontend`, not pushed. Next command for a
 resuming writer: `git log --oneline 8a8aa1f..HEAD` and, to re-run the browser checks,
-`python3 ~/.hermes/cache/scratch/t19-evidence/run_e2e.py` (needs the isolated DB URL file and a
+`python3 $SCRATCH/t19-evidence/run_e2e.py` (needs the isolated DB URL file and a
 `t19-target/debug/kima` build; scratch is temporary).

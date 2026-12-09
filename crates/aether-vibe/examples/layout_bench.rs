@@ -48,7 +48,7 @@ fn main() {
     let stage: String = env("STAGE", "all".to_string());
     let cache = PathBuf::from(env(
         "CACHE_DIR",
-        format!("{}/.hermes/cache/scratch", std::env::var("HOME").unwrap()),
+        std::env::temp_dir().to_string_lossy().into_owned(),
     ))
     .join(format!("layout_bench_{n}.bin"));
     if threads > 0 {

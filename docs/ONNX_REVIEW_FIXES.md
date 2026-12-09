@@ -58,7 +58,7 @@ forbidden by `--offline`:
 - Programmatic `--list` reconciliation: baseline **85 existing + 9 ONNX = 94**,
   not 77/95. Final listing **106 regular + 1 doc = 107**, matching execution.
 
-Local evidence prefix `/home/dimmu/.hermes/cache/scratch/m4-onnx-`:
+Local evidence prefix `$SCRATCH/m4-onnx-`:
 `verified-red.log`, `verified-green.log`, `pool-red.log`, `pool-green.log`,
 `pool-deterministic-red.log` (original-path replay), `pool-stress.log`,
 `runtime-red.log`, `runtime-green.log`, `resources-red.log`,
