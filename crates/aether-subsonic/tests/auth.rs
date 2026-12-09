@@ -390,3 +390,39 @@ async fn get_license_and_music_folders(pool: PgPool) {
     );
     assert_eq!(rest(&server, "getLicense", &[]).await["error"]["code"], 10);
 }
+
+/// Audit quality A-6: a token signs in under the same folded name a password does.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn api_key_with_the_folded_username_ok(pool: PgPool) {
+    let (server, state) = server(pool);
+    let ivy = user(&state, "İvy", "pw-ivy", ROLE_USER).await;
+    let (_, token) = app_token(&state, &ivy, "phone").await;
+    assert_ok(&ping(&server, &[("apiKey", &token), ("u", "ivy")]).await);
+    assert_ok(&ping(&server, &[("u", "ivy"), ("p", &token)]).await);
+}
+
+/// Audit quality A-5: a full argon2 queue asks the client to retry instead of failing as an
+/// internal error.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_full_password_queue_asks_to_retry(pool: PgPool) {
+    let (server, state) = server(pool);
+    user(&state, "alice", "pw-alice", ROLE_USER).await;
+    let mut held = Vec::new();
+    while let Ok(permit) = state.password_work.clone().try_acquire_owned() {
+        held.push(permit);
+    }
+    let mut waiting = Vec::new();
+    for _ in 0..aether_api::state::MAX_PASSWORD_WAITING {
+        let state = state.clone();
+        waiting.push(tokio::spawn(async move {
+            state.password_permit().await.map(drop)
+        }));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let res = ping(&server, &[("u", "alice"), ("p", "pw-alice")]).await;
+    assert_error(&res, 0, "Too many sign-in attempts at once, try again");
+    drop(held);
+    for w in waiting {
+        w.await.unwrap().unwrap();
+    }
+}

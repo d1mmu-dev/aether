@@ -54,22 +54,16 @@ async fn add_profile(state: &AppState, user: &User, name: &str, kind: ProfileKin
     .unwrap()
 }
 
-fn token_for(state: &AppState, user: &User, profile: ProfileId) -> String {
-    state.jwt.issue_access(
-        user.account(),
-        profile,
-        &user.username,
-        &user.role,
-        user.token_version,
-    )
+async fn token_for(state: &AppState, user: &User, profile: ProfileId) -> String {
+    common::session_token(state, user, profile).await
 }
 
 async fn family(state: &AppState, name: &str) -> Family {
     let (user, main_token) = common::user_with_token(state, name).await;
     let kids = add_profile(state, &user, "Kids", ProfileKind::Kids).await;
     let teen = add_profile(state, &user, "Teen", ProfileKind::Standard).await;
-    let kids_token = token_for(state, &user, kids.id);
-    let teen_token = token_for(state, &user, teen.id);
+    let kids_token = token_for(state, &user, kids.id).await;
+    let teen_token = token_for(state, &user, teen.id).await;
     Family {
         user,
         kids,
@@ -936,7 +930,7 @@ async fn switch_returns_working_pair(pool: PgPool) {
     assert_eq!(pair["profile"]["id"], json!(f.kids.id));
     assert_eq!(pair["profile"]["kind"], "kids");
     let token = pair["token"].as_str().unwrap();
-    // A token without a sign-in session gets no refresh token (a session moves instead).
+    // The sign-in session moved to kids: no new refresh token.
     assert!(pair.get("refreshToken").is_none());
 
     // The access token acts as kids...
@@ -959,9 +953,11 @@ async fn switch_returns_working_pair(pool: PgPool) {
         .json(&json!({ "name": "Kids only" }))
         .await
         .assert_status_ok();
+    // The switch moved the old sign-in to kids; sign in to main again.
+    let main_token = common::session_token(&state, &f.user, f.user.main_profile()).await;
     let mains: Value = server
         .get("/api/playlists")
-        .authorization_bearer(&f.main_token)
+        .authorization_bearer(&main_token)
         .await
         .json();
     assert_eq!(mains.as_array().unwrap().len(), 1, "{mains}");
@@ -1051,16 +1047,18 @@ async fn switch_ignores_pin_field(pool: PgPool) {
     let path = format!("/api/profiles/{}/switch", f.kids.id);
 
     // No PIN exists yet: any `pin` (or none, or no body at all) switches.
+    // Each switch moves its sign-in to kids, so each one starts from a fresh main sign-in.
+    let main = || common::session_token(&state, &f.user, f.user.main_profile());
     for body in [json!({ "pin": "0000" }), json!({}), json!({ "pin": null })] {
         let res = server
             .post(&path)
-            .authorization_bearer(&f.main_token)
+            .authorization_bearer(&main().await)
             .json(&body)
             .await;
         res.assert_status_ok();
         assert_eq!(res.json::<Value>()["profile"]["id"], json!(f.kids.id));
     }
-    let res = server.post(&path).authorization_bearer(&f.main_token).await;
+    let res = server.post(&path).authorization_bearer(&main().await).await;
     res.assert_status_ok();
     assert_eq!(res.json::<Value>()["profile"]["id"], json!(f.kids.id));
 }

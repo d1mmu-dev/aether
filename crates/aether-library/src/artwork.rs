@@ -683,13 +683,14 @@ fn modified(meta: &std::fs::Metadata) -> Option<SystemTime> {
 /// The stored image at `source` (an [`artist_image_path`] or [`album_image_path`] built by the
 /// caller from the id) at `size`, as JPEG q85, cached under `<data_dir>/artwork/<id>/` and
 /// rebuilt when `source` is newer than the cached variant. `None` when `source` is not a
-/// regular file (missing or a symlink, never followed). Blocking.
+/// regular file (missing or a symlink, never followed). The flag says whether the variant
+/// was built now (the cache grew) rather than read from the cache. Blocking.
 pub fn stored_variant(
     data_dir: &Path,
     id: Uuid,
     source: &Path,
     size: Option<u32>,
-) -> Result<Option<Vec<u8>>, ArtworkError> {
+) -> Result<Option<(Vec<u8>, bool)>, ArtworkError> {
     let size = size.map(bucket);
     let src_meta = match std::fs::symlink_metadata(source) {
         Ok(m) if m.file_type().is_file() => m,
@@ -708,7 +709,7 @@ pub fn stored_variant(
         && modified(&meta) >= modified(&src_meta)
     {
         match std::fs::read(&out) {
-            Ok(bytes) => return Ok(Some(bytes)),
+            Ok(bytes) => return Ok(Some((bytes, false))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
@@ -728,10 +729,10 @@ pub fn stored_variant(
         let jpeg = render(&CoverSource::Embedded(bytes), size)?;
         store(&out, &jpeg)?;
         if file_identity(source) == Some(before) {
-            return Ok(Some(jpeg));
+            return Ok(Some((jpeg, true)));
         }
         unlink(&out)?;
-        last = Some(jpeg);
+        last = Some((jpeg, false));
     }
     // Still changing: served uncached.
     Ok(last)

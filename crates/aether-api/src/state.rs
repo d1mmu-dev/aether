@@ -380,11 +380,19 @@ impl AppState {
         self
     }
 
+    /// One argon2 hash or verify on the blocking pool, under [`Self::password_permit`].
+    pub async fn argon2<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> anyhow::Result<T> {
+        with_permit(self.password_permit().await?, work).await
+    }
+
     /// A permit for one argon2 hash or verify. At most [`MAX_PASSWORD_WAITING`] callers wait
     /// for one; any more are refused at once with [`PasswordQueueFull`] (a 429), so a flood of
     /// sign-in attempts under fresh names cannot queue unbounded CPU work (audit A-4). Move the
-    /// permit into the `spawn_blocking` closure: held by the handler, it would be freed when a
-    /// client hangs up while the blocking work keeps running.
+    /// permit into the blocking work ([`with_permit`]): held by the handler, it would be freed
+    /// when a client hangs up while the work keeps running.
     pub async fn password_permit(&self) -> anyhow::Result<OwnedSemaphorePermit> {
         self.password_permits.fetch_add(1, Ordering::Relaxed);
         if let Ok(permit) = self.password_work.clone().try_acquire_owned() {
@@ -402,5 +410,53 @@ impl AppState {
     /// How many password permits have been requested so far.
     pub fn password_permits_issued(&self) -> u64 {
         self.password_permits.load(Ordering::Relaxed)
+    }
+}
+
+/// Runs `work` on the blocking pool and frees `permit` when the work ends, not when the
+/// caller is dropped: a client that hangs up must not free a slot whose work still runs.
+pub async fn with_permit<T: Send + 'static>(
+    permit: OwnedSemaphorePermit,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> anyhow::Result<T> {
+    Ok(tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Audit quality A-1: a slot stays taken while its blocking work runs, even when the caller
+    /// (a request whose client hung up) is dropped.
+    #[tokio::test]
+    async fn a_dropped_caller_keeps_the_slot_until_the_work_ends() {
+        let slots = Arc::new(Semaphore::new(1));
+        let permit = slots.clone().acquire_owned().await.unwrap();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let (ended, done) = tokio::sync::oneshot::channel();
+        let caller = tokio::spawn(with_permit(permit, move || {
+            wait.recv().ok();
+            ended.send(()).ok();
+        }));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        caller.abort();
+        let _ = caller.await;
+        assert_eq!(
+            slots.available_permits(),
+            0,
+            "freed while the work still runs"
+        );
+        release.send(()).unwrap();
+        done.await.unwrap();
+        drop(
+            tokio::time::timeout(Duration::from_secs(5), slots.acquire())
+                .await
+                .expect("freed once the work ended")
+                .unwrap(),
+        );
     }
 }

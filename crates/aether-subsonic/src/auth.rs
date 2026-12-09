@@ -280,7 +280,7 @@ impl FromRequestParts<SubsonicCtx> for SubsonicUser {
                     .await?
                     .ok_or_else(SubsonicError::invalid_api_key)?;
             if let Some(u) = given(&params, "u")
-                && u.to_lowercase() != owner.user.username.to_lowercase()
+                && users::username_key(u) != users::username_key(&owner.user.username)
             {
                 return Err(SubsonicError::wrong_credentials());
             }
@@ -333,7 +333,7 @@ impl FromRequestParts<SubsonicCtx> for SubsonicUser {
             if let Some(owner) =
                 aether_db::api_keys::find_by_hash(pool, &aether_core::app_token::hash(&password))
                     .await?
-                && owner.user.username.to_lowercase() == u.to_lowercase()
+                && users::username_key(&owner.user.username) == users::username_key(u)
             {
                 ctx.token_used(owner.key_id, now);
                 return Ok(Self {
@@ -380,25 +380,22 @@ async fn password_auth(
     let (found, valid) = if cached {
         (found, true)
     } else {
-        let permit = state
-            .password_permit()
-            .await
-            .map_err(SubsonicError::internal)?;
         let to_verify = password.clone();
-        tokio::task::spawn_blocking(move || {
-            // Released when the verify ends, even if the client hung up.
-            let _permit = permit;
-            let valid = match &found {
-                Some(user) => aether_core::auth::verify_password(&to_verify, &user.password_hash),
-                None => {
-                    aether_core::auth::verify_dummy(&to_verify);
-                    false
-                }
-            };
-            (found, valid)
-        })
-        .await
-        .map_err(SubsonicError::internal)?
+        state
+            .argon2(move || {
+                let valid = match &found {
+                    Some(user) => {
+                        aether_core::auth::verify_password(&to_verify, &user.password_hash)
+                    }
+                    None => {
+                        aether_core::auth::verify_dummy(&to_verify);
+                        false
+                    }
+                };
+                (found, valid)
+            })
+            .await
+            .map_err(SubsonicError::from_argon2)?
     };
 
     let Some(user) = found.filter(|_| valid) else {

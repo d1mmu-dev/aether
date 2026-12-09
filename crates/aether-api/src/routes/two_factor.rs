@@ -197,6 +197,7 @@ async fn enable(
     ApiJson(body): ApiJson<CodeBody>,
 ) -> Result<Json<Value>, ApiError> {
     main_only(&auth)?;
+    let sid = auth.session_id()?;
     let user = auth.account.into_uuid();
     if two_factor::is_on(&state.pool, user).await? {
         return Err(ApiError::BadRequest(ALREADY_ENABLED.into()));
@@ -208,14 +209,10 @@ async fn enable(
     let account = users::find_by_id(&state.pool, user)
         .await?
         .ok_or(ApiError::NotFound("User not found"))?;
-    let permit = state.password_permit().await?;
     let password = body.password.clone();
-    let right = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        aether_core::auth::verify_password(&password, &account.password_hash)
-    })
-    .await
-    .map_err(anyhow::Error::from)?;
+    let right = state
+        .argon2(move || aether_core::auth::verify_password(&password, &account.password_hash))
+        .await?;
     if !right {
         return Err(ApiError::BadRequest("Invalid password".into()));
     }
@@ -257,29 +254,8 @@ async fn enable(
     attempt.success();
     tracing::info!(%user, "2FA turned on");
     // Sign-ins made without the second factor end; this one goes on with a new token.
-    aether_db::auth_sessions::delete_account(&state.pool, auth.account, auth.session).await?;
     let version = users::bump_token_version(&state.pool, user).await?;
-    if let Some(sid) = auth.session {
-        aether_db::auth_sessions::set_version(&state.pool, sid, version).await?;
-    }
-    revoke_sessions(&state, auth.account);
-    let token = match auth.session {
-        Some(sid) => state.jwt.issue_session_access(
-            auth.account,
-            auth.profile,
-            &auth.username,
-            &auth.role,
-            version,
-            sid,
-        ),
-        None => state.jwt.issue_access(
-            auth.account,
-            auth.profile,
-            &auth.username,
-            &auth.role,
-            version,
-        ),
-    };
+    let token = crate::sessions::keep_only(&state, &auth, sid, version).await?;
     Ok(Json(json!({
         "message": "2FA enabled successfully",
         "recoveryCodes": codes,
@@ -316,14 +292,10 @@ where
     let account = users::find_by_id(&state.pool, user)
         .await?
         .ok_or(ApiError::NotFound("User not found"))?;
-    let permit = state.password_permit().await?;
     let password = body.password;
-    let right = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        aether_core::auth::verify_password(&password, &account.password_hash)
-    })
-    .await
-    .map_err(anyhow::Error::from)?;
+    let right = state
+        .argon2(move || aether_core::auth::verify_password(&password, &account.password_hash))
+        .await?;
     if !right {
         return Err(ApiError::BadRequest("Invalid password".into()));
     }

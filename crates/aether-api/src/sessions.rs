@@ -37,6 +37,27 @@ pub struct Started {
     pub refresh: String,
 }
 
+/// After a password change or turning 2FA on: every other sign-in of the account ends, this
+/// one (`sid`) moves to the new token `version` and gets a fresh access token.
+pub async fn keep_only(
+    state: &AppState,
+    auth: &crate::auth::AuthUser,
+    sid: Uuid,
+    version: i32,
+) -> Result<String, ApiError> {
+    auth_sessions::delete_account(&state.pool, auth.account, Some(sid)).await?;
+    auth_sessions::set_version(&state.pool, sid, version).await?;
+    crate::revoke_sessions(state, auth.account);
+    Ok(state.jwt.issue_session_access(
+        auth.account,
+        auth.profile,
+        &auth.username,
+        &auth.role,
+        version,
+        sid,
+    ))
+}
+
 pub fn ttl() -> time::Duration {
     time::Duration::seconds(REFRESH_TTL_SECS)
 }

@@ -31,14 +31,29 @@ pub async fn user_with_token(state: &AppState, name: &str) -> (User, String) {
     else {
         panic!("registration failed")
     };
-    let token = state.jwt.issue_access(
-        user.account(),
-        user.main_profile(),
-        &user.username,
-        &user.role,
-        user.token_version,
-    );
+    let token = session_token(state, &user, user.main_profile()).await;
     (user, token)
+}
+
+/// An access token of a real sign-in session of `user` as `profile`: a token without a session
+/// is refused where a route hands out a new one (audit quality A-3).
+#[allow(dead_code)]
+pub async fn session_token(
+    state: &AppState,
+    user: &User,
+    profile: aether_core::profile::ProfileId,
+) -> String {
+    let owner = aether_api::sessions::Owner {
+        account: user.account(),
+        profile,
+        username: &user.username,
+        role: &user.role,
+        token_version: user.token_version,
+    };
+    aether_api::sessions::start(state, &owner, &axum::http::HeaderMap::new())
+        .await
+        .unwrap()
+        .access
 }
 
 #[allow(unused_imports)]

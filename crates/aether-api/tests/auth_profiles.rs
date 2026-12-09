@@ -37,7 +37,8 @@ async fn add_profile(state: &AppState, user: &User, name: &str, kind: ProfileKin
     .unwrap()
 }
 
-fn access(state: &AppState, user: &User, profile: ProfileId) -> String {
+/// A correctly signed token for any profile id, with no sign-in session behind it.
+fn signed(state: &AppState, user: &User, profile: ProfileId) -> String {
     state.jwt.issue_access(
         user.account(),
         profile,
@@ -45,6 +46,10 @@ fn access(state: &AppState, user: &User, profile: ProfileId) -> String {
         &user.role,
         user.token_version,
     )
+}
+
+async fn access(state: &AppState, user: &User, profile: ProfileId) -> String {
+    common::session_token(state, user, profile).await
 }
 
 /// The claims inside a token, read without checking the signature.
@@ -110,7 +115,7 @@ async fn token_for_deleted_profile_is_401(pool: PgPool) {
     let state = common::state(pool);
     let (user, _) = common::user_with_token(&state, "ana").await;
     let kids = add_profile(&state, &user, "Kids", ProfileKind::Kids).await;
-    let token = access(&state, &user, kids.id);
+    let token = access(&state, &user, kids.id).await;
     let server = TestServer::new(aether_api::router(state.clone())).unwrap();
 
     let res = me(&server, &token).await;
@@ -137,7 +142,7 @@ async fn token_naming_foreign_profile_is_401(pool: PgPool) {
     // Correctly signed, ana's account and token version, but a profile of bob's account:
     // never "that other profile", whether bob's kids or bob's main.
     for foreign in [bobs_kids.id, bob.main_profile()] {
-        let token = access(&state, &ana, foreign);
+        let token = signed(&state, &ana, foreign);
         me(&server, &token)
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
@@ -148,7 +153,7 @@ async fn token_naming_foreign_profile_is_401(pool: PgPool) {
             .assert_status(StatusCode::UNAUTHORIZED);
     }
     // A profile id that names nothing at all.
-    let token = access(&state, &ana, ProfileId::new(Uuid::now_v7()));
+    let token = signed(&state, &ana, ProfileId::new(Uuid::now_v7()));
     me(&server, &token)
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
@@ -259,7 +264,7 @@ async fn admin_on_kids_profile_is_403_on_every_admin_route(pool: PgPool) {
     let server = TestServer::new(aether_api::router(state.clone())).unwrap();
 
     for profile in [kids.id, teen.id] {
-        let token = access(&state, &admin, profile);
+        let token = access(&state, &admin, profile).await;
         for (method, path) in ADMIN_ROUTES {
             let res = call(&server, method, path, &token).await;
             assert_eq!(
@@ -416,7 +421,7 @@ async fn stream_token_keeps_profile_and_quality(pool: PgPool) {
         .with_transcoder(Transcoder::new(cache.path(), 100 * 1024 * 1024));
     let (user, main) = common::user_with_token(&state, "ana").await;
     let kids = add_profile(&state, &user, "Kids", ProfileKind::Kids).await;
-    let kids_token = access(&state, &user, kids.id);
+    let kids_token = access(&state, &user, kids.id).await;
     let server = TestServer::new(aether_api::router(state)).unwrap();
 
     for (token, quality) in [(&kids_token, "low"), (&main, "original")] {
@@ -467,7 +472,7 @@ async fn password_change_from_kids_is_403(pool: PgPool) {
     let state = common::state(pool);
     let (user, main) = common::user_with_token(&state, "ana").await;
     let kids = add_profile(&state, &user, "Kids", ProfileKind::Kids).await;
-    let kids_token = access(&state, &user, kids.id);
+    let kids_token = access(&state, &user, kids.id).await;
     let server = TestServer::new(aether_api::router(state)).unwrap();
 
     let body = json!({ "currentPassword": "password1", "newPassword": "password2" });
@@ -496,7 +501,7 @@ async fn password_change_revokes_every_profile(pool: PgPool) {
     let state = common::state(pool);
     let (user, main) = common::user_with_token(&state, "ana").await;
     let kids = add_profile(&state, &user, "Kids", ProfileKind::Kids).await;
-    let kids_token = access(&state, &user, kids.id);
+    let kids_token = access(&state, &user, kids.id).await;
     let kids_refresh = state
         .jwt
         .issue_refresh(user.account(), kids.id, user.token_version);
@@ -612,7 +617,7 @@ async fn login_and_me_add_profile_key(pool: PgPool) {
     assert_eq!(body["profile"], *main);
 
     // As kids: `id`/`username` stay the account's, `profile` is the current one.
-    let res = me(&server, &access(&state, &user, kids.id)).await;
+    let res = me(&server, &access(&state, &user, kids.id).await).await;
     res.assert_status_ok();
     let body: Value = res.json();
     assert_eq!(body["id"], json!(user.id));
@@ -653,7 +658,7 @@ async fn podcast_ai_switch_is_the_profiles_setting(pool: PgPool) {
     let state = common::state(pool);
     let (user, main) = common::user_with_token(&state, "ana").await;
     let kids = add_profile(&state, &user, "Kids", ProfileKind::Kids).await;
-    let kids_token = access(&state, &user, kids.id);
+    let kids_token = access(&state, &user, kids.id).await;
     let server = TestServer::new(aether_api::router(state)).unwrap();
     let set = |token: String, value: &'static str| {
         let server = &server;

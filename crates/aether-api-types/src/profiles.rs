@@ -138,8 +138,8 @@ pub struct SwitchProfile {
 #[serde(rename_all = "camelCase")]
 pub struct SwitchResponse {
     pub token: String,
-    /// Only for a token without a sign-in session; a session keeps its refresh token (the
-    /// switch moves the session to the new profile).
+    /// Only from older servers, for a token without a sign-in session; this server moves the
+    /// session instead and never sends it (kept so recorded answers still parse).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
     pub profile: Profile,
