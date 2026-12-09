@@ -175,6 +175,7 @@ Wierny port upstreamu **kima-hub v1.12.3** (pin `c7527577`) do Rusta; jedyny fro
 | M8 | Utwardzenie: 2FA, klucze API, share, limity | ⏳ 1–2 tyg. |
 | M10 | kima-web część 2: pozostałe strony + wygląd 1:1 (odbiór strony vibe obejmuje `ETag`/304 mapy, D-185) | 🟡 pierwszy wycinek: strona vibe scalona (`20e2add`, D-250); reszta stron ⏳ 3–4 tyg. |
 | M11 / M12 | Chromecast/AirPlay (⏳ następna wersja); zdalne ML na GPU (✅ D-395, LLM ⏳) | częściowo |
+| M13 | Natywne aplikacje klienckie: Linux, Windows, iOS, Android (wzór: Immich) — logowanie do własnego serwera, odtwarzanie w tle i na ekranie blokady, pobieranie do odsłuchu offline, synchronizacja kolejki i postępu z serwerem (decyzja właściciela 2026-12-09) | ⏳ następna wersja |
 
 **Szacunek do pełnej aplikacji wg planu: 2,5–3,5 miesiąca** (orientacyjnie, zależy od limitów modeli i decyzji).
 
