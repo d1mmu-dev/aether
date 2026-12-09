@@ -77,6 +77,7 @@ pub fn render() -> DomNode {
         home: Default::default(),
         moods: Default::default(),
         alerts: Default::default(),
+        me: Default::default(),
         prefs: Prefs::new(Rc::new(BrowserStorage), Prefs::browser_tag()),
     };
 

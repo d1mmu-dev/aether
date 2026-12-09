@@ -152,7 +152,7 @@ fn mode_bar(ctx: &Ctx, mode: &Value<Mode>) -> DomNode {
             </button>
         }
     }).collect();
-    let peer = crate::shell::admin_session(ctx).render_value(bind!(ctx, mode, |admin| {
+    let peer = ctx.is_admin().render_value(bind!(ctx, mode, |admin| {
         if !admin { return dom! { <span class="hidden" /> }; }
         let capability = load(bind!(ctx, async move {
             ctx.client.get::<crate::api::soulseek::Capability>(crate::api::soulseek::PUBLIC_CONFIG_PATH).await

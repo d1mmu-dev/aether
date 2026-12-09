@@ -94,9 +94,7 @@ fn allowed(me: &Resource<Rc<MeResponse>>) -> Option<bool> {
 }
 
 pub fn render(ctx: &Ctx) -> DomNode {
-    let me = load(bind!(ctx, async move {
-        ctx.client.get::<MeResponse>("/api/auth/me").await
-    }));
+    let me = ctx.me();
     let body = me.render_value(bind!(ctx, |state: Resource<Rc<MeResponse>>| {
         match (allowed(&state), state) {
             (Some(true), _) => admin(&ctx),

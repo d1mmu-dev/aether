@@ -65,11 +65,58 @@ pub struct Ctx {
     pub moods: crate::library_moods::Shared,
     /// The notification bell's count, list and panel (D-393), shared by both top bars.
     pub alerts: crate::alerts::Shared,
+    /// `GET /api/auth/me`, asked once per document for the admin checks ([`Ctx::me`]).
+    pub me: SharedMe,
     /// Interface language and theme (device-level in this slice).
     pub prefs: crate::prefs::Prefs,
 }
 
+/// The signed-in account as `/api/auth/me` answered it, shared by every admin check of the page.
+/// A person or profile change replaces the document, so one answer holds for its life.
+#[derive(Clone)]
+pub struct SharedMe {
+    state: Value<Resource<Rc<aether_api_types::auth::MeResponse>>>,
+    asked: Rc<std::cell::Cell<bool>>,
+}
+
+impl Default for SharedMe {
+    fn default() -> Self {
+        Self {
+            state: Value::new(Resource::Loading),
+            asked: Rc::new(std::cell::Cell::new(false)),
+        }
+    }
+}
+
 impl Ctx {
+    /// The signed-in account, asked for once per document (again after a failed answer).
+    pub fn me(&self) -> Computed<Resource<Rc<aether_api_types::auth::MeResponse>>> {
+        let shared = self.me.clone();
+        if !shared.asked.replace(true) {
+            let client = self.client.clone();
+            let task = shared.clone();
+            get_driver().spawn(async move {
+                let state = match client
+                    .get::<aether_api_types::auth::MeResponse>("/api/auth/me")
+                    .await
+                {
+                    Ok(me) => Resource::Ready(Rc::new(me)),
+                    Err(e) => {
+                        task.asked.set(false);
+                        Resource::Error(e.message)
+                    }
+                };
+                task.state.set(state);
+            });
+        }
+        shared.state.to_computed()
+    }
+
+    /// Whether the account may use admin controls ([`crate::auth::is_admin`]); false until known.
+    pub fn is_admin(&self) -> Computed<bool> {
+        self.me()
+            .map(|state| matches!(state, Resource::Ready(me) if crate::auth::is_admin(&me)))
+    }
     /// Signs out: the server ends the session and drops the refresh cookie first (audit A-2), then
     /// this page forgets the token. A failed call (offline) still signs the page out.
     pub fn sign_out(&self) {

@@ -6,7 +6,6 @@
 
 use std::rc::Rc;
 
-use aether_api_types::auth::MeResponse;
 use aether_api_types::podcasts::{
     AiLabel, AiLabelSource, DiscoveryItem, EpisodePage, EpisodeRow, Preview, ShowDetail,
 };
@@ -60,14 +59,6 @@ pub fn refresh_text(locale: Locale, done: &serde_json::Value) -> String {
             .map(str::to_owned)
             .unwrap_or_else(|| Msg::CheckedForNewEpisodes.text(locale).to_owned()),
     }
-}
-
-/// Whether the signed-in user may set AI labels (admins only; the server checks too).
-fn is_admin(ctx: &Ctx) -> Computed<bool> {
-    let me = load(bind!(ctx, async move {
-        ctx.client.get::<MeResponse>("/api/auth/me").await
-    }));
-    me.map(|state| matches!(state, vertigo::Resource::Ready(me) if crate::auth::is_admin(&me)))
 }
 
 /// A label badge that follows `label` (an admin's change shows at once).
@@ -363,7 +354,8 @@ fn show_page(ctx: &Ctx, detail: Rc<ShowDetail>, show_ai: &ShowAi, reload: &Value
         </div>
     };
     let genres = detail.genres.join(" · ");
-    let admin = is_admin(ctx);
+    // Admins set AI labels; the server checks too.
+    let admin = ctx.is_admin();
     let label = Value::new((detail.ai_label, detail.ai_label_source));
     let show_controls = admin.render_value(bind!(ctx, id, label, reload, |on| {
         if on {
