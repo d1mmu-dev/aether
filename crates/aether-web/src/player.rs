@@ -122,9 +122,8 @@ pub fn episode_resume(
 /// `audio-controls-context.tsx`: every 15 s while playing, plus on pause and at the end).
 pub const PROGRESS_EVERY: f64 = 15.0;
 
-/// Whether an episode's progress is due: it moved [`PROGRESS_EVERY`] seconds since the last save,
-/// or playback paused or ended somewhere new.
-/// Drives every progress bar on each animation frame, so the fill moves smoothly (60 fps) like
+/// Drives every progress bar on each animation frame while playing (twice a second when paused or
+/// idle, so a phone does not draw frames for nothing; `play` wakes it at once), so the fill moves smoothly (60 fps) like
 /// other web players. Firefox reports `currentTime` only every ~40 ms (Chrome every frame), so the
 /// shown position is interpolated: the last reported position plus the time played since, by the
 /// page clock (`performance.now()`). A new report nudges the clock back into line (a seek or a
@@ -145,8 +144,39 @@ if(a&&isFinite(a.duration)&&a.duration>0){d=a.duration;t=Math.min(d,Math.max(0,p
 var p=d>0?t/d*100:0;var w=p.toFixed(4)+'%';\
 var fs=document.querySelectorAll('[data-progress-fill]');for(var i=0;i<fs.length;i++){if(fs[i].style.width!==w)fs[i].style.width=w;}\
 var rs=document.querySelectorAll('[data-progress-range]');for(var j=0;j<rs.length;j++){var r=rs[j];if(r===drag)continue;var m=String(Math.max(1,d));if(r.max!==m)r.max=m;r.value=String(t);}\
-requestAnimationFrame(f);}requestAnimationFrame(f);})();";
+if(a&&!a.paused&&!a.ended)go();else tm=setTimeout(go,500);}\
+var sched=0,tm=0;function go(){clearTimeout(tm);if(sched)return;sched=1;requestAnimationFrame(function(){sched=0;f();});}\
+document.addEventListener('play',go,true);go();})();";
 
+/// One queue save at a time (quality pass): saves sent side by side could reach the server out
+/// of order and leave an older queue stored. A change during a save asks for one more, with the
+/// state as it is then.
+#[derive(Default)]
+pub struct SaveGate {
+    busy: Cell<bool>,
+    again: Cell<bool>,
+}
+
+impl SaveGate {
+    /// Whether the caller starts a save now; otherwise the running one saves again after it.
+    pub fn begin(&self) -> bool {
+        if self.busy.replace(true) {
+            self.again.set(true);
+            return false;
+        }
+        true
+    }
+
+    /// After a save: whether to save once more (a change came in meanwhile).
+    pub fn finish(&self) -> bool {
+        let again = self.again.replace(false);
+        self.busy.set(again);
+        again
+    }
+}
+
+/// Whether an episode's progress is due: it moved [`PROGRESS_EVERY`] seconds since the last save,
+/// or playback paused or ended somewhere new.
 pub fn progress_due(last: f64, position: f64, stopped: bool) -> bool {
     let moved = (position - last).abs();
     moved >= PROGRESS_EVERY || (stopped && moved >= 1.0)
@@ -300,6 +330,8 @@ struct Inner {
     audio_generation: Cell<u64>,
     ticker: RefCell<Option<DropResource>>,
     restored: Cell<bool>,
+    /// Queue saves, one at a time ([`SaveGate`]).
+    saves: SaveGate,
     /// Index whose `ended` was already handled, so a still-`ended` element is not advanced twice.
     ended_handled: Cell<Option<usize>>,
     /// The track id of the current `<audio>` element (what `tick` attributes the position to).
@@ -399,6 +431,7 @@ impl Player {
             audio_generation: Cell::new(0),
             ticker: RefCell::new(None),
             restored: Cell::new(false),
+            saves: SaveGate::default(),
             ended_handled: Cell::new(None),
             audio_track: RefCell::new(None),
             library_listen: RefCell::new(LibraryListen::default()),
@@ -867,17 +900,25 @@ impl Player {
 
     /// Saves queue + index; the position is not stored for web saves (see module docs).
     fn persist(&self) {
-        let queue = Self::read(&self.0.queue);
-        let index = Self::read(&self.0.index);
-        let Some(body) = save_body(&queue, index, Self::read(&self.0.shuffle)) else {
+        if !self.0.saves.begin() {
             return;
-        };
-        let client = self.0.client.clone();
+        }
+        let me = self.clone();
         get_driver().spawn(async move {
-            // Best effort: a failed save must not interrupt playback.
-            let _ = client
-                .post::<_, PlaybackState>("/api/playback-state", &body)
-                .await;
+            loop {
+                let queue = Self::read(&me.0.queue);
+                let index = Self::read(&me.0.index);
+                if let Some(body) = save_body(&queue, index, Self::read(&me.0.shuffle)) {
+                    // Best effort: a failed save must not interrupt playback.
+                    let _ =
+                        me.0.client
+                            .post::<_, PlaybackState>("/api/playback-state", &body)
+                            .await;
+                }
+                if !me.0.saves.finish() {
+                    break;
+                }
+            }
         });
     }
 
@@ -2291,10 +2332,24 @@ mod tests {
             .collect()
     }
 
-    /// Polls `fut` once (the fetches below are either ready or gated by hand).
+    #[test]
+    fn queue_saves_go_one_at_a_time_and_the_last_state_wins() {
+        let gate = SaveGate::default();
+        assert!(gate.begin(), "first change saves");
+        assert!(!gate.begin(), "a second change waits");
+        assert!(!gate.begin(), "and a third joins it");
+        assert!(gate.finish(), "one more save, with the latest state");
+        assert!(!gate.finish(), "then the gate is free");
+        assert!(gate.begin());
+        assert!(!gate.finish());
+    }
+
     #[test]
     fn the_bar_script_drives_fills_and_the_slider_every_frame() {
-        assert!(BAR_SCRIPT.contains("requestAnimationFrame(f)"));
+        assert!(BAR_SCRIPT.contains("requestAnimationFrame("));
+        // Paused or idle it redraws twice a second, not every frame; `play` wakes it at once.
+        assert!(BAR_SCRIPT.contains("setTimeout(go,500)"), "idle rate");
+        assert!(BAR_SCRIPT.contains("addEventListener('play',go,true)"));
         assert!(BAR_SCRIPT.contains("[data-progress-fill]"));
         assert!(BAR_SCRIPT.contains("[data-progress-range]"));
         assert!(BAR_SCRIPT.contains("window.__aetherBars"), "installed once");
