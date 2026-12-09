@@ -38,7 +38,10 @@ async fn clear_caches(
         transcodes = tokio::task::spawn_blocking(move || {
             let mut n = 0;
             for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-                if entry.file_type().is_ok_and(|t| t.is_file())
+                // A `.part` file belongs to a transcode still running (audit C-7).
+                let running = entry.file_name().to_string_lossy().ends_with(".part");
+                if !running
+                    && entry.file_type().is_ok_and(|t| t.is_file())
                     && std::fs::remove_file(entry.path()).is_ok()
                 {
                     n += 1;
