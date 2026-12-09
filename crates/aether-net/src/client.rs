@@ -421,17 +421,7 @@ impl Net {
     }
 
     pub async fn get_json<T: DeserializeOwned>(&self, req: Req) -> Outcome<T> {
-        self.json(req, || async {}, None).await
-    }
-
-    /// Wait for caller admission only on a cache miss, before any live request.
-    pub async fn get_json_with_admission<T, F, Fut>(&self, req: Req, admit: F) -> Outcome<T>
-    where
-        T: DeserializeOwned,
-        F: FnOnce() -> Fut,
-        Fut: std::future::Future<Output = ()>,
-    {
-        self.json(req, admit, None).await
+        self.json(req, None).await
     }
 
     /// Apply priority at the source gate, after cache lookup.
@@ -440,21 +430,16 @@ impl Net {
         req: Req,
         priority: &Priority,
     ) -> Outcome<T> {
-        self.json(req, || async {}, Some(priority)).await
+        self.json(req, Some(priority)).await
     }
 
     pub async fn post_form_json<T: DeserializeOwned>(&self, req: Req) -> Outcome<T> {
-        self.json(req, || async {}, None).await
+        self.json(req, None).await
     }
 
     /// Switch, cache, pause, slot, cell, send (spec §7.3-§7.4). The switch comes first, so an
     /// off switch answers `DISABLED` whatever is cached.
-    async fn json<T, F, Fut>(&self, req: Req, admit: F, priority: Option<&Priority>) -> Outcome<T>
-    where
-        T: DeserializeOwned,
-        F: FnOnce() -> Fut,
-        Fut: std::future::Future<Output = ()>,
-    {
+    async fn json<T: DeserializeOwned>(&self, req: Req, priority: Option<&Priority>) -> Outcome<T> {
         let Some(live) = &self.live else {
             return disabled();
         };
@@ -462,25 +447,17 @@ impl Net {
             return disabled();
         }
         let secrets = Secrets::of(&req);
-        let out = self
-            .json_cached(live, &req, &secrets, admit, priority)
-            .await;
+        let out = self.json_cached(live, &req, &secrets, priority).await;
         scrubbed(out, &secrets)
     }
 
-    async fn json_cached<T, F, Fut>(
+    async fn json_cached<T: DeserializeOwned>(
         &self,
         live: &Live,
         req: &Req,
         secrets: &Secrets,
-        admit: F,
         priority: Option<&Priority>,
-    ) -> Outcome<T>
-    where
-        T: DeserializeOwned,
-        F: FnOnce() -> Fut,
-        Fut: std::future::Future<Output = ()>,
-    {
+    ) -> Outcome<T> {
         let source = req.host.source();
         let cached = match (req.no_cache, req.ttl.or(source.ttl())) {
             (false, Some(ttl)) => {
@@ -504,7 +481,6 @@ impl Net {
                 }
             }
         }
-        admit().await;
         // An echoed key is scrubbed before anything is parsed, stored or returned.
         let fetched = match self.json_live(live, req, secrets, priority).await {
             Outcome::Answered(value) => Outcome::Answered(secrets.scrub_json(value)),
@@ -512,7 +488,7 @@ impl Net {
             other => other,
         };
         let out = match fetched {
-            Outcome::Answered(value) => match serde_json::from_value::<T>(value.clone()) {
+            Outcome::Answered(value) => match T::deserialize(&value) {
                 Ok(t) => {
                     if let Some((key, canonical, (ttl, _))) = &cached {
                         live.store(key, source, canonical, CacheOutcome::Answered, &value, *ttl)

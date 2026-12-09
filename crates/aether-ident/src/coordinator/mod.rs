@@ -183,14 +183,13 @@ pub async fn run_cycle_as(
     let pool = &ctx.pool;
     wait_min_interval(ctx, cancel).await?;
 
-    // The status before the cycle touches it: what the cycle's announcements compare against.
-    let found = enrichment::state(pool).await.map_err(db)?.status;
-    let ann = Announcer::new(&ctx.progress_events, found);
+    // The state before the cycle touches it: what the cycle's announcements compare against.
+    let before = enrichment::state(pool).await.map_err(db)?;
+    let ann = Announcer::new(&ctx.progress_events, before.status);
 
     // The scan goes first: every step starts from the whole library, never the part scanned so
     // far (upstream `b78b1167`). Paused, halted and stopping pipelines go on to step 1-2 below
     // as they are; a declined cycle leaves the state alone and returns soon.
-    let before = enrichment::state(pool).await.map_err(db)?;
     let may_start = !before.halted && matches!(before.status, Status::Idle | Status::Running);
     if may_start && enrichment::library_scan_running(pool).await.map_err(db)? {
         tracing::debug!("enrichment waits: a library scan is still adding songs");
@@ -434,6 +433,41 @@ async fn mark_counts(
     }
 }
 
+/// Runs `batch` while `go` holds, until a batch claims nothing, halts (a broken shared setup)
+/// or fails. Announces the phase's counts on the first batch and on every change.
+async fn drain<Fut>(
+    ctx: &IdentCtx,
+    ann: &Announcer<'_>,
+    phase: Phase,
+    out: &mut PhaseOutcome,
+    go: impl Fn() -> bool,
+    mut batch: impl FnMut() -> Fut,
+) where
+    Fut: std::future::Future<Output = sqlx::Result<BatchReport>>,
+{
+    let mut marked = false;
+    while go() {
+        match batch().await {
+            Ok(b) => {
+                let changed = b.done + b.failed > 0;
+                if changed || !marked {
+                    mark(ctx, ann, phase, b).await;
+                    marked = true;
+                }
+                out.report += b;
+                if b.claimed == 0 || b.halted {
+                    break;
+                }
+            }
+            Err(e) => {
+                out.errors += 1;
+                batch_failed(ctx, phase, e).await;
+                break;
+            }
+        }
+    }
+}
+
 /// Step 3: fingerprint batches until none is left. Local work: runs whatever the switch says.
 async fn fingerprint_phase(
     ctx: &IdentCtx,
@@ -445,27 +479,15 @@ async fn fingerprint_phase(
     if !ctx.config.fingerprinting {
         return out;
     }
-    let mut marked = false;
-    while go_on(cancel, stop) {
-        match fingerprint::run_batch_until(ctx, cancel, stop).await {
-            Ok(b) => {
-                let changed = b.done + b.failed > 0;
-                if changed || !marked {
-                    mark(ctx, ann, Phase::Fingerprint, b).await;
-                    marked = true;
-                }
-                out.report += b;
-                if b.claimed == 0 {
-                    break;
-                }
-            }
-            Err(e) => {
-                out.errors += 1;
-                batch_failed(ctx, Phase::Fingerprint, e).await;
-                break;
-            }
-        }
-    }
+    drain(
+        ctx,
+        ann,
+        Phase::Fingerprint,
+        &mut out,
+        || go_on(cancel, stop),
+        || fingerprint::run_batch_until(ctx, cancel, stop),
+    )
+    .await;
     out
 }
 
@@ -499,27 +521,15 @@ async fn embedding_phase(
             batch_failed(ctx, Phase::Embedding, e).await;
         }
     }
-    let mut marked = false;
-    while go_on(cancel, stop) {
-        match embedding::run_batch_until(ctx, cancel, stop).await {
-            Ok(b) => {
-                let changed = b.done + b.failed > 0;
-                if changed || !marked {
-                    mark(ctx, ann, Phase::Embedding, b).await;
-                    marked = true;
-                }
-                out.report += b;
-                if b.claimed == 0 || b.halted {
-                    break;
-                }
-            }
-            Err(e) => {
-                out.errors += 1;
-                batch_failed(ctx, Phase::Embedding, e).await;
-                break;
-            }
-        }
-    }
+    drain(
+        ctx,
+        ann,
+        Phase::Embedding,
+        &mut out,
+        || go_on(cancel, stop),
+        || embedding::run_batch_until(ctx, cancel, stop),
+    )
+    .await;
     out
 }
 
@@ -530,30 +540,18 @@ async fn analysis_phase(
     ctx: &IdentCtx,
     cancel: &CancellationToken,
     stop: &CancellationToken,
-    _ann: &Announcer<'_>,
+    ann: &Announcer<'_>,
 ) -> PhaseOutcome {
     let mut out = PhaseOutcome::default();
-    let mut marked = false;
-    while go_on(cancel, stop) {
-        match analysis::run_batch_until(ctx, cancel, stop).await {
-            Ok(b) => {
-                let changed = b.done + b.failed > 0;
-                if changed || !marked {
-                    mark(ctx, _ann, Phase::Analysis, b).await;
-                    marked = true;
-                }
-                out.report += b;
-                if b.claimed == 0 || b.halted {
-                    break;
-                }
-            }
-            Err(e) => {
-                out.errors += 1;
-                batch_failed(ctx, Phase::Analysis, e).await;
-                break;
-            }
-        }
-    }
+    drain(
+        ctx,
+        ann,
+        Phase::Analysis,
+        &mut out,
+        || go_on(cancel, stop),
+        || analysis::run_batch_until(ctx, cancel, stop),
+    )
+    .await;
     out
 }
 
@@ -770,26 +768,14 @@ async fn tracks_phase(
     ann: &Announcer<'_>,
 ) -> PhaseOutcome {
     let mut out = PhaseOutcome::default();
-    let mut marked = false;
-    while network_may_run(ctx, cancel, stop) {
-        match recording::run_batch_until(ctx, cancel, stop).await {
-            Ok(b) => {
-                let changed = b.done + b.failed > 0;
-                if changed || !marked {
-                    mark(ctx, ann, Phase::Tracks, b).await;
-                    marked = true;
-                }
-                out.report += b;
-                if b.claimed == 0 {
-                    break;
-                }
-            }
-            Err(e) => {
-                out.errors += 1;
-                batch_failed(ctx, Phase::Tracks, e).await;
-                break;
-            }
-        }
-    }
+    drain(
+        ctx,
+        ann,
+        Phase::Tracks,
+        &mut out,
+        || network_may_run(ctx, cancel, stop),
+        || recording::run_batch_until(ctx, cancel, stop),
+    )
+    .await;
     out
 }

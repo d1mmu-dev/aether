@@ -403,16 +403,7 @@ fn capability_eval_unavailable(cap: Capability, e: ArtifactError) -> CapabilityE
 /// Load the MusiCNN compute from the certified model directory. Fails closed
 /// when any of the pinned artifacts cannot be verified.
 fn load_musicnn_compute(model_dir: &Path) -> Result<MusicnnCompute, CapabilityEvaluationReport> {
-    let requirements = OnnxModel::requirements_by_capability();
-    let report = aether_ml::evaluate_capabilities_with_loader(
-        model_dir,
-        &aether_ml::CapabilityConfig::default(),
-        &requirements,
-        |_, _| -> Result<(), String> { Ok(()) },
-    );
-    if !report.is_available(Capability::MusicnnAnalysis) {
-        return Err(report);
-    }
+    // Each artifact is read and hashed once, here (the first failing one is reported).
     let core = verify_artifact(model_dir, &OnnxModel::MusiCnnCore.descriptor())
         .map_err(|e| capability_eval_unavailable(Capability::MusicnnAnalysis, e))?;
     let heads: std::collections::BTreeMap<aether_ml::onnx::MusiCnnHead, aether_ml::VerifiedBytes> =
@@ -441,7 +432,7 @@ fn capability_compute_unavailable(
             cap,
             CapabilityStatus::Unavailable {
                 errors: vec![aether_ml::ArtifactFailure {
-                    artifact_id: aether_ml::ArtifactId::from_static("muscnnb"),
+                    artifact_id: OnnxModel::MusiCnnCore.artifact_id(),
                     category: aether_ml::FailureCategory::ConsumerLoadFailed,
                     message,
                 }],
