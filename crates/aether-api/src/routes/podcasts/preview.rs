@@ -125,7 +125,8 @@ async fn preview_show(
             .get_feed(feed_url, Conditional::default(), state.preview_feed_timeout)
             .await;
         if let Outcome::Answered(FeedFetch::Body { text, .. }) = fetched
-            && let Ok(parsed) = aether_podcast::feed::parse(&text, time::OffsetDateTime::now_utc())
+            && let Ok(parsed) =
+                aether_podcast::feed::parse_blocking(text, time::OffsetDateTime::now_utc()).await
         {
             description = parsed.show.description.clone().unwrap_or_default();
             preview_episodes = preview::newest_episodes(&parsed.episodes)
@@ -271,7 +272,8 @@ async fn read_fresh_sample(state: &AppState, itunes_id: &str) -> Result<Snippet,
             ));
         }
     };
-    let parsed = aether_podcast::feed::parse(&text, time::OffsetDateTime::now_utc())
+    let parsed = aether_podcast::feed::parse_blocking(text, time::OffsetDateTime::now_utc())
+        .await
         .map_err(|_| no_sample())?;
     let snippet = oldest_episode(&parsed.episodes).map(Snippet::from_episode);
     let _ = preview::remember_snippet(&state.pool, itunes_id, snippet.as_ref()).await;
