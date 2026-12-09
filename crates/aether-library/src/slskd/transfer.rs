@@ -25,14 +25,14 @@ pub struct Ready {
     pub download: Download,
     pub fence: Fence,
 }
-fn db(_: sqlx::Error) -> JobError {
+fn db(error: sqlx::Error) -> JobError {
+    tracing::warn!(%error, "download state unavailable");
     JobError::Retry("download state unavailable".into())
 }
 pub(super) async fn require_job(ctx: &Context, job: &Job, id: Uuid) -> Result<(), JobError> {
-    let current:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1 AND attempts=$2
-        AND queue='slskd_download' AND payload->>'kind'='slskd_download' AND payload->>'downloadId'=$3::text
-        AND state='running' AND locked_until>clock_timestamp())")
-        .bind(job.id).bind(job.attempts).bind(id).fetch_one(&ctx.pool).await.map_err(db)?;
+    let current = dl::job_holds(&ctx.pool, id, job.id, job.attempts)
+        .await
+        .map_err(db)?;
     if current {
         Ok(())
     } else {
@@ -55,20 +55,9 @@ async fn allowed(
     if cancel.is_cancelled() {
         return Err(JobError::Retry("transfer stopped".into()));
     }
-    let leased: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM slskd_downloads d JOIN jobs j ON j.id=d.job_id
-        WHERE d.id=$1 AND d.attempt=$2 AND j.id=$3 AND j.attempts=$4
-          AND j.state='running' AND j.locked_until>clock_timestamp()
-          AND j.queue='slskd_download' AND j.payload->>'kind'='slskd_download'
-          AND j.payload->>'downloadId'=$1::text)",
-    )
-    .bind(fence.id())
-    .bind(fence.attempt())
-    .bind(job.id)
-    .bind(job.attempts)
-    .fetch_one(&ctx.pool)
-    .await
-    .map_err(db)?;
+    let leased = dl::fence_held(&ctx.pool, fence, job.id, job.attempts)
+        .await
+        .map_err(db)?;
     if !leased {
         return Err(JobError::Retry("transfer lease lost".into()));
     }

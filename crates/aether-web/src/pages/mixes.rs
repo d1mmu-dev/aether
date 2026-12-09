@@ -125,17 +125,6 @@ fn page_message(ctx: &Ctx, title: Msg, text: Msg, action: DomNode) -> DomNode {
     }
 }
 
-/// Fisher-Yates with the browser's random source.
-pub(crate) fn shuffled(
-    mut queue: Vec<aether_api_types::playback_state::QueueItem>,
-) -> Vec<aether_api_types::playback_state::QueueItem> {
-    for i in (1..queue.len()).rev() {
-        let j = get_driver().get_random(0, i as u32) as usize;
-        queue.swap(i, j);
-    }
-    queue
-}
-
 fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
     let mix = &detail.mix;
     let token = ctx.session.media_token();
@@ -194,7 +183,7 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
         let label = ctx.prefs.format(move |l| i18n::play_mix(l, &name, true));
         let click = bind!(ctx, queue, source, |_| ctx
             .player
-            .replace_source(source.clone(), shuffled(queue.clone())));
+            .replace_source(source.clone(), crate::player::shuffled(queue.clone())));
         dom! {
             <button type="button" name="shuffle-mix" aria-label={label} title={ctx.prefs.text(Msg::ShufflePlay)} on_click={click}
                 class="h-11 w-11 rounded-full hover:bg-white/10 flex items-center justify-center text-[var(--text-secondary)] hover:text-white transition-all">

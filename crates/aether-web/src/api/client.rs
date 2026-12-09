@@ -95,8 +95,12 @@ impl ApiClient {
         self.active.set(false);
     }
 
+    /// Whether an answer to a request sent with `token` may still reach its caller: the client is
+    /// live and the same person is still signed in (or still signed out). A renewed token is the
+    /// same sign-in; a person or profile change replaces the document and retires the client.
     fn accepts_response(&self, token: &Option<String>) -> bool {
-        self.active.get() && vertigo::transaction(|c| self.token.get(c)) == *token
+        self.active.get()
+            && vertigo::transaction(|c| self.token.get(c)).is_some() == token.is_some()
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
@@ -195,8 +199,10 @@ impl ApiClient {
                 message,
             })?;
         let result = decode(status, json);
+        // Only the token in use can sign the page out; a 401 to a token renewed since is no news.
         if let Err(err) = &result
             && err.is_unauthorized()
+            && vertigo::transaction(|c| self.token.get(c)) == token
         {
             (self.on_unauthorized)();
         }
@@ -261,7 +267,11 @@ mod tests {
         let client = ApiClient::new(token.to_computed(), || panic!("stale 401"));
         let captured = Some("old".to_string());
         assert!(client.accepts_response(&captured));
+        // A renewal is the same session: calls in flight still finish (quality pass).
         token.set(Some("new".to_string()));
+        assert!(client.accepts_response(&captured));
+        // Signed out: answers of the signed-in session are dropped.
+        token.set(None);
         assert!(!client.accepts_response(&captured));
         client.retire();
         assert!(!client.accepts_response(&Some("new".to_string())));

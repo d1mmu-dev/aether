@@ -53,6 +53,15 @@ impl SubsonicError {
         tracing::error!(error = ?error, "internal error");
         Self::generic("Internal error")
     }
+
+    /// A failed argon2 run: a full queue (audit A-4) asks the client to retry, as `/api`'s 429
+    /// does, without an error log; anything else is internal.
+    pub fn from_argon2(error: anyhow::Error) -> Self {
+        if error.is::<aether_api::state::PasswordQueueFull>() {
+            return Self::generic("Too many sign-in attempts at once, try again");
+        }
+        Self::internal(error)
+    }
 }
 
 impl From<sqlx::Error> for SubsonicError {

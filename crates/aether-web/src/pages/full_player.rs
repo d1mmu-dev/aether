@@ -19,6 +19,9 @@ struct LyricsReply {
     source: Option<String>,
 }
 
+/// Back to the visible button that opened the full player.
+const FOCUS_OPENER: &str = "Array.from(document.querySelectorAll('[data-testid=full-player-open]')).find(e=>e.getClientRects().length)?.focus()";
+
 fn script(code: &str) {
     if get_driver().is_browser() {
         get_driver()
@@ -58,15 +61,12 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
         let tab = Value::new(false);
         let close = bind!(open, |_| {
             open.set(false);
-            get_driver().spawn(async {
-                get_driver().next_paint().await;
-                script("Array.from(document.querySelectorAll('[data-testid=full-player-open]')).find(e=>e.getClientRects().length)?.focus()");
-            });
+            crate::ui::eval_after_paint(FOCUS_OPENER.to_owned());
         });
         let key = bind!(open, |e: vertigo::KeyDownEvent| {
             if e.key == "Escape" {
                 open.set(false);
-                get_driver().spawn(async { get_driver().next_paint().await; script("Array.from(document.querySelectorAll('[data-testid=full-player-open]')).find(e=>e.getClientRects().length)?.focus()"); });
+                crate::ui::eval_after_paint(FOCUS_OPENER.to_owned());
                 return true;
             }
             if e.key == "Tab" {
@@ -76,10 +76,7 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
             }
             false
         });
-        get_driver().spawn(async {
-            get_driver().next_paint().await;
-            script("document.getElementById('full-player-close')?.focus()");
-        });
+        crate::ui::eval_after_paint("document.getElementById('full-player-close')?.focus()".to_owned());
         let playing = ctx.player.playing();
         let play_label = {
             let locale = ctx.prefs.locale.clone();

@@ -318,16 +318,6 @@ fn profile_switcher_data(ctx: &Ctx) -> DomNode {
     }))
 }
 
-/// Resolve administrative UI capabilities from both the account role and current profile.
-pub(crate) fn admin_session(ctx: &Ctx) -> Computed<bool> {
-    load(bind!(ctx, async move {
-        ctx.client
-            .get::<aether_api_types::auth::MeResponse>("/api/auth/me")
-            .await
-    }))
-    .map(|state| matches!(state, Resource::Ready(me) if crate::auth::is_admin(&me)))
-}
-
 /// Starts a library scan and follows it; the outcome is a toast.
 fn start_scan(ctx: &Ctx, scanning: Value<bool>) {
     if vertigo::transaction(|c| scanning.get(c)) {
@@ -398,7 +388,7 @@ fn on_search_submit(ctx: &Ctx) {
 
 fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>, version_chip: DomNode) -> DomNode {
     let scanning = Value::new(false);
-    let admin = admin_session(ctx);
+    let admin = ctx.is_admin();
     let scan_disabled = Computed::from(bind!(scanning, admin, |c| {
         scanning.get(c) || !admin.get(c)
     }));
@@ -578,18 +568,20 @@ fn sidebar(ctx: &Ctx, route: Computed<Route>) -> DomNode {
         route.map(|r| is_vibe(&r)),
     );
     // Administration-only: the Soulseek page (its controls also need the server's capability).
-    let soulseek_nav = admin_session(ctx).render_value(bind!(ctx, route, |admin: bool| {
-        if admin {
-            nav_item(
-                Route::Soulseek.to_string(),
-                "07",
-                ctx.prefs.text(Msg::NavSoulseek),
-                route.map(|r| r == Route::Soulseek),
-            )
-        } else {
-            dom! { <span class="hidden" /> }
-        }
-    }));
+    let soulseek_nav = ctx
+        .is_admin()
+        .render_value(bind!(ctx, route, |admin: bool| {
+            if admin {
+                nav_item(
+                    Route::Soulseek.to_string(),
+                    "07",
+                    ctx.prefs.text(Msg::NavSoulseek),
+                    route.map(|r| r == Route::Soulseek),
+                )
+            } else {
+                dom! { <span class="hidden" /> }
+            }
+        }));
     let stats_nav = nav_item(
         Route::Stats.to_string(),
         "08",
@@ -774,22 +766,9 @@ fn side_panel(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
 
 /// Focuses `#id` once the change is drawn, without scrolling the clipped page row sideways to reveal it.
 fn focus_without_scroll(id: &'static str) {
-    if !get_driver().is_browser() {
-        return;
-    }
-    get_driver().spawn(async move {
-        get_driver().next_paint().await;
-        get_driver()
-            .dom_access()
-            .root("window")
-            .call(
-                "eval",
-                vec![vertigo::JsJson::String(format!(
-                    "document.getElementById(\"{id}\")?.focus({{preventScroll: true}})"
-                ))],
-            )
-            .exec();
-    });
+    crate::ui::eval_after_paint(format!(
+        "document.getElementById(\"{id}\")?.focus({{preventScroll: true}})"
+    ));
 }
 
 /// The phone / tablet queue: a bottom sheet opened from the mini player.
@@ -808,21 +787,9 @@ fn queue_sheet(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
             }
             false
         });
-        if get_driver().is_browser() {
-            get_driver().spawn(async {
-                get_driver().next_paint().await;
-                get_driver()
-                    .dom_access()
-                    .root("window")
-                    .call(
-                        "eval",
-                        vec![vertigo::JsJson::String(
-                            "document.getElementById(\"queue-sheet-close\")?.focus()".to_owned(),
-                        )],
-                    )
-                    .exec();
-            });
-        }
+        crate::ui::eval_after_paint(
+            "document.getElementById(\"queue-sheet-close\")?.focus()".to_owned(),
+        );
         dom! {
             <div class="fixed inset-0 z-(--z-panel) min-[1025px]:hidden" on_key_down={on_key}>
                 <div class="absolute inset-0 bg-black/70" on_click={close.clone()}></div>
@@ -978,7 +945,7 @@ fn whats_new_entry(
 
 fn drawer(ctx: &Ctx, wn: &WhatsNew, open_whats_new: Rc<dyn Fn()>) -> DomNode {
     let scanning = Value::new(false);
-    let admin = admin_session(ctx);
+    let admin = ctx.is_admin();
     ctx.menu_open
         .to_computed()
         .render_value(bind!(ctx, scanning, admin, wn, open_whats_new, |open: bool| {
@@ -1247,6 +1214,7 @@ mod side_panel_tests {
             home: Default::default(),
             moods: Default::default(),
             alerts: Default::default(),
+            me: Default::default(),
             prefs: Prefs::new(Rc::new(MemoryStorage::default()), None),
         }
     }

@@ -324,3 +324,63 @@ async fn a_full_password_queue_refuses_at_once(pool: PgPool) {
     }
     drop(state.password_permit().await.unwrap());
 }
+
+/// Audit quality A-4: a media URL's stream token ends with the sign-in that asked for it.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_stream_token_ends_with_its_sign_in(pool: PgPool) {
+    let state = common::state(pool);
+    common::user_with_token(&state, "ana").await;
+    let server = TestServer::new(aether_api::router(state)).unwrap();
+    let token = login(&server, "ana").await.json::<Value>()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let stream = common::media_token(&server, &token).await;
+    let cover = format!(
+        "/api/library/cover-art/{}?token={stream}",
+        uuid::Uuid::now_v7()
+    );
+    // Signed in: the token is taken (no such album, so 404).
+    server
+        .get(&cover)
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    server
+        .post("/api/auth/logout")
+        .authorization_bearer(&token)
+        .await
+        .assert_status_ok();
+    server
+        .get(&cover)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+}
+
+/// Audit quality A-3: a token without a sign-in session (from before sessions existed) is not
+/// turned into a fresh one, so signing out stays final.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_token_without_a_session_is_not_renewed(pool: PgPool) {
+    let state = common::state(pool);
+    let (ana, _) = common::user_with_token(&state, "ana").await;
+    let old = state.jwt.issue_access(
+        ana.account(),
+        ana.main_profile(),
+        &ana.username,
+        &ana.role,
+        ana.token_version,
+    );
+    let server = TestServer::new(aether_api::router(state)).unwrap();
+    let main = ana.main_profile().into_uuid();
+    server
+        .post(&format!("/api/profiles/{main}/switch"))
+        .authorization_bearer(&old)
+        .json(&json!({}))
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    server
+        .post("/api/auth/change-password")
+        .authorization_bearer(&old)
+        .json(&json!({ "currentPassword": "password1", "newPassword": "password2" }))
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+}

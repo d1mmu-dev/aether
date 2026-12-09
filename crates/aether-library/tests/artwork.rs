@@ -652,13 +652,21 @@ mod stored_images {
         let id = Uuid::now_v7();
         let src = artwork::artist_image_path(data.path(), id);
         artwork::store_artist_image(data.path(), id, &noisy_jpeg(400, 200)).unwrap();
+        let built = |size| {
+            artwork::stored_variant(data.path(), id, &src, size)
+                .unwrap()
+                .unwrap()
+                .1
+        };
         let get = |size| {
-            let bytes = artwork::stored_variant(data.path(), id, &src, size)
+            let (bytes, _) = artwork::stored_variant(data.path(), id, &src, size)
                 .unwrap()
                 .unwrap();
             let img = image::load_from_memory(&bytes).unwrap();
             (img.width(), img.height())
         };
+        assert!(built(Some(256)), "a new variant is built");
+        assert!(!built(Some(256)), "a cached variant is a hit");
         assert_eq!(get(Some(128)), (128, 64));
         assert_eq!(get(None), (400, 200));
         let variant = data.path().join(format!("artwork/{id}/stored-128.jpg"));

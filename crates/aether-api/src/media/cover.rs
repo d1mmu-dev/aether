@@ -2,7 +2,7 @@
 //! and `/rest`.
 
 use std::path::{Component, Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use aether_db::identity::CoverOwner;
 use aether_library::artwork;
@@ -11,9 +11,9 @@ use uuid::Uuid;
 
 /// Concurrent library-cover jobs (audit C-3): a cache miss decodes and resizes an image that can
 /// allocate hundreds of MiB, so only half the cores (at least 2) run at once.
-static COVER_JOBS: LazyLock<Semaphore> = LazyLock::new(|| {
+static COVER_JOBS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| {
     let cpus = std::thread::available_parallelism().map_or(2, |n| n.get());
-    Semaphore::new((cpus / 2).max(2))
+    Arc::new(Semaphore::new((cpus / 2).max(2)))
 });
 
 use super::MediaError;
@@ -92,18 +92,20 @@ async fn stored(
     tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Vec<u8>>> {
         let build = || artwork::stored_variant(&data_dir, id, &source, size);
         // Another request can evict this entry between our steps; build once more.
-        let bytes = match build() {
+        let variant = match build() {
             Err(artwork::ArtworkError::Io(io)) if io.kind() == std::io::ErrorKind::NotFound => {
                 build()?
             }
             other => other?,
         };
-        if bytes.is_some()
+        // Only a new variant can push the cache over its cap; a hit trims nothing (a trim
+        // walks every cached album).
+        if variant.as_ref().is_some_and(|(_, built)| *built)
             && let Err(e) = artwork::evict_to(&data_dir, cap)
         {
             tracing::warn!(error = %e, "could not trim the cover cache");
         }
-        Ok(bytes)
+        Ok(variant.map(|(bytes, _)| bytes))
     })
     .await
     .map_err(|e| MediaError::Internal(e.into()))?
@@ -131,10 +133,11 @@ async fn library_cover(
         paths,
     };
     let permit = COVER_JOBS
-        .acquire()
+        .clone()
+        .acquire_owned()
         .await
         .map_err(|e| MediaError::Internal(e.into()))?;
-    let bytes = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Vec<u8>>> {
+    crate::state::with_permit(permit, move || -> anyhow::Result<Option<Vec<u8>>> {
         // Another request can evict or remove this entry between our steps; build once more.
         match job.run() {
             Err(e) if vanished(&e) => job.run(),
@@ -142,9 +145,8 @@ async fn library_cover(
         }
     })
     .await
-    .map_err(|e| MediaError::Internal(e.into()))??;
-    drop(permit);
-    Ok(bytes)
+    .and_then(|bytes| bytes)
+    .map_err(MediaError::Internal)
 }
 
 struct Job {

@@ -21,7 +21,6 @@ use vertigo::{
     transaction,
 };
 
-use crate::api::client::load;
 use crate::api::identification::{
     self as api, AlbumDetail, AlbumList, AlbumRow, Candidate, ListQuery, PAGE_SIZE,
     RECOMMENDATIONS, STATES,
@@ -162,9 +161,7 @@ fn allowed(me: &Resource<Rc<MeResponse>>) -> Option<bool> {
 }
 
 pub fn render(ctx: &Ctx) -> DomNode {
-    let me = load(bind!(ctx, async move {
-        ctx.client.get::<MeResponse>("/api/auth/me").await
-    }));
+    let me = ctx.me();
     let body = me.render_value(bind!(ctx, |state: Resource<Rc<MeResponse>>| {
         match (allowed(&state), state) {
             (Some(true), _) => review(&ctx),
@@ -228,7 +225,7 @@ fn review(ctx: &Ctx) -> DomNode {
     root.child(filters(&r))
         .child(dom! {
             <div class="flex justify-end">
-                <button type="button" class={BUTTON} on_click={refresh} data-identification="refresh">{ctx.prefs.text(Msg::IdentRefresh)}</button>
+                <button type="button" class={BUTTON} on_click={refresh} data-identification="refresh">{ctx.prefs.text(Msg::Refresh)}</button>
             </div>
         })
         .child(dom! {

@@ -194,28 +194,8 @@ fn sweep(cancel: &Cancel) -> Sweep {
 }
 
 /// The whole library's map from neighbour lists that were already swept (`near` from a same-set
-/// `nearest_columns(.., MAP_NEIGHBOURS - 1, true)`).
-pub fn layout_from_neighbours(
-    tracks: &[MatchTrack],
-    feel_z: &[f64],
-    model: &GenreModel,
-    genre_weight: f64,
-    near: &NearestColumns,
-    seed: Option<u32>,
-) -> LaidOutMap {
-    layout_from_neighbours_cancellable(
-        tracks,
-        feel_z,
-        model,
-        genre_weight,
-        near,
-        seed,
-        &Cancel::default(),
-    )
-    .expect("nothing cancels this call")
-}
-
-/// [`layout_from_neighbours`], stopping at its next checkpoint once `cancel` is set (then `None`).
+/// `nearest_columns(.., MAP_NEIGHBOURS - 1, true)`), stopping at its next checkpoint once
+/// `cancel` is set (then `None`).
 pub fn layout_from_neighbours_cancellable(
     tracks: &[MatchTrack],
     feel_z: &[f64],

@@ -107,15 +107,10 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
     };
     let shuffle_play = {
         let queue: Vec<_> = tracks.iter().map(queue_item).collect();
-        bind!(ctx, source, |_| {
-            // Fisher-Yates with the browser's random source.
-            let mut queue = queue.clone();
-            for i in (1..queue.len()).rev() {
-                let j = get_driver().get_random(0, i as u32) as usize;
-                queue.swap(i, j);
-            }
-            ctx.player.replace_source(source.clone(), queue);
-        })
+        bind!(ctx, source, |_| ctx.player.replace_source(
+            source.clone(),
+            crate::player::shuffled(queue.clone())
+        ))
     };
 
     // Enter or leaving the field saves, Escape cancels (as the legacy inline title edit).

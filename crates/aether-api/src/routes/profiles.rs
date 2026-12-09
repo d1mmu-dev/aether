@@ -201,13 +201,9 @@ fn api_kind(kind: core::ProfileKind) -> ProfileKind {
 
 /// Verifies `secret` against the argon2 `hash` off the async threads.
 async fn verify(state: &AppState, secret: String, hash: String) -> Result<bool, ApiError> {
-    let permit = state.password_permit().await?;
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        aether_core::auth::verify_password(&secret, &hash)
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow::Error::from(e)))
+    Ok(state
+        .argon2(move || aether_core::auth::verify_password(&secret, &hash))
+        .await?)
 }
 
 /// A locked switch (`switch_is_locked`: into main, out of Kids) needs the account's PIN, or its
@@ -267,8 +263,9 @@ async fn switch(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Result<Json<SwitchResponse>, ApiError> {
-    // A switch mints a session token; an app token must not turn itself into one (D-073).
-    user.require_session()?;
+    // A switch mints a session token: an app token (D-073) or a token without a session
+    // (audit quality A-3) must not turn itself into one.
+    let sid = user.session_id()?;
     let body = switch_body(&body)?;
     let id = profile_id(&id)?;
     let target = profiles::find(&state.pool, user.account, id)
@@ -277,37 +274,20 @@ async fn switch(
     if switch_is_locked(api_kind(user.profile_kind), api_kind(target.kind)) {
         unlock(&state, ip, &user, &body).await?;
     }
-    let (token, refresh_token) = match user.session {
-        Some(sid) => {
-            if !aether_db::auth_sessions::set_profile(&state.pool, sid, user.account, target.id)
-                .await?
-            {
-                return Err(ApiError::Unauthorized("Not authenticated"));
-            }
-            let token = state.jwt.issue_session_access(
-                user.account,
-                target.id,
-                &user.username,
-                &user.role,
-                user.token_version,
-                sid,
-            );
-            (token, None)
-        }
-        None => (
-            state.jwt.issue_access(
-                user.account,
-                target.id,
-                &user.username,
-                &user.role,
-                user.token_version,
-            ),
-            None,
-        ),
-    };
+    if !aether_db::auth_sessions::set_profile(&state.pool, sid, user.account, target.id).await? {
+        return Err(ApiError::Unauthorized("Not authenticated"));
+    }
+    let token = state.jwt.issue_session_access(
+        user.account,
+        target.id,
+        &user.username,
+        &user.role,
+        user.token_version,
+        sid,
+    );
     Ok(Json(SwitchResponse {
         token,
-        refresh_token,
+        refresh_token: None,
         profile: profile_body(&target)?,
     }))
 }
@@ -340,17 +320,11 @@ async fn set_pin(
     }
     attempt.success();
     let hash = match body.pin {
-        Some(pin) => {
-            let permit = state.password_permit().await?;
-            Some(
-                tokio::task::spawn_blocking(move || {
-                    let _permit = permit;
-                    aether_core::auth::hash_password(&pin)
-                })
-                .await
-                .map_err(anyhow::Error::from)?,
-            )
-        }
+        Some(pin) => Some(
+            state
+                .argon2(move || aether_core::auth::hash_password(&pin))
+                .await?,
+        ),
         None => None,
     };
     aether_db::users::set_profile_pin_hash(&state.pool, account, hash.as_deref()).await?;

@@ -80,17 +80,9 @@ fn required_password(params: &Params) -> Result<String, SubsonicError> {
 }
 
 async fn hash(app: &AppState, password: String) -> Result<String, SubsonicError> {
-    let permit = app
-        .password_permit()
+    app.argon2(move || aether_core::auth::hash_password(&password))
         .await
-        .map_err(SubsonicError::internal)?;
-    tokio::task::spawn_blocking(move || {
-        // Released when the work ends, even if the client hung up.
-        let _permit = permit;
-        aether_core::auth::hash_password(&password)
-    })
-    .await
-    .map_err(SubsonicError::internal)
+        .map_err(SubsonicError::from_argon2)
 }
 
 /// Sets the password, bumps the token version and deletes the user's app tokens, all in one

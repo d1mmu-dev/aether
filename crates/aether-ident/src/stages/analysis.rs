@@ -108,13 +108,13 @@ async fn run_claim_stopping(
     ctx: &super::IdentCtx,
     claim: &Claim,
     cancel: &CancellationToken,
-    _stopper: &CancellationToken,
+    stopper: &CancellationToken,
     availability: AnalysisAvailability,
 ) -> sqlx::Result<ClaimResult> {
     if claim.redelivered >= REDELIVERY_CAP {
         let rec = lost_worker(claim);
         let accepted = db_stages::report_failure(&ctx.pool, claim, &rec).await?;
-        return Ok(closed(accepted));
+        return super::embedding::closed(accepted);
     }
 
     // Atomically capture the stable input for this worker's exact claim, then keep
@@ -147,24 +147,29 @@ async fn run_claim_stopping(
         .clone();
     let claim_for_compute = Arc::clone(&claim);
     let claim_for_finish = Arc::clone(&claim);
-    let outcome =
-        compute_then_finish(
-            cancel,
-            permits,
-            move || {
-                compute_and_publish(
-                    &ctx_blocking,
-                    claim_for_compute.as_ref(),
-                    availability,
-                    &root,
-                    path.as_path(),
-                )
-            },
-            |outcome| async move {
-                finish_outcome(ctx, &ledger, claim_for_finish.as_ref(), outcome).await
-            },
-        )
-        .await;
+    let outcome = super::embedding::compute_then_finish(
+        cancel,
+        permits,
+        move || {
+            compute_and_publish(
+                &ctx_blocking,
+                claim_for_compute.as_ref(),
+                availability,
+                &root,
+                path.as_path(),
+            )
+        },
+        |outcome| async move {
+            // A broken snapshot setup fails every further claim the same way: stop the phase.
+            if let Err(f) = &outcome
+                && super::embedding::halts_batch(f)
+            {
+                stopper.cancel();
+            }
+            finish_outcome(ctx, &ledger, claim_for_finish.as_ref(), outcome).await
+        },
+    )
+    .await;
 
     match outcome {
         Ok(Some(result)) => result,
@@ -197,14 +202,7 @@ fn compute_and_publish(
     // Shares the embedding stage's store and slots: wait for a slot rather than fail.
     let src = store
         .create_waiting(root, path, super::embedding::SNAPSHOT_SLOT_WAIT)
-        .map_err(|e| {
-            let code = if e.class() == aether_ml::input_snapshot::SnapshotClass::Busy {
-                SNAPSHOT_BUSY
-            } else {
-                "SNAPSHOT_UNAVAILABLE"
-            };
-            StageFailure::Infrastructure(Failure::new(code, format!("snapshot create: {e}")))
-        })?;
+        .map_err(|e| snapshot_create_failure(&e))?;
     let open = || -> Result<Box<dyn symphonia::core::io::MediaSource>, StageFailure> {
         Ok(Box::new(src.open().map_err(|e| {
             StageFailure::Infrastructure(Failure::new(
@@ -405,16 +403,7 @@ fn capability_eval_unavailable(cap: Capability, e: ArtifactError) -> CapabilityE
 /// Load the MusiCNN compute from the certified model directory. Fails closed
 /// when any of the pinned artifacts cannot be verified.
 fn load_musicnn_compute(model_dir: &Path) -> Result<MusicnnCompute, CapabilityEvaluationReport> {
-    let requirements = OnnxModel::requirements_by_capability();
-    let report = aether_ml::evaluate_capabilities_with_loader(
-        model_dir,
-        &aether_ml::CapabilityConfig::default(),
-        &requirements,
-        |_, _| -> Result<(), String> { Ok(()) },
-    );
-    if !report.is_available(Capability::MusicnnAnalysis) {
-        return Err(report);
-    }
+    // Each artifact is read and hashed once, here (the first failing one is reported).
     let core = verify_artifact(model_dir, &OnnxModel::MusiCnnCore.descriptor())
         .map_err(|e| capability_eval_unavailable(Capability::MusicnnAnalysis, e))?;
     let heads: std::collections::BTreeMap<aether_ml::onnx::MusiCnnHead, aether_ml::VerifiedBytes> =
@@ -443,7 +432,7 @@ fn capability_compute_unavailable(
             cap,
             CapabilityStatus::Unavailable {
                 errors: vec![aether_ml::ArtifactFailure {
-                    artifact_id: aether_ml::ArtifactId::from_static("muscnnb"),
+                    artifact_id: OnnxModel::MusiCnnCore.artifact_id(),
                     category: aether_ml::FailureCategory::ConsumerLoadFailed,
                     message,
                 }],
@@ -455,10 +444,16 @@ fn capability_compute_unavailable(
 
 /// Convert an audio decode error into the stage's failure type. The caller
 /// captures the decode failure before the `?` is applied.
+/// A failed snapshot: one bad file fails that file only, as in the embedding stage.
+fn snapshot_create_failure(e: &aether_ml::input_snapshot::SnapshotError) -> StageFailure {
+    super::embedding::snapshot_failure(e)
+}
+
 fn audio_error_to_stage_failure(e: audio::AudioError) -> StageFailure {
     match e {
+        // Truncated or unreadable file content: a bounded retry of this file, like embedding.
         audio::AudioError::Io(err) => {
-            StageFailure::Infrastructure(Failure::new("DECODE_IO", err.to_string()))
+            StageFailure::Transient(Failure::new("DECODE_IO", err.to_string()))
         }
         audio::AudioError::UnsupportedFormat(msg) => {
             StageFailure::Unreadable(Failure::new("UNSUPPORTED_FORMAT", msg))
@@ -534,9 +529,6 @@ impl AnalysisRuntime {
     }
 }
 
-/// Code of a snapshot attempt that found every slot taken for the whole wait.
-const SNAPSHOT_BUSY: &str = "SNAPSHOT_BUSY";
-
 /// Finalise a claim's outcome. `ledger` is the stage claim as taken (its `attempts` decide whether a failure is
 /// retried or terminal, `RETRY_CAP`); `claim` the worker's fenced snapshot of it.
 async fn finish_outcome(
@@ -568,64 +560,58 @@ async fn finish_outcome(
             })
         }
         // Every snapshot slot stayed taken: give the claim back (due now, no attempt).
-        Err(StageFailure::Infrastructure(f)) if f.code == SNAPSHOT_BUSY => {
+        Err(StageFailure::Infrastructure(f)) if f.code == super::embedding::SNAPSHOT_BUSY => {
             db_stages::release(&ctx.pool, std::slice::from_ref(&ledger)).await?;
             Ok(ClaimResult::Stale)
         }
         Err(failure) => {
             let record = record_for(&ledger, &failure, OffsetDateTime::now_utc());
             let accepted = db_stages::report_failure(&ctx.pool, &ledger, &record).await?;
-            Ok(closed(accepted))
+            super::embedding::closed(accepted)
         }
-    }
-}
-
-/// The blocking `compute_then_finish` helper, mirroring the embedder's. The
-/// `compute` closure runs on a blocking thread while holding one semaphore
-/// permit; `finish` runs after it (the final check point) on the original
-/// async worker. Cancellation before, during, or immediately after `compute`
-/// abandons the result.
-pub(crate) async fn compute_then_finish<T, R, F, Fut>(
-    cancel: &CancellationToken,
-    permits: Arc<tokio::sync::Semaphore>,
-    compute: impl FnOnce() -> T + Send + 'static,
-    finish: F,
-) -> Result<Option<R>, tokio::task::JoinError>
-where
-    T: Send + 'static,
-    F: FnOnce(T) -> Fut,
-    Fut: std::future::Future<Output = R>,
-{
-    let permit = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Ok(None),
-        permit = permits.acquire_owned() => permit.expect("the semaphore is never closed"),
-    };
-    let result = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Ok(None),
-        result = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            compute()
-        }) => result?,
-    };
-    if cancel.is_cancelled() {
-        return Ok(None);
-    }
-    Ok(Some(finish(result).await))
-}
-
-fn closed(accepted: bool) -> ClaimResult {
-    if accepted {
-        ClaimResult::Failed
-    } else {
-        ClaimResult::Stale
     }
 }
 
 #[cfg(test)]
 mod tests {
     use aether_ml::attempt::analysis_groups_resolved;
+
+    /// One bad file (a symlink, no read permission, too big, gone) fails that file only; only
+    /// a broken snapshot setup stops the phase.
+    #[test]
+    fn a_bad_file_does_not_block_the_library() {
+        use super::super::embedding::halts_batch;
+        use aether_ml::input_snapshot::{SnapshotClass as C, SnapshotError};
+        let fail = |class| {
+            super::snapshot_create_failure(&SnapshotError::new(class, std::io::Error::other("x")))
+        };
+        for class in [
+            C::Missing,
+            C::TooLarge,
+            C::NotRegular,
+            C::InvalidPath,
+            C::Unreadable,
+        ] {
+            let f = fail(class);
+            assert!(!halts_batch(&f), "{class:?}: {f:?}");
+            assert!(
+                !matches!(f, super::StageFailure::Infrastructure(_)),
+                "{class:?}: {f:?}"
+            );
+        }
+        assert!(halts_batch(&fail(C::Infrastructure)));
+        assert!(!halts_batch(&fail(C::Busy)), "backpressure");
+    }
+
+    /// Symphonia reports a truncated WAV or OGG as an I/O error: that file is retried a
+    /// bounded number of times, as in the embedding stage, not forever.
+    #[test]
+    fn a_truncated_file_is_a_bounded_retry() {
+        let f = super::audio_error_to_stage_failure(aether_ml::audio::AudioError::Io(
+            std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
+        ));
+        assert!(matches!(f, super::StageFailure::Transient(_)), "{f:?}");
+    }
 
     #[test]
     fn groups_resolved_accepts_absent_and_published_groups() {

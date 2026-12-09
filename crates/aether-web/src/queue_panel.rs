@@ -4,7 +4,7 @@
 //! draw the same view; `scope` keeps their element ids apart.
 
 use aether_api_types::playback_state::QueueItem;
-use vertigo::{Computed, DomNode, JsJson, Value, bind, dom, get_driver};
+use vertigo::{Computed, DomNode, Value, bind, dom};
 
 use crate::i18n::{Locale, Msg, QueueAction, clear_queue_message, queue_action, queue_count};
 use crate::icons::icon;
@@ -291,22 +291,11 @@ fn focus_after_move(scope: &str, len: usize, current: usize, to: usize, kind: &s
 
 /// Focuses the first existing element among `ids` once the change is drawn (nothing in SSR or tests).
 fn focus_first(ids: &[String]) {
-    if !get_driver().is_browser() {
-        return;
-    }
     let lookups: Vec<String> = ids
         .iter()
         .map(|id| format!("document.getElementById({})", js_string(id)))
         .collect();
-    let script = format!("({})?.focus()", lookups.join(" || "));
-    get_driver().spawn(async move {
-        get_driver().next_paint().await;
-        get_driver()
-            .dom_access()
-            .root("window")
-            .call("eval", vec![JsJson::String(script)])
-            .exec();
-    });
+    crate::ui::eval_after_paint(format!("({})?.focus()", lookups.join(" || ")));
 }
 
 /// A JavaScript string literal for an element id we built ourselves (letters, digits and dashes).

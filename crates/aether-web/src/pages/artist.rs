@@ -128,7 +128,7 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
         <div class="flex items-center gap-2 shrink-0">
             {edited_mark(ctx, detail.has_user_overrides)}
             {artist_editor(ctx, detail, reload)}
-            {crate::library_delete::button(ctx, &crate::metadata_editor::can_edit(ctx), crate::library_delete::Item { kind: crate::library_delete::Kind::Artist, id: detail.artist.id.to_string(), title: name.clone() }, crate::library_delete::HERO_BUTTON)}
+            {crate::library_delete::button(ctx, &ctx.is_admin(), crate::library_delete::Item { kind: crate::library_delete::Kind::Artist, id: detail.artist.id.to_string(), title: name.clone() }, crate::library_delete::HERO_BUTTON)}
         </div>
     };
     let root = tint_scope(

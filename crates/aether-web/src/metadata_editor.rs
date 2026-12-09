@@ -11,7 +11,6 @@ use std::rc::Rc;
 use serde_json::{Map, Value as Json, json};
 use vertigo::{Computed, DomNode, KeyDownEvent, Value, bind, dom, get_driver, transaction};
 
-use crate::api::client::load;
 use crate::i18n::{Msg, UiError};
 use crate::icons::icon;
 use crate::ui::{Ctx, flag};
@@ -113,16 +112,6 @@ pub fn changes(kind: Kind, before: &Form, after: &Form) -> Result<Map<String, Js
     Ok(out)
 }
 
-/// Whether the signed-in account may edit (admins; the server checks too).
-pub fn can_edit(ctx: &Ctx) -> Computed<bool> {
-    let me = load(bind!(ctx, async move {
-        ctx.client
-            .get::<aether_api_types::auth::MeResponse>("/api/auth/me")
-            .await
-    }));
-    me.map(|state| matches!(state, vertigo::Resource::Ready(me) if crate::auth::is_admin(&me)))
-}
-
 /// What a page hands the editor: the item, the values it shows, the originals behind overrides (shown under
 /// the boxes) and what to do after a save or restore (re-read the page).
 pub struct Editor {
@@ -140,7 +129,8 @@ const LABEL: &str = "block text-sm font-medium text-[var(--text-primary)] mb-1.5
 
 /// The pencil (nothing for a non-admin) and its dialog.
 pub fn button(ctx: &Ctx, editor: Editor) -> DomNode {
-    let allowed = can_edit(ctx);
+    // Admins only; the server checks too.
+    let allowed = ctx.is_admin();
     let editor = Rc::new(editor);
     allowed.render_value(bind!(ctx, editor, |allowed: bool| {
         if !allowed {

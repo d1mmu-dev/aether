@@ -1009,13 +1009,7 @@ async fn hand_over(conn: &mut PgConnection, from: Uuid, to: Uuid) -> sqlx::Resul
     Ok(())
 }
 
-/// The albums of the tracks at these paths.
-pub async fn albums_of_paths(pool: &PgPool, paths: &[String]) -> sqlx::Result<Vec<Uuid>> {
-    let mut conn = pool.acquire().await?;
-    albums_of_paths_in(&mut conn, paths).await
-}
-
-/// [`albums_of_paths`] on a connection, so it can share a transaction.
+/// The albums of the tracks at `paths`, on a connection, so it can share a transaction.
 pub async fn albums_of_paths_in(
     conn: &mut PgConnection,
     paths: &[String],
@@ -1096,12 +1090,11 @@ pub struct IndexedTrack {
     pub credit: Option<Json<StoredCredit>>,
 }
 
-/// Every track (`dir_prefix = None`), or only the tracks directly inside one folder:
-/// `Some("Artist/Album/")`, or `Some("")` for files at the library root.
-pub async fn scan_index(
-    pool: &PgPool,
-    dir_prefix: Option<&str>,
-) -> sqlx::Result<Vec<IndexedTrack>> {
+/// Every track (`folder = None`), or the tracks of one album folder (D-164): those directly
+/// inside it (`Some("Artist/Album/")`, or `Some("")` for the library root) and those inside a
+/// disc subfolder of it (`CD 1`, `Disc 2`, ...). The match on the subfolder's name is a loose
+/// pre-filter; the caller keeps the rows whose album folder is exactly this one.
+pub async fn scan_index(pool: &PgPool, folder: Option<&str>) -> sqlx::Result<Vec<IndexedTrack>> {
     sqlx::query_as!(
         IndexedTrack,
         r#"SELECT t.id, t.path, t.size, t.mtime,
@@ -1122,44 +1115,11 @@ pub async fn scan_index(
            JOIN albums b ON b.id = t.album_id
            JOIN artists a ON a.id = b.artist_id
            WHERE $1::text IS NULL
-              OR (starts_with(t.path, $1) AND strpos(substr(t.path, length($1) + 1), '/') = 0)"#,
-        dir_prefix
-    )
-    .fetch_all(pool)
-    .await
-}
-
-/// The tracks of one album folder (D-164): those directly inside it (`folder_prefix` is
-/// `"Artist/Album/"`, or `""` for the library root) and those inside a disc subfolder of it
-/// (`CD 1`, `Disc 2`, ...). The match on the subfolder's name is a loose pre-filter; the caller
-/// keeps the rows whose album folder is exactly this one.
-pub async fn scan_index_album_folder(
-    pool: &PgPool,
-    folder_prefix: &str,
-) -> sqlx::Result<Vec<IndexedTrack>> {
-    sqlx::query_as!(
-        IndexedTrack,
-        r#"SELECT t.id, t.path, t.size, t.mtime,
-                  t.missing_since IS NOT NULL AS "missing!",
-                  t.year AS track_year, b.year AS album_year,
-                  b.title_key AS album_key, a.name_key AS artist_key,
-                  COALESCE((t.guessed ->> 'yearConflict')::boolean, false) AS "year_conflict!",
-                  COALESCE((t.guessed ->> 'viaSymlink')::boolean, false) AS "via_symlink!",
-                  COALESCE(b.identity_source = 'autotag'
-                           AND b.applied_identity ->> 'artistKey' = a.name_key
-                           AND b.applied_identity ->> 'titleKey' = b.title_key
-                           AND COALESCE(b.applied_identity -> 'year', 'null'::jsonb)
-                               = COALESCE(to_jsonb(b.year), 'null'::jsonb),
-                           false) AS "album_autotag!",
-                  a.name AS artist_name,
-                  t.guessed -> 'credit' AS "credit: Json<StoredCredit>"
-           FROM tracks t
-           JOIN albums b ON b.id = t.album_id
-           JOIN artists a ON a.id = b.artist_id
-           WHERE starts_with(t.path, $1)
-             AND (strpos(substr(t.path, length($1) + 1), '/') = 0
-                  OR substr(t.path, length($1) + 1) ~* '^(cd|dis[ck]|digital media|vinyl|side)[^/]*/[^/]+$')"#,
-        folder_prefix
+              OR (starts_with(t.path, $1)
+                  AND (strpos(substr(t.path, length($1) + 1), '/') = 0
+                       OR substr(t.path, length($1) + 1)
+                          ~* '^(cd|dis[ck]|digital media|vinyl|side)[^/]*/[^/]+$'))"#,
+        folder
     )
     .fetch_all(pool)
     .await

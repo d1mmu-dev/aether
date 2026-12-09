@@ -438,9 +438,9 @@ fn listing(
         dom! {
             <div class="flex items-center gap-1">
                 <span class={format!("{META} mr-2")} data-stats="false-page">{ctx.prefs.format(move |l| i18n::false_page(l, f, t2, count))}</span>
-                <button type="button" data-testid="false-prev" aria-label={ctx.prefs.text(Msg::FalsePrevPage)} disabled={flag(Computed::from(move |_| at == 0))} on_click={prev}
+                <button type="button" data-testid="false-prev" aria-label={ctx.prefs.text(Msg::PreviousPage)} disabled={flag(Computed::from(move |_| at == 0))} on_click={prev}
                     class="w-9 h-9 flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-white hover:bg-white/[0.06] disabled:opacity-30">{icon("chevron-left", "w-4 h-4")}</button>
-                <button type="button" data-testid="false-next" aria-label={ctx.prefs.text(Msg::FalseNextPage)} disabled={flag(Computed::from(move |_| at + 1 >= pages))} on_click={next}
+                <button type="button" data-testid="false-next" aria-label={ctx.prefs.text(Msg::NextPage)} disabled={flag(Computed::from(move |_| at + 1 >= pages))} on_click={next}
                     class="w-9 h-9 flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-white hover:bg-white/[0.06] disabled:opacity-30">{icon("chevron-right", "w-4 h-4")}</button>
             </div>
         }

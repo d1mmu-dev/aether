@@ -252,7 +252,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
                 <div class="flex flex-col items-start gap-3 pt-10" data-stats="error">
                     <h1 class="text-2xl font-light text-[var(--text-primary)]">{ctx.prefs.text(Msg::StatsLoadFailed)}</h1>
                     <p role="alert" class="text-sm text-danger-light">{message}</p>
-                    <button type="button" class="rounded-lg border border-white/20 px-3 py-2 text-sm text-white hover:bg-white/10" on_click={retry.clone()}>{ctx.prefs.text(Msg::StatsTryAgain)}</button>
+                    <button type="button" class="rounded-lg border border-white/20 px-3 py-2 text-sm text-white hover:bg-white/10" on_click={retry.clone()}>{ctx.prefs.text(Msg::TryAgain)}</button>
                 </div>
             },
             (None, _) => dom! {

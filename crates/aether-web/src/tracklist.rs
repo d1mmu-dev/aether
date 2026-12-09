@@ -301,7 +301,7 @@ pub fn library_rows_with(
     deletable: bool,
 ) -> DomNode {
     let grid = row_grid(album_column);
-    let admin = deletable.then(|| crate::metadata_editor::can_edit(ctx));
+    let admin = deletable.then(|| ctx.is_admin());
     let picked: crate::library_delete::Picked = vertigo::Value::new(None);
     let tracks = Rc::new(tracks);
     let rows: Vec<DomNode> = tracks

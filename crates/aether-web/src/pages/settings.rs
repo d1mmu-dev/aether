@@ -121,11 +121,8 @@ impl std::fmt::Display for Tab {
 
 pub fn render(ctx: &Ctx) -> DomNode {
     let selected = vertigo::router::Router::<Tab>::new_hash_router();
-    let me = load(bind!(ctx, async move {
-        ctx.client.get::<MeResponse>("/api/auth/me").await
-    }));
-    let admin =
-        me.map(|state| matches!(state, vertigo::Resource::Ready(me) if crate::auth::is_admin(&me)));
+    let me = ctx.me();
+    let admin = ctx.is_admin();
     let effective = vertigo::Computed::from(bind!(selected, admin, |c| selected
         .route
         .get(c)

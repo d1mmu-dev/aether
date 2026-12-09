@@ -100,39 +100,6 @@ async fn notify(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, queue: &str) -> 
     Ok(())
 }
 
-/// Moves the oldest `queued` job on `queue` whose payload `kind` is `kind` to `run_at`, waking
-/// the workers if it is now due. Returns `false` when no such job is waiting.
-pub async fn reschedule_queued(
-    pool: &PgPool,
-    queue: &str,
-    kind: &str,
-    run_at: OffsetDateTime,
-) -> sqlx::Result<bool> {
-    let mut tx = pool.begin().await?;
-    // `state = 'queued'` is repeated outside the subquery: if a worker claims the row while we
-    // wait for its lock, the re-check on the updated row skips it.
-    let due = sqlx::query_scalar!(
-        r#"UPDATE jobs SET run_at = $3
-           WHERE state = 'queued'
-             AND id = (SELECT id FROM jobs
-                       WHERE queue = $1 AND state = 'queued' AND payload ->> 'kind' = $2
-                       ORDER BY created_at, id
-                       LIMIT 1
-                       FOR UPDATE)
-           RETURNING run_at <= now() AS "due!""#,
-        queue,
-        kind,
-        run_at
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-    if due == Some(true) {
-        notify(&mut tx, queue).await?;
-    }
-    tx.commit().await?;
-    Ok(due.is_some())
-}
-
 /// Takes up to `limit` due jobs, including ones whose worker's lease ran out.
 pub async fn claim(
     pool: &PgPool,
@@ -423,15 +390,17 @@ pub async fn enqueue_unless_pending_with_key(
     Ok(id)
 }
 
-/// Like [`enqueue_unless_pending`], but always returns a job id: the new job's, or the one
-/// already pending. Retries if the pending job finishes between the two steps.
+/// Like [`enqueue_unless_pending`] for a payload `{"kind": kind}`, but always returns a job id:
+/// the new job's, or the one already pending. Retries if the pending job finishes between the
+/// two steps.
 pub async fn enqueue_or_pending(
     pool: &PgPool,
     queue: &str,
     kind: &str,
-    payload: serde_json::Value,
     max_attempts: i32,
 ) -> sqlx::Result<Uuid> {
+    // The payload is built here, so its `kind` always matches the one looked up below.
+    let payload = serde_json::json!({ "kind": kind });
     loop {
         if let Some(id) = enqueue_unless_pending(pool, queue, payload.clone(), max_attempts).await?
         {
@@ -456,20 +425,7 @@ pub async fn enqueue_unless_queued_with_key(
     insert_unless_queued_with_key(pool, queue, payload, max_attempts, key, RunAt::Now).await
 }
 
-/// Like [`enqueue_unless_queued_with_key`], for a job not claimed before `run_at`. A queued
-/// duplicate counts whatever its own `run_at`. Wakes the workers only when the new job is due.
-pub async fn enqueue_at_unless_queued_with_key(
-    pool: &PgPool,
-    queue: &str,
-    payload: serde_json::Value,
-    max_attempts: i32,
-    key: &str,
-    run_at: OffsetDateTime,
-) -> sqlx::Result<Option<Uuid>> {
-    insert_unless_queued_with_key(pool, queue, payload, max_attempts, key, RunAt::At(run_at)).await
-}
-
-/// Like [`enqueue_at_unless_queued_with_key`], due `delay` after the database's `now()`: the
+/// Like [`enqueue_unless_queued_with_key`], due `delay` after the database's `now()`: the
 /// database clock is the one claims compare `run_at` with.
 pub async fn enqueue_in_unless_queued_with_key(
     pool: &PgPool,
@@ -486,7 +442,6 @@ pub async fn enqueue_in_unless_queued_with_key(
 enum RunAt {
     /// The database's `now()`.
     Now,
-    At(OffsetDateTime),
     /// The database's `now()` plus this.
     In(Duration),
 }
@@ -528,11 +483,12 @@ async fn insert_unless_queued_with_key_tx(
     key: &str,
     run_at: RunAt,
 ) -> sqlx::Result<Option<Uuid>> {
-    let (at, delay) = match run_at {
-        RunAt::Now => (None, Duration::ZERO),
-        RunAt::At(t) => (Some(t), Duration::ZERO),
-        RunAt::In(d) => (None, d),
+    let delay = match run_at {
+        RunAt::Now => Duration::ZERO,
+        RunAt::In(d) => d,
     };
+    // `$6` (a fixed time) has no caller any more; kept so the checked query stays as prepared.
+    let at: Option<OffsetDateTime> = None;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('aether_jobs_enqueue:' || $1))")
         .bind(queue)
         .execute(&mut **tx)

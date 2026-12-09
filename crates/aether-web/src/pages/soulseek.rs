@@ -94,9 +94,7 @@ fn allowed(me: &Resource<Rc<MeResponse>>) -> Option<bool> {
 }
 
 pub fn render(ctx: &Ctx) -> DomNode {
-    let me = load(bind!(ctx, async move {
-        ctx.client.get::<MeResponse>("/api/auth/me").await
-    }));
+    let me = ctx.me();
     let body = me.render_value(bind!(ctx, |state: Resource<Rc<MeResponse>>| {
         match (allowed(&state), state) {
             (Some(true), _) => admin(&ctx),
@@ -683,7 +681,7 @@ fn downloads_section(page: &Page) -> DomNode {
         <section class="space-y-3" aria-labelledby="soulseek-downloads-heading">
             <div class="flex items-center justify-between gap-3 max-w-3xl">
                 <h2 id="soulseek-downloads-heading" class="text-lg font-bold text-white">{ctx.prefs.text(Msg::SoulseekDownloadsHeading)}</h2>
-                <button type="button" class={BUTTON} on_click={refresh} name="soulseek-refresh">{ctx.prefs.text(Msg::SoulseekRefresh)}</button>
+                <button type="button" class={BUTTON} on_click={refresh} name="soulseek-refresh">{ctx.prefs.text(Msg::Refresh)}</button>
             </div>
             <p class="text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::SoulseekDownloadsNote)}</p>
             <div class="flex flex-wrap gap-2" role="group" aria-label={ctx.prefs.text(Msg::SoulseekDownloadsHeading)}>

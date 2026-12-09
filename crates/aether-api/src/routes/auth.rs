@@ -115,21 +115,18 @@ async fn login(
         .map_err(rate_limited)?;
     let found = lookup.user;
     let password = body.password;
-    let permit = state.password_permit().await?;
-    let (found, valid) = tokio::task::spawn_blocking(move || {
-        // Released when the verify ends, even if the client hung up and the handler was dropped.
-        let _permit = permit;
-        let valid = match &found {
-            Some(user) => verify_password(&password, &user.password_hash),
-            None => {
-                verify_dummy(&password);
-                false
-            }
-        };
-        (found, valid)
-    })
-    .await
-    .map_err(anyhow::Error::from)?;
+    let (found, valid) = state
+        .argon2(move || {
+            let valid = match &found {
+                Some(user) => verify_password(&password, &user.password_hash),
+                None => {
+                    verify_dummy(&password);
+                    false
+                }
+            };
+            (found, valid)
+        })
+        .await?;
 
     let Some(user) = found.filter(|_| valid) else {
         return Err(ApiError::Unauthorized("Invalid credentials"));
@@ -359,9 +356,10 @@ async fn stream_ticket(
 ) -> Result<Json<Value>, ApiError> {
     // `authenticate` has just checked the account's token version; the ticket keeps the
     // profile, so a stream follows that profile's settings.
-    let token = state
-        .jwt
-        .issue_stream(auth.account, auth.profile, auth.token_version);
+    let token =
+        state
+            .jwt
+            .issue_stream(auth.account, auth.profile, auth.token_version, auth.session);
     Ok(Json(json!({
         "token": token,
         "ticket": token,
@@ -390,6 +388,7 @@ async fn change_password(
             "Only the main profile can change the password",
         ));
     }
+    let sid = auth.session_id()?;
     if body.current_password.is_empty() || body.new_password.is_empty() {
         return Err(ApiError::BadRequest(
             "Current and new password are required".into(),
@@ -405,15 +404,10 @@ async fn change_password(
         .ok_or(ApiError::NotFound("User not found"))?;
 
     let seen_version = user.token_version;
-    let permit = state.password_permit().await?;
     let (current, new) = (body.current_password, body.new_password);
-    let hash = tokio::task::spawn_blocking(move || {
-        // Released when the work ends, even if the client hung up and the handler was dropped.
-        let _permit = permit;
-        verify_password(&current, &user.password_hash).then(|| hash_password(&new))
-    })
-    .await
-    .map_err(anyhow::Error::from)?;
+    let hash = state
+        .argon2(move || verify_password(&current, &user.password_hash).then(|| hash_password(&new)))
+        .await?;
     let Some(hash) = hash else {
         // 401 means "not signed in"; a wrong password from a signed-in user is a bad request.
         return Err(ApiError::BadRequest("Current password is incorrect".into()));
@@ -427,28 +421,7 @@ async fn change_password(
         .ok_or_else(|| ApiError::Conflict("Password was changed concurrently, please retry"))?;
     tx.commit().await?;
     // Every other sign-in ends; this one goes on with a token of the new version.
-    aether_db::auth_sessions::delete_account(&state.pool, auth.account, auth.session).await?;
-    if let Some(sid) = auth.session {
-        aether_db::auth_sessions::set_version(&state.pool, sid, version).await?;
-    }
-    revoke_sessions(&state, auth.account);
-    let token = match auth.session {
-        Some(sid) => state.jwt.issue_session_access(
-            auth.account,
-            auth.profile,
-            &auth.username,
-            &auth.role,
-            version,
-            sid,
-        ),
-        None => state.jwt.issue_access(
-            auth.account,
-            auth.profile,
-            &auth.username,
-            &auth.role,
-            version,
-        ),
-    };
+    let token = crate::sessions::keep_only(&state, &auth, sid, version).await?;
     Ok(Json(json!({
         "message": "Password changed successfully",
         "token": token,
@@ -513,14 +486,8 @@ async fn create_user(
         Some(_) => return Err(ApiError::BadRequest("Invalid role".into())),
     };
 
-    let permit = state.password_permit().await?;
     let password = body.password;
-    let hash = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        hash_password(&password)
-    })
-    .await
-    .map_err(anyhow::Error::from)?;
+    let hash = state.argon2(move || hash_password(&password)).await?;
 
     let user = users::create_by_admin(&state.pool, Uuid::now_v7(), &username, &hash, role)
         .await?

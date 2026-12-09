@@ -1745,7 +1745,7 @@ pub async fn update_path(ctx: &LibraryCtx, rel: &str) -> Result<PathOutcome, Sca
     };
     let album_dir = vote::album_folder(&rel);
     let folder: HashMap<String, IndexedTrack> =
-        library::scan_index_album_folder(&ctx.pool, &dir_prefix(album_dir))
+        library::scan_index(&ctx.pool, Some(&dir_prefix(album_dir)))
             .await?
             .into_iter()
             .filter(|t| vote::album_folder(&t.path) == album_dir)
@@ -1841,7 +1841,7 @@ pub async fn reread_paths(
     let mut album_moved = false;
     for (folder, rels) in folders {
         let index: HashMap<String, IndexedTrack> =
-            library::scan_index_album_folder(&ctx.pool, &dir_prefix(&folder))
+            library::scan_index(&ctx.pool, Some(&dir_prefix(&folder)))
                 .await?
                 .into_iter()
                 .filter(|t| vote::album_folder(&t.path) == folder)
@@ -1947,8 +1947,9 @@ fn has_audio(root: &Path) -> bool {
     if std::fs::read_dir(root).is_err() {
         return false;
     }
+    // Links are followed like in the reconcile walk; walkdir skips link loops as errors.
     walkdir::WalkDir::new(root)
-        .follow_links(false)
+        .follow_links(true)
         .into_iter()
         .filter_entry(|e| e.depth() == 0 || !is_hidden(&e.file_name().to_string_lossy()))
         .filter_map(Result::ok)
@@ -1958,6 +1959,21 @@ fn has_audio(root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A library made only of links to folders elsewhere is available, as the reconcile walk
+    /// sees it; otherwise every watcher delete reports the root as unavailable.
+    #[test]
+    fn a_library_of_links_has_audio() {
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::fs::create_dir(elsewhere.path().join("Album")).unwrap();
+        std::fs::write(elsewhere.path().join("Album/01.flac"), b"x").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path().join("Album"), root.path().join("Album"))
+            .unwrap();
+        assert!(has_audio(root.path()));
+        let empty = tempfile::tempdir().unwrap();
+        assert!(!has_audio(empty.path()));
+    }
 
     /// Audit C-6: band and album names may start with dots; system folders are still skipped.
     #[test]

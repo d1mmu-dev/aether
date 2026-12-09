@@ -268,13 +268,18 @@ async fn rest_api(env: &Env) -> (TestServer, String) {
         .await
         .unwrap()
         .unwrap();
-    let token = env.state.jwt.issue_access(
-        alice.account(),
-        alice.main_profile(),
-        &alice.username,
-        &alice.role,
-        alice.token_version,
-    );
+    // A real sign-in session: only that can switch profiles (audit quality A-3).
+    let owner = aether_api::sessions::Owner {
+        account: alice.account(),
+        profile: alice.main_profile(),
+        username: &alice.username,
+        role: &alice.role,
+        token_version: alice.token_version,
+    };
+    let token = aether_api::sessions::start(&env.state, &owner, &axum::http::HeaderMap::new())
+        .await
+        .unwrap()
+        .access;
     let server = TestServer::new(aether_api::router(env.state.clone())).unwrap();
     (server, token)
 }
@@ -315,6 +320,8 @@ fixture_test!(
             vec![kids]
         );
 
+        // The switch moved the first sign-in to kids; main signs in again to delete it.
+        let (_, main) = rest_api(&env).await;
         api.delete(&format!("/api/profiles/{kids}"))
             .authorization_bearer(&main)
             .await

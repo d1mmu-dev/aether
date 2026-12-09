@@ -174,11 +174,13 @@ impl JwtKeys {
         )
     }
 
+    /// A media-URL token; `sid` ties it to a sign-in session, so it ends with it.
     pub fn issue_stream(
         &self,
         account: AccountId,
         profile: ProfileId,
         token_version: i32,
+        sid: Option<uuid::Uuid>,
     ) -> String {
         self.sign(
             Claims {
@@ -188,7 +190,7 @@ impl JwtKeys {
                 role: None,
                 token_version,
                 token_type: None,
-                sid: None,
+                sid,
                 scope: Some("stream".into()),
                 iat: 0,
                 exp: 0,
@@ -303,7 +305,9 @@ mod tests {
         let refresh = keys.decode(&keys.issue_refresh(account, main, 0)).unwrap();
         assert_eq!(refresh.kind(), Some(TokenKind::Refresh));
         assert_eq!(refresh.exp - refresh.iat, REFRESH_TTL_SECS);
-        let stream = keys.decode(&keys.issue_stream(account, main, 0)).unwrap();
+        let stream = keys
+            .decode(&keys.issue_stream(account, main, 0, None))
+            .unwrap();
         assert_eq!(stream.kind(), Some(TokenKind::Stream));
         assert_eq!(stream.exp - stream.iat, STREAM_TTL_SECS);
     }
@@ -337,7 +341,7 @@ mod tests {
         for token in [
             keys.issue_access(account, kids, "ana", "user", 1),
             keys.issue_refresh(account, kids, 1),
-            keys.issue_stream(account, kids, 1),
+            keys.issue_stream(account, kids, 1, None),
         ] {
             let claims = keys.decode(&token).unwrap();
             assert_eq!(claims.account(), account);

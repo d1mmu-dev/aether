@@ -55,6 +55,17 @@ impl AuthUser {
     }
 }
 
+impl AuthUser {
+    /// The sign-in session of this request, for routes that hand out a new access token: an
+    /// app token is refused ([`Self::require_session`]), and so is a token without a session,
+    /// so a re-issued token can always be ended by signing out (audit quality A-3).
+    pub fn session_id(&self) -> Result<uuid::Uuid, ApiError> {
+        self.require_session()?;
+        self.session
+            .ok_or(ApiError::Unauthorized("Not authenticated"))
+    }
+}
+
 /// The `X-API-Key` header, if any.
 fn api_key(headers: &HeaderMap) -> Option<&str> {
     headers

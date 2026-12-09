@@ -77,6 +77,7 @@ pub fn render() -> DomNode {
         home: Default::default(),
         moods: Default::default(),
         alerts: Default::default(),
+        me: Default::default(),
         prefs: Prefs::new(Rc::new(BrowserStorage), Prefs::browser_tag()),
     };
 
@@ -120,13 +121,18 @@ pub fn render() -> DomNode {
         }));
     }
 
-    // Profile interface preferences follow the session (D-287): each token change starts a new
+    // Profile interface preferences follow the session (D-287): signing in or out starts a new
     // preference generation (dropping the previous profile's look at once) and loads the new profile's
     // settings. The client fences answers of an old token; `apply_profile` fences the generation too.
     if get_driver().is_browser() {
+        let last = std::rc::Rc::new(std::cell::Cell::new(None::<bool>));
         let follow = session
             .token()
-            .subscribe(bind!(ctx, |token: Option<String>| {
+            .subscribe(bind!(ctx, last, |token: Option<String>| {
+                // A renewed token is the same sign-in: the look stays as it is.
+                if !starts_session(last.replace(Some(token.is_some())), token.is_some()) {
+                    return;
+                }
                 // Writes are not allowed inside a subscription: defer them.
                 get_driver().spawn(bind!(ctx, async move {
                     let generation = ctx.prefs.begin_session(token.is_some());
@@ -258,6 +264,26 @@ pub fn render() -> DomNode {
                 {body}
             </body>
         </html>
+    }
+}
+
+/// Whether a token change (`last` signed-in state, `None` before the first) starts a new session
+/// state for the profile preferences: signing in or out does, a renewal does not.
+fn starts_session(last: Option<bool>, signed_in: bool) -> bool {
+    last != Some(signed_in)
+}
+
+#[cfg(test)]
+mod session_tests {
+    #[test]
+    fn a_renewed_token_keeps_the_look() {
+        use super::starts_session;
+        assert!(starts_session(None, true), "first sign-in");
+        assert!(starts_session(None, false), "first state, signed out");
+        assert!(!starts_session(Some(true), true), "renewal");
+        assert!(!starts_session(Some(false), false));
+        assert!(starts_session(Some(true), false), "sign-out");
+        assert!(starts_session(Some(false), true), "sign-in");
     }
 }
 

@@ -140,7 +140,6 @@ catalogue! {
         "Znalezione przy ostatnim skanowaniu biblioteki; mogą być uszkodzone lub niepełne.",
     ),
     UnreadableNone => ("None", "Brak"),
-    UnreadableRetry => ("Try again", "Spróbuj ponownie"),
     UnreadableQueued => ("Reading the file again", "Ponowny odczyt pliku"),
     HiddenTitle => ("Kept on disk, hidden from the library", "Zostawione na dysku, ukryte w bibliotece"),
     HiddenHint => (
@@ -167,8 +166,6 @@ catalogue! {
     FalseNothing => ("Nothing to review", "Nie ma nic do przejrzenia"),
     FalseSelectNone => ("Select none", "Odznacz wszystko"),
     FalseBackToResults => ("Back to results", "Wróć do wyników"),
-    FalsePrevPage => ("Previous page", "Poprzednia strona"),
-    FalseNextPage => ("Next page", "Następna strona"),
     FalseRestore => ("Restore", "Przywróć"),
     FalseRestored => ("Restored", "Przywrócono"),
     FalseIgnore => ("Ignore", "Ignoruj"),
@@ -182,7 +179,6 @@ catalogue! {
     StatsBusiestHours => ("Busiest hours", "Najbardziej aktywne godziny"),
     StatsNoPlays => ("No plays", "Brak odtworzeń"),
     StatsLoadFailed => ("Couldn't load stats", "Nie udało się wczytać statystyk"),
-    StatsTryAgain => ("Try again", "Spróbuj ponownie"),
     StatsNoPlaysYet => ("No plays yet", "Jeszcze nic nie odtworzono"),
     StatsNoPlaysPeriod => ("No plays in this period", "Brak odtworzeń w tym okresie"),
     StatsPlayCounts => ("A play counts after half the track", "Odtworzenie liczy się po połowie utworu"),
@@ -878,7 +874,6 @@ catalogue! {
         "Your profile's last 50 requests, stored on the server. Active requests refresh automatically; status shows the processing stage, not a byte percentage.",
         "Ostatnie 50 zleceń Twojego profilu, zapisane na serwerze. Aktywne pobrania odświeżają się automatycznie; stan pokazuje etap, nie procent pobranych bajtów.",
     ),
-    SoulseekRefresh => ("Refresh", "Odśwież"),
     SoulseekFollowStopped => (
         "Stopped refreshing on its own; use Refresh to check again.",
         "Automatyczne odświeżanie zatrzymane; użyj Odśwież, aby sprawdzić ponownie.",
@@ -1429,7 +1424,6 @@ catalogue! {
     HumanBadge => ("Human", "Bez AI"),
     UnlabelledBadge => ("Unlabelled", "Bez oznaczenia"),
     /// A card subtitle's tag for a human-labelled item.
-    HumanTag => ("Human", "Bez AI"),
     AiByAdmin => (
         "AI-generated content, confirmed by an admin",
         "Treści wygenerowane przez AI — potwierdził administrator",
@@ -1501,7 +1495,6 @@ catalogue! {
     IdentRecommendationFilter => ("Recommendation", "Rekomendacja"),
     IdentAll => ("All", "Wszystkie"),
     IdentShow => ("Show", "Pokaż"),
-    IdentRefresh => ("Refresh", "Odśwież"),
     IdentAlbums => ("Albums", "Albumy"),
     IdentEmptyList => ("No albums match these filters.", "Żaden album nie pasuje do tych filtrów."),
     IdentChooseAlbum => (
