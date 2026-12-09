@@ -25,7 +25,8 @@ pub struct Ready {
     pub download: Download,
     pub fence: Fence,
 }
-fn db(_: sqlx::Error) -> JobError {
+fn db(error: sqlx::Error) -> JobError {
+    tracing::warn!(%error, "download state unavailable");
     JobError::Retry("download state unavailable".into())
 }
 pub(super) async fn require_job(ctx: &Context, job: &Job, id: Uuid) -> Result<(), JobError> {

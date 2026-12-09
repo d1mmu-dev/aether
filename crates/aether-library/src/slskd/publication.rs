@@ -29,7 +29,8 @@ pub enum Outcome {
     Cancelled,
     NeedsReconcile,
 }
-fn db(_: sqlx::Error) -> JobError {
+fn db(error: sqlx::Error) -> JobError {
+    tracing::warn!(%error, "download publication state failed");
     JobError::Retry("download publication state failed".into())
 }
 

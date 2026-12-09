@@ -1947,8 +1947,9 @@ fn has_audio(root: &Path) -> bool {
     if std::fs::read_dir(root).is_err() {
         return false;
     }
+    // Links are followed like in the reconcile walk; walkdir skips link loops as errors.
     walkdir::WalkDir::new(root)
-        .follow_links(false)
+        .follow_links(true)
         .into_iter()
         .filter_entry(|e| e.depth() == 0 || !is_hidden(&e.file_name().to_string_lossy()))
         .filter_map(Result::ok)
@@ -1958,6 +1959,21 @@ fn has_audio(root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A library made only of links to folders elsewhere is available, as the reconcile walk
+    /// sees it; otherwise every watcher delete reports the root as unavailable.
+    #[test]
+    fn a_library_of_links_has_audio() {
+        let elsewhere = tempfile::tempdir().unwrap();
+        std::fs::create_dir(elsewhere.path().join("Album")).unwrap();
+        std::fs::write(elsewhere.path().join("Album/01.flac"), b"x").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(elsewhere.path().join("Album"), root.path().join("Album"))
+            .unwrap();
+        assert!(has_audio(root.path()));
+        let empty = tempfile::tempdir().unwrap();
+        assert!(!has_audio(empty.path()));
+    }
 
     /// Audit C-6: band and album names may start with dots; system folders are still skipped.
     #[test]
