@@ -65,7 +65,7 @@ pub fn badge(prefs: &Prefs, label: AiLabel, source: Option<AiLabelSource>) -> Do
 pub fn with_label(locale: Locale, subtitle: &str, label: AiLabel) -> String {
     let tag = match label {
         AiLabel::Ai => Msg::AiBadge,
-        AiLabel::Human => Msg::HumanTag,
+        AiLabel::Human => Msg::HumanBadge,
         AiLabel::Unknown => return subtitle.to_owned(),
     }
     .text(locale);

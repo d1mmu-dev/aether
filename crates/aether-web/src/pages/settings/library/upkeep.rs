@@ -188,7 +188,7 @@ fn unreadable(ctx: &Ctx) -> DomNode {
                             <span class="block truncate text-xs text-warning">{u.reason.clone()}</span>
                         </span>
                         <button type="button" data-testid="unreadable-retry" on_click={retry}
-                            class="shrink-0 min-h-10 px-3 rounded-lg text-sm text-[var(--text-secondary)] hover:text-white hover:bg-white/[0.06]">{ctx.prefs.text(Msg::UnreadableRetry)}</button>
+                            class="shrink-0 min-h-10 px-3 rounded-lg text-sm text-[var(--text-secondary)] hover:text-white hover:bg-white/[0.06]">{ctx.prefs.text(Msg::TryAgain)}</button>
                     </li>
                 }
             })

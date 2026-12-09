@@ -683,7 +683,7 @@ fn downloads_section(page: &Page) -> DomNode {
         <section class="space-y-3" aria-labelledby="soulseek-downloads-heading">
             <div class="flex items-center justify-between gap-3 max-w-3xl">
                 <h2 id="soulseek-downloads-heading" class="text-lg font-bold text-white">{ctx.prefs.text(Msg::SoulseekDownloadsHeading)}</h2>
-                <button type="button" class={BUTTON} on_click={refresh} name="soulseek-refresh">{ctx.prefs.text(Msg::SoulseekRefresh)}</button>
+                <button type="button" class={BUTTON} on_click={refresh} name="soulseek-refresh">{ctx.prefs.text(Msg::Refresh)}</button>
             </div>
             <p class="text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::SoulseekDownloadsNote)}</p>
             <div class="flex flex-wrap gap-2" role="group" aria-label={ctx.prefs.text(Msg::SoulseekDownloadsHeading)}>

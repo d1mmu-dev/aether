@@ -774,22 +774,9 @@ fn side_panel(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
 
 /// Focuses `#id` once the change is drawn, without scrolling the clipped page row sideways to reveal it.
 fn focus_without_scroll(id: &'static str) {
-    if !get_driver().is_browser() {
-        return;
-    }
-    get_driver().spawn(async move {
-        get_driver().next_paint().await;
-        get_driver()
-            .dom_access()
-            .root("window")
-            .call(
-                "eval",
-                vec![vertigo::JsJson::String(format!(
-                    "document.getElementById(\"{id}\")?.focus({{preventScroll: true}})"
-                ))],
-            )
-            .exec();
-    });
+    crate::ui::eval_after_paint(format!(
+        "document.getElementById(\"{id}\")?.focus({{preventScroll: true}})"
+    ));
 }
 
 /// The phone / tablet queue: a bottom sheet opened from the mini player.
@@ -808,21 +795,9 @@ fn queue_sheet(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
             }
             false
         });
-        if get_driver().is_browser() {
-            get_driver().spawn(async {
-                get_driver().next_paint().await;
-                get_driver()
-                    .dom_access()
-                    .root("window")
-                    .call(
-                        "eval",
-                        vec![vertigo::JsJson::String(
-                            "document.getElementById(\"queue-sheet-close\")?.focus()".to_owned(),
-                        )],
-                    )
-                    .exec();
-            });
-        }
+        crate::ui::eval_after_paint(
+            "document.getElementById(\"queue-sheet-close\")?.focus()".to_owned(),
+        );
         dom! {
             <div class="fixed inset-0 z-(--z-panel) min-[1025px]:hidden" on_key_down={on_key}>
                 <div class="absolute inset-0 bg-black/70" on_click={close.clone()}></div>

@@ -180,6 +180,3 @@ pub struct MoveItemResponse {
     pub success: bool,
     pub rank: String,
 }
-
-/// Compatibility name for the add-items request.
-pub type AddItemBody = AddItems;

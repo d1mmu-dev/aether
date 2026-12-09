@@ -2,8 +2,8 @@
 //! restore-on-reload through `/api/playback-state`.
 //!
 //! Streaming contract is the one the Next.js player already uses (spec §5.5, plan Review Focus #4):
-//! `GET /api/library/tracks/:id/stream`, byte ranges, the access token in `?token=` because `<audio>`
-//! cannot send headers. What the backend persists for the web client is the queue, the current index,
+//! `GET /api/library/tracks/:id/stream`, byte ranges, a stream token (D-389) in `?token=` because
+//! `<audio>` cannot send headers. What the backend persists for the web client is the queue, the current index,
 //! the track id and shuffle; it does not store the in-track position for web saves (`position` is
 //! written by the Subsonic queue only). The position is therefore kept client-side in a aether-web-owned
 //! `localStorage` key scoped to the track id (see `position.rs`) and applied after a reload.
@@ -147,6 +147,17 @@ var rs=document.querySelectorAll('[data-progress-range]');for(var j=0;j<rs.lengt
 if(a&&!a.paused&&!a.ended)go();else tm=setTimeout(go,500);}\
 var sched=0,tm=0;function go(){clearTimeout(tm);if(sched)return;sched=1;requestAnimationFrame(function(){sched=0;f();});}\
 document.addEventListener('play',go,true);go();})();";
+
+/// Fisher-Yates with the browser's random source.
+pub(crate) fn shuffled(
+    mut queue: Vec<aether_api_types::playback_state::QueueItem>,
+) -> Vec<aether_api_types::playback_state::QueueItem> {
+    for i in (1..queue.len()).rev() {
+        let j = get_driver().get_random(0, i as u32) as usize;
+        queue.swap(i, j);
+    }
+    queue
+}
 
 /// One queue save at a time (quality pass): saves sent side by side could reach the server out
 /// of order and leave an older queue stored. A change during a save asks for one more, with the
@@ -591,7 +602,7 @@ impl Player {
 
     fn station_batch(&self, tracks: Vec<QueueItem>) -> Vec<QueueItem> {
         if Self::read(&self.0.shuffle) {
-            crate::pages::mixes::shuffled(tracks)
+            shuffled(tracks)
         } else {
             tracks
         }
@@ -772,7 +783,7 @@ impl Player {
             let mut queue = Self::read(&self.0.queue);
             let at = (Self::read(&self.0.index) + 1).min(queue.len());
             let upcoming = queue.split_off(at);
-            queue.extend(crate::pages::mixes::shuffled(upcoming));
+            queue.extend(shuffled(upcoming));
             self.0.queue.set(queue);
         }
         self.0.shuffle.set(on);

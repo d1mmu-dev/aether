@@ -120,6 +120,22 @@ pub const INPUT: &str = "w-full px-4 py-2.5 bg-white/5 border border-white/10 ro
 pub const LABEL: &str = "block text-sm font-medium text-[var(--text-primary)] mb-1.5";
 
 /// An empty state: big icon, heading, one line of help (plain text or a language-following `Computed`).
+/// Runs `script` (built from our own ids and selectors, never server text) once the next change
+/// is drawn, e.g. to move focus. Nothing in SSR or tests.
+pub fn eval_after_paint(script: String) {
+    if !get_driver().is_browser() {
+        return;
+    }
+    get_driver().spawn(async move {
+        get_driver().next_paint().await;
+        get_driver()
+            .dom_access()
+            .root("window")
+            .call("eval", vec![vertigo::JsJson::String(script)])
+            .exec();
+    });
+}
+
 pub fn empty_state(
     icon_name: &'static str,
     heading: impl EmbedDom,

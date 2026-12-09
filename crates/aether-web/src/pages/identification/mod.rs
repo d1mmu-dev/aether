@@ -228,7 +228,7 @@ fn review(ctx: &Ctx) -> DomNode {
     root.child(filters(&r))
         .child(dom! {
             <div class="flex justify-end">
-                <button type="button" class={BUTTON} on_click={refresh} data-identification="refresh">{ctx.prefs.text(Msg::IdentRefresh)}</button>
+                <button type="button" class={BUTTON} on_click={refresh} data-identification="refresh">{ctx.prefs.text(Msg::Refresh)}</button>
             </div>
         })
         .child(dom! {
