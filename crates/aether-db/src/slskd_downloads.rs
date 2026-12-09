@@ -584,7 +584,7 @@ async fn claim_with_job(
     id: Uuid,
     job: Option<(Uuid, i32)>,
 ) -> sqlx::Result<Option<Claimed>> {
-    let row = sqlx::query(
+    let sql = format!(
         "UPDATE slskd_downloads
             SET attempt = attempt + 1,
                 state = CASE WHEN state IN ('enqueue_sent', 'publishing')
@@ -595,18 +595,16 @@ async fn claim_with_job(
           WHERE id = $1
             AND state IN ('requested', 'enqueue_sent', 'remote_active', 'remote_succeeded',
                           'publishing', 'published_not_durable')
-            AND (($2::uuid IS NULL AND job_id IS NULL) OR (job_id = $2 AND EXISTS (
-                SELECT 1 FROM jobs j WHERE j.id = $2 AND j.attempts = $3
-                  AND j.queue = 'slskd_download' AND j.payload->>'kind' = 'slskd_download'
-                  AND j.payload->>'downloadId' = $1::text
-                  AND j.state = 'running' AND j.locked_until > clock_timestamp())))
+            AND (($2::uuid IS NULL AND job_id IS NULL) OR (job_id = $2 AND {}))
           RETURNING attempt, state, cancel_requested, profile_id IS NULL AS owner_gone",
-    )
-    .bind(id)
-    .bind(job.map(|j| j.0))
-    .bind(job.map(|j| j.1))
-    .fetch_optional(pool)
-    .await?;
+        job_lease("$1", "$2", "$3")
+    );
+    let row = sqlx::query(&sql)
+        .bind(id)
+        .bind(job.map(|j| j.0))
+        .bind(job.map(|j| j.1))
+        .fetch_optional(pool)
+        .await?;
     row.map(|row| {
         let state: String = row.try_get("state")?;
         Ok(Claimed {
@@ -624,6 +622,49 @@ async fn claim_with_job(
     .transpose()
 }
 
+/// SQL that is true while job `job` (at `attempts`) still holds the lease on download `id`:
+/// running, not expired, on the download queue for this download. The one place of this rule;
+/// the arguments are SQL expressions (placeholders), never user input.
+pub fn job_lease(id: &str, job: &str, attempts: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM jobs j WHERE j.id = {job} AND j.attempts = {attempts}
+            AND j.queue = 'slskd_download' AND j.payload->>'kind' = 'slskd_download'
+            AND j.payload->>'downloadId' = {id}::text
+            AND j.state = 'running' AND j.locked_until > clock_timestamp())"
+    )
+}
+
+/// Whether job `job` at `attempts` still holds the lease on download `id`.
+pub async fn job_holds(pool: &PgPool, id: Uuid, job: Uuid, attempts: i32) -> sqlx::Result<bool> {
+    sqlx::query_scalar(&format!("SELECT {}", job_lease("$1", "$2", "$3")))
+        .bind(id)
+        .bind(job)
+        .bind(attempts)
+        .fetch_one(pool)
+        .await
+}
+
+/// Whether job `job` at `attempts` holds the lease and `fence` is still the download's attempt.
+pub async fn fence_held(
+    pool: &PgPool,
+    fence: Fence,
+    job: Uuid,
+    attempts: i32,
+) -> sqlx::Result<bool> {
+    let sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM slskd_downloads d
+        WHERE d.id = $1 AND d.attempt = $2 AND d.job_id = $3 AND {})",
+        job_lease("$1", "$3", "$4")
+    );
+    sqlx::query_scalar(&sql)
+        .bind(fence.id)
+        .bind(fence.attempt)
+        .bind(job)
+        .bind(attempts)
+        .fetch_one(pool)
+        .await
+}
+
 /// Claims only work authorized by the current job lease (Task 4C2).
 pub async fn claim_for_job(
     pool: &PgPool,
@@ -636,22 +677,20 @@ pub async fn claim_for_job(
 
 /// Whether a publication is still authorized during a blocking copy.
 pub async fn publication_allowed(pool: &PgPool, fence: Fence) -> sqlx::Result<bool> {
-    sqlx::query_scalar(
+    let sql = format!(
         "SELECT EXISTS(SELECT 1 FROM slskd_downloads d
         WHERE d.id=$1 AND d.attempt=$2 AND d.state='publishing'
           AND NOT d.cancel_requested AND d.profile_id IS NOT NULL
-          AND (($3::uuid IS NULL AND d.job_id IS NULL) OR (d.job_id=$3 AND EXISTS(
-              SELECT 1 FROM jobs j WHERE j.id=$3 AND j.attempts=$4
-                AND j.queue='slskd_download' AND j.payload->>'kind'='slskd_download'
-                AND j.payload->>'downloadId'=$1::text
-                AND j.state='running' AND j.locked_until>clock_timestamp()))))",
-    )
-    .bind(fence.id)
-    .bind(fence.attempt)
-    .bind(fence.job.map(|j| j.0))
-    .bind(fence.job.map(|j| j.1))
-    .fetch_one(pool)
-    .await
+          AND (($3::uuid IS NULL AND d.job_id IS NULL) OR (d.job_id=$3 AND {})))",
+        job_lease("$1", "$3", "$4")
+    );
+    sqlx::query_scalar(&sql)
+        .bind(fence.id)
+        .bind(fence.attempt)
+        .bind(fence.job.map(|j| j.0))
+        .bind(fence.job.map(|j| j.1))
+        .fetch_one(pool)
+        .await
 }
 
 /// Runs one fenced step: `UPDATE ... SET <set> WHERE id AND attempt AND state = ANY(from)
@@ -661,12 +700,10 @@ macro_rules! run_step {
         let sql = format!(
             "UPDATE slskd_downloads SET {}
               WHERE id = $1 AND attempt = $2 AND state = ANY($3)
-                AND (($4::uuid IS NULL AND job_id IS NULL) OR (job_id = $4 AND EXISTS (
-                    SELECT 1 FROM jobs j WHERE j.id = $4 AND j.attempts = $5
-                      AND j.queue = 'slskd_download' AND j.payload->>'kind' = 'slskd_download'
-                      AND j.payload->>'downloadId' = $1::text
-                      AND j.state = 'running' AND j.locked_until > clock_timestamp()))){}",
-            $set, $guard
+                AND (($4::uuid IS NULL AND job_id IS NULL) OR (job_id = $4 AND {})){}",
+            $set,
+            $crate::slskd_downloads::job_lease("$1", "$4", "$5"),
+            $guard
         );
         let from: Vec<&'static str> = $from.iter().map(|s: &State| s.as_str()).collect();
         let done = sqlx::query(&sql)
