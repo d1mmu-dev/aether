@@ -50,6 +50,8 @@ What this protects against:
 
 Wrong password guesses (on `/rest` with `p=`, and on the web login) are limited per client address and username: the first 5 failures are free, then the pair is blocked for 2, 4, 8 seconds and so on, up to 15 minutes. A success clears it. Blocked requests answer Subsonic error 41 on `/rest` and HTTP 429 with `Retry-After` on the web login. App tokens are never limited, so apps that use them keep working while a password is blocked.
 
+Apart from that, each client address (an IPv6 client by its /64) may send 1,500 `/rest` requests a minute, plus 3,000 `getCoverArt` requests; the web API allows 5,000 a minute plus 3,000 cover images. These limits only stop a client stuck in a loop. Past them the server answers HTTP 429 with `Retry-After`.
+
 The limiter uses the TCP peer address. Behind a reverse proxy every client shares the proxy's address, so the key degenerates to the username: someone guessing wrongly at your username could block password logins for it for up to 15 minutes. Set `AETHER_TRUSTED_PROXIES` to the proxy's address (IPs or CIDRs, comma-separated, for example `172.16.0.0/12` for a proxy in a Docker network): requests from those addresses are then counted against the right-most `X-Forwarded-For` address that is not a listed proxy. `X-Forwarded-For` from any other peer is ignored, so it cannot be forged. Tokens are unaffected either way.
 
 ## `AETHER_PUBLIC_URL`

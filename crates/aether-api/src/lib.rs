@@ -10,6 +10,7 @@ pub mod media;
 pub mod mood_counts;
 pub mod radio;
 pub mod range;
+pub mod rate_limit;
 mod routes;
 pub mod sessions;
 pub mod soulseek;
