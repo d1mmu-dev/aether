@@ -43,6 +43,7 @@ async fn create(
     auth: AuthUser,
     ApiJson(body): ApiJson<CreateBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    auth.require_session()?;
     let name = body.device_name.trim();
     if name.is_empty() {
         return Err(ApiError::BadRequest("Device name is required".into()));
@@ -105,6 +106,7 @@ async fn revoke(
     auth: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
+    auth.require_session()?;
     let id: Uuid = id.parse().map_err(|_| ApiError::NotFound(NOT_FOUND))?;
     if !api_keys::delete_owned(&state.pool, id, auth.profile).await? {
         return Err(ApiError::NotFound(NOT_FOUND));

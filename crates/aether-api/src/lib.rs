@@ -14,6 +14,7 @@ mod routes;
 pub mod sessions;
 pub mod soulseek;
 pub mod state;
+pub mod throttle;
 pub mod update_check;
 pub mod vibe_cache;
 

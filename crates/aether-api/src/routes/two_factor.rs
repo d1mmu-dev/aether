@@ -122,6 +122,7 @@ pub fn wrong_code(code: &str) -> ApiError {
 }
 
 fn main_only(auth: &AuthUser) -> Result<(), ApiError> {
+    auth.require_session()?;
     if auth.is_main_profile() {
         Ok(())
     } else {
@@ -381,6 +382,7 @@ async fn reset(
     admin: AdminUser,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
+    admin.0.require_session()?;
     let id = Uuid::parse_str(&id).map_err(|_| ApiError::NotFound("User not found"))?;
     if !two_factor::reset(&state.pool, id).await? {
         return Err(ApiError::NotFound("User not found"));

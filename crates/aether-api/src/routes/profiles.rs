@@ -36,6 +36,7 @@ const NOT_FOUND: ApiError = ApiError::NotFound("Profile not found");
 /// Management is the main profile's (Q3): a kids or standard profile changes nothing, not even
 /// itself.
 fn manager(user: &AuthUser) -> Result<(), ApiError> {
+    user.require_session()?;
     if user.is_main_profile() {
         Ok(())
     } else {
@@ -266,6 +267,8 @@ async fn switch(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Result<Json<SwitchResponse>, ApiError> {
+    // A switch mints a session token; an app token must not turn itself into one (D-073).
+    user.require_session()?;
     let body = switch_body(&body)?;
     let id = profile_id(&id)?;
     let target = profiles::find(&state.pool, user.account, id)

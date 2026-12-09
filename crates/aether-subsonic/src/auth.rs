@@ -20,6 +20,8 @@ use rand::rngs::OsRng;
 use sha2::Sha256;
 use uuid::Uuid;
 
+pub use aether_api::throttle::Throttle;
+
 use crate::ctx::SubsonicCtx;
 use crate::error::SubsonicError;
 use crate::params::{Params, decode_password};
@@ -27,7 +29,6 @@ use crate::params::{Params, decode_password};
 /// Decrypt-and-md5 rounds of every token+salt check, whatever the user holds.
 pub const TS_ROUNDS: usize = 50;
 pub const PASSWORD_CACHE_TTL: Duration = Duration::from_secs(600);
-pub const TOUCH_INTERVAL: Duration = Duration::from_secs(60);
 pub const DECRYPT_WARN_INTERVAL: Duration = Duration::from_secs(3600);
 const DUMMY_AAD: &[u8] = b"api_keys:dummy";
 
@@ -84,6 +85,7 @@ fn session(user: &User, profile: ProfileId, profile_kind: ProfileKind) -> AuthUs
         role: user.role.clone(),
         token_version: user.token_version,
         session: None,
+        app_token: None,
     }
 }
 
@@ -235,39 +237,6 @@ impl PasswordCache {
                 expires_at: now + self.ttl,
             },
         );
-    }
-}
-
-/// Lets something through once per interval per key.
-pub struct Throttle {
-    interval: Duration,
-    last: Mutex<HashMap<Uuid, Instant>>,
-}
-
-impl Throttle {
-    pub fn new(interval: Duration) -> Self {
-        Self {
-            interval,
-            last: Mutex::new(HashMap::new()),
-        }
-    }
-
-    pub fn allow(&self, key: Uuid, now: Instant) -> bool {
-        let mut last = self
-            .last
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(at) = last.get(&key)
-            && now.saturating_duration_since(*at) < self.interval
-        {
-            return false;
-        }
-        if last.len() >= 10_000 {
-            let interval = self.interval;
-            last.retain(|_, at| now.saturating_duration_since(*at) < interval);
-        }
-        last.insert(key, now);
-        true
     }
 }
 
@@ -472,6 +441,7 @@ mod tests {
                 role: role.into(),
                 token_version: 0,
                 session: None,
+                app_token: None,
             },
             method: AuthMethod::Password,
         };

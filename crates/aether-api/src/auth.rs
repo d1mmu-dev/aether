@@ -28,6 +28,8 @@ pub struct AuthUser {
     pub token_version: i32,
     /// The sign-in session the token names (`None`: a token without one, e.g. a stream token).
     pub session: Option<uuid::Uuid>,
+    /// The app token an `/api` request signed in with as `X-API-Key` (D-073).
+    pub app_token: Option<uuid::Uuid>,
 }
 
 impl AuthUser {
@@ -40,6 +42,44 @@ impl AuthUser {
     pub fn is_admin(&self) -> bool {
         self.role == users::ROLE_ADMIN && self.is_main_profile()
     }
+
+    /// Refuses an app token (D-073): credentials, profiles, users and sessions are managed only
+    /// from a signed-in session, as Subsonic's user management needs the password (D-098).
+    pub fn require_session(&self) -> Result<(), ApiError> {
+        match self.app_token {
+            None => Ok(()),
+            Some(_) => Err(ApiError::Forbidden(
+                "An app token cannot do this; sign in to the web app",
+            )),
+        }
+    }
+}
+
+/// The `X-API-Key` header, if any.
+fn api_key(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get("x-api-key")?
+        .to_str()
+        .ok()
+        .filter(|key| !key.is_empty())
+}
+
+/// The profile an app token belongs to (D-073), recording its use.
+async fn authenticate_app_token(state: &AppState, key: &str) -> Result<AuthUser, ApiError> {
+    let owner = aether_db::api_keys::find_by_hash(&state.pool, &aether_core::app_token::hash(key))
+        .await?
+        .ok_or(ApiError::Unauthorized("Not authenticated"))?;
+    state.app_token_used(owner.key_id, std::time::Instant::now());
+    Ok(AuthUser {
+        account: owner.user.account(),
+        profile: owner.profile,
+        profile_kind: owner.profile_kind,
+        username: owner.user.username,
+        role: owner.user.role,
+        token_version: owner.user.token_version,
+        session: None,
+        app_token: Some(owner.key_id),
+    })
 }
 
 pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
@@ -130,6 +170,7 @@ pub async fn authenticate(
         role: session.role,
         token_version: session.token_version,
         session: claims.sid,
+        app_token: None,
     }))
 }
 
@@ -161,6 +202,9 @@ impl FromRequestParts<AppState> for AuthUser {
             && let Some(user) = authenticate(state, token, path).await?
         {
             return Ok(user);
+        }
+        if let Some(key) = api_key(&parts.headers) {
+            return authenticate_app_token(state, key).await;
         }
         let token = query_token(parts).ok_or(ApiError::Unauthorized("Not authenticated"))?;
         // A URL leaks (history, logs, `Referer`), so only a stream token, which reaches media and
