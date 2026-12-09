@@ -1,5 +1,8 @@
 name: ci
 on: [push, pull_request]
+# The jobs only read the code (code scanning alerts 1 and 2: actions/missing-workflow-permissions).
+permissions:
+  contents: read
 jobs:
   # Audit 1.0 E-6: known vulnerabilities in the locked dependencies (accepted ones: .cargo/audit.toml).
   audit:
