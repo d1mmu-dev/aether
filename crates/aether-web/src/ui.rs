@@ -92,7 +92,7 @@ impl Ctx {
             ctx.player.stop();
             ctx.session.sign_out();
             get_driver().history_replace("/login");
-            vertigo::js! { window.location.replace("/login") };
+            crate::app::forget_covers_then_open("/login");
         });
     }
 

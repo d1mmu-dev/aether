@@ -21,6 +21,19 @@ use crate::shell;
 use crate::style::stylesheet;
 use crate::ui::{Ctx, Refine};
 
+/// The service worker's cover cache (`IMAGE_CACHE_NAME` in `sw.js`). Its keys drop the token,
+/// so it is emptied when the person or profile changes (audit F-7).
+pub(crate) const COVER_CACHE: &str = "aether-images-v1";
+
+/// Empties the cover cache, then opens `url`; without the Cache API it just opens `url`.
+pub(crate) fn forget_covers_then_open(url: &str) {
+    let script = format!(
+        "(window.caches ? caches.delete('{COVER_CACHE}') : Promise.resolve()).catch(function () {{}}).then(function () {{ window.location.replace({}); }})",
+        serde_json::Value::from(url)
+    );
+    vertigo::js! { window.eval(script) };
+}
+
 const REGISTER_WORKER: &str = "if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(function () {}); }";
 
 pub fn render() -> DomNode {
@@ -245,5 +258,17 @@ pub fn render() -> DomNode {
                 {body}
             </body>
         </html>
+    }
+}
+
+#[cfg(test)]
+mod cover_cache_tests {
+    #[test]
+    fn the_cover_cache_name_matches_the_service_worker() {
+        let sw = include_str!("../../aether-server/assets/pwa/sw.js");
+        assert!(
+            sw.contains(&format!("IMAGE_CACHE_NAME = '{}'", super::COVER_CACHE)),
+            "sw.js renamed its image cache"
+        );
     }
 }

@@ -54,7 +54,7 @@ pub fn choose(
                 ctx.player.stop();
                 ctx.session.remember_profile(&done.profile);
                 let url = ctx.session.replace(&done.token);
-                vertigo::js! { window.location.replace(url) };
+                crate::app::forget_covers_then_open(url);
             }
             Err(err) => {
                 ctx.session.end_switch();
