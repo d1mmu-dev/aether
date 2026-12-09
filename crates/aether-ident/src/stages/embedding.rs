@@ -745,7 +745,7 @@ where
     let permit = tokio::select! {
         biased;
         _ = cancel.cancelled() => return Ok(None),
-        permit = permits.acquire_owned() => permit.expect("embedding semaphore is never closed"),
+        permit = permits.acquire_owned() => permit.expect("the semaphore is never closed"),
     };
     let result = tokio::select! {
         biased;
@@ -799,7 +799,7 @@ pub(crate) fn snapshot_failure(error: &aether_ml::input_snapshot::SnapshotError)
 }
 
 /// Error code of [`aether_ml::input_snapshot::SnapshotClass::Busy`]: backpressure, never global.
-const SNAPSHOT_BUSY: &str = "SNAPSHOT_BUSY";
+pub(crate) const SNAPSHOT_BUSY: &str = "SNAPSHOT_BUSY";
 /// Error code of a failed CUDA inference: the provider, not the track (see [`compute_failure`]).
 pub const CUDA_INFERENCE_UNAVAILABLE: &str = "CUDA_INFERENCE_UNAVAILABLE";
 
