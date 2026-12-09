@@ -377,21 +377,35 @@ async fn presets(State(state): State<AppState>, _user: AuthUser) -> Result<Respo
         heads: heads.as_deref(),
         boost: None,
     };
-    let pending = match &runtime {
+    let (pending, key) = match &runtime {
         Some(rt) => {
-            rt.snapshots
+            let snapshot = rt
+                .snapshots
                 .current(&state.pool, rt.heads())
                 .await
-                .map_err(|e| failure(ERROR, e))?
-                .pending
+                .map_err(|e| failure(ERROR, e))?;
+            (snapshot.pending, format!("heads:{}", snapshot.signature))
         }
-        None => 0,
+        None => (0, "no-heads".to_string()),
+    };
+    let now = std::time::Instant::now();
+    let counts = match state.mood_counts.get(&key, now) {
+        Some(counts) => counts,
+        None => {
+            let mut counts = Vec::with_capacity(MOODS.len());
+            for m in &MOODS {
+                counts.push(
+                    page_song_count(&state.pool, recipe, m)
+                        .await
+                        .map_err(|e| failure(ERROR, e))?,
+                );
+            }
+            state.mood_counts.put(key, now, counts.clone());
+            counts
+        }
     };
     let mut out = Vec::with_capacity(MOODS.len());
-    for m in &MOODS {
-        let count = page_song_count(&state.pool, recipe, m)
-            .await
-            .map_err(|e| failure(ERROR, e))?;
+    for (m, count) in MOODS.iter().zip(counts) {
         out.push(json!({
             "id": m.id, "name": m.name, "color": m.color, "icon": m.icon,
             "trackCount": count, "pendingTracks": pending,

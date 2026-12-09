@@ -124,6 +124,8 @@ pub struct AppState {
     pub releases: Arc<[aether_api_types::releases::Release]>,
     /// The update check in flight (M5b Task 17, upstream `inFlight`): callers that arrive while it runs share it.
     pub update_check: Arc<crate::update_check::UpdateFlight>,
+    /// The mood pages' song counts ([`crate::mood_counts`]).
+    pub mood_counts: Arc<crate::mood_counts::MoodCounts>,
     /// Counts `password_permit()` calls, so tests can prove no argon2 work was started.
     password_permits: Arc<AtomicU64>,
     /// Callers waiting for a password permit now.
@@ -184,6 +186,7 @@ impl AppState {
             listeners: Arc::default(),
             releases: aether_mixes::catalog::releases().into(),
             update_check: Arc::default(),
+            mood_counts: Arc::default(),
             password_permits: Arc::new(AtomicU64::new(0)),
             password_waiting: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }

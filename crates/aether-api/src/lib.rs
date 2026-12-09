@@ -6,6 +6,7 @@ pub mod error;
 pub mod events;
 pub mod extract;
 pub mod login_limit;
+pub mod mood_counts;
 pub mod media;
 pub mod radio;
 pub mod range;
