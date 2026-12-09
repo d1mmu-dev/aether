@@ -14,17 +14,12 @@ Licensed under GPL-3.0-only; see [`LICENSE`](LICENSE) and the
 
 ## Status
 
-Milestones M1 (library and playback) and M2 (Subsonic) are done. Most M-SYNC backend work
-through Task 18 is implemented locally, but M-SYNC is not accepted: Task 15's re-file route,
-the legacy frontend refresh (Task 19), runtime/upgrade checks and hosted CI remain open;
-see the [roadmap](docs/superpowers/plans/2026-10-16-kima-rs-roadmap.md). On top of M0's accounts and
-login, aether now scans and watches a music folder, shows it as Artist, then Year - Album, then songs, and lets you
-browse, search, stream (with transcodes), keep playlists and resume playback. An admin can also
-preview and apply a tidy on-disk layout. Music apps that speak Subsonic/OpenSubsonic can connect
-with per-app tokens (see [`docs/subsonic.md`](docs/subsonic.md)). Identification and the album
-autotagger and CLAP/analysis plumbing are built. Podcasts (M6a) are served, see [Podcasts](#podcasts); the vibe engine (M5) is ported but not enabled until the music CLAP checkpoint and its private assets exist, see [Vibe engine](#vibe-engine-m5); mixes, radio and what's new (M5b) are served, see [Mixes, radio and what's new](#mixes-radio-and-whats-new-m5b);
-private-model inference acceptance, audiobooks (M6b) and integrations are still open. See
-`docs/superpowers/plans/2026-10-16-kima-rs-roadmap.md` for what comes next.
+Release candidate for 1.0. Library and playback, Subsonic, identification and the autotagger,
+audio analysis and the vibe engine (CLAP, on the CPU, a local GPU or a remote machine-learning
+server), mixes and radio, podcasts, listening statistics, profiles with a PIN, sign-in sessions
+with two-factor authentication, notifications and Soulseek downloads are in. Audiobooks, casting
+to TVs and the remaining integrations come in the next version. The current state, with commits
+and test evidence, is in [`docs/STATUS.md`](docs/STATUS.md) (Polish).
 
 ## Quick start
 
@@ -146,8 +141,8 @@ Choose a target:
 - **Copy (`copy`)** writes tags only to a writable organized copy, after a qualifying whole-library
   copy run covers the album. The original library files are not written.
 
-The default read-only mount therefore offers database-only and, after a qualifying copy run, copy;
-mount the library writable to use files. Writes are journaled and checked to preserve audio; unsupported
+The compose file mounts the library read-write, so all three modes are available; a read-only
+library offers database-only and, after a qualifying copy run, copy. Writes are journaled and checked to preserve audio; unsupported
 or unsafe files are refused. Undo restores the previous values where safe, but can be refused if files
 changed or identities collide. Resolve such collisions before retrying; no accept-as-is operation is
 currently provided. Automatic application of strong matches (`autotagAutoApply`) is off by default;
@@ -336,7 +331,7 @@ Requirements: Rust 1.97+ with the `wasm32-unknown-unknown` target, `vertigo-cli`
 `aether-web`, see [`crates/aether-web/README.md`](crates/aether-web/README.md)), Docker (for the dev database). Node.js is
 needed only for the stale-CSS check and the visual comparison tooling, never to run or build the product. Building or testing `aether-ml` (and `aether-ident`, which links it) needs libsoxr development files (Debian/Ubuntu: `libsoxr-dev`; Arch: `soxr`).
 
-libsoxr is LGPL-2.1-or-later; see [upstream source and license](https://sourceforge.net/projects/soxr/) and the license notices shipped by the OS package. Distributors must provide the applicable notices and corresponding library source and preserve users' ability to replace the shared library, among other LGPL obligations. The Dockerfile prepares for this dependency by installing Debian's shared library package; the resulting image has not been verified here. Check the exact distribution and its obligations separately; this is not legal advice.
+libsoxr is LGPL-2.1-or-later; see [upstream source and license](https://sourceforge.net/projects/soxr/) and the license notices shipped by the OS package. Distributors must provide the applicable notices and corresponding library source and preserve users' ability to replace the shared library, among other LGPL obligations. The Dockerfile builds libsoxr 0.1.3 from a SHA-256-pinned source with aether's patch (`scripts/build-soxr.sh`, `native/soxr`) and ships it as a replaceable shared library with its notices. Check the exact distribution and its obligations separately; this is not legal advice.
 
 1. Start the dev Postgres (listens on `localhost:5456`):
    ```bash
@@ -403,6 +398,14 @@ New in aether:
 | `AETHER_SLSKD_COMPLETED_DIR` | unset | Absolute directory where slskd completes downloads (`<dir>/<batch id>/<file>`). Unset: no download worker is registered. Must exist and not overlap the music root. |
 | `AETHER_VIBE_ASSET_DIR` | unset | Directory with the private vibe assets `feel_probe.json` and `mood_heads.json` (see [Vibe engine](#vibe-engine-m5)). Unset, missing or unpinned files turn off only the vibe capabilities. |
 | `TZ` | unset (UTC) | Server time zone (standard C library variable). The day of the daily mixes follows it; set `TZ=Europe/Warsaw` so mixes roll over at local midnight (M5b, owner Q11 = A). |
+| `AETHER_SNAPSHOT_DIR` | unset (`/music/.aether-snapshots` in compose) | Private directory for audio-embedding input snapshots, on the same mount as the library (see [docs/m4-input-snapshots.md](docs/m4-input-snapshots.md)). Unset: embeddings stop with `SNAPSHOT_UNAVAILABLE`. |
+| `AETHER_SNAPSHOT_MAX_BYTES` | `aether-ml` default | Largest file that is snapshotted, in bytes. Larger files are not embedded. |
+| `AETHER_MUSICNN_MODEL_DIR` | unset | Directory with the pinned MusiCNN analysis models (core and 10 heads). Unset: analysis runs DSP only. |
+| `DISABLE_MUSICNN` | `false` | `true` (any case) skips the MusiCNN models: analysis runs DSP only. |
+| `DISABLE_CLAP` | `false` | `true` (any case) skips the CLAP model: no audio embeddings, vibe search or similar tracks by sound. |
+| `AETHER_SLSKD_MANAGED_CONFIG` | unset | Absolute path of the local slskd's config file whose Soulseek account Aether may edit (D-307). Set together with `AETHER_SLSKD_MANAGED_ORIGIN`. Deployment only; never settable through the API. |
+| `AETHER_SLSKD_MANAGED_ORIGIN` | unset | `http://<loopback IP>:<port>` of that slskd. |
+| `AETHER_ML_PORT` | `3033` | Port of the machine-learning server (`aether ml`, see [Remote machine learning](#remote-machine-learning)). |
 | `AETHER_VIBE_EXACT_MAX` | `200000` | Vibe text search scans exactly up to this many eligible tracks and uses the HNSW index above it (D-184). A whole number; `0` always uses the index; anything else stops startup. |
 
 Keep `secrets.json` (or the two secret variables) safe: losing it makes stored encrypted settings
