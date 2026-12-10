@@ -14,7 +14,7 @@ Aether speaks the [OpenSubsonic](https://opensubsonic.netlify.app/) API (version
 
 Give each client its own token. The same page lists your tokens (at most 50 per user), and revoking one disconnects only that client. Clients that have a separate "API key" field can use the token there (`apiKey=`, with or without the username).
 
-Scripts can use the same token on Aether's own REST API (`/api/...`) in an `X-API-Key: <token>` header. It acts as the profile that created it. It cannot change the password, two-factor sign-in, profiles, PINs, users or tokens, sign out everywhere, or switch profiles: those need a web sign-in and answer 403.
+Scripts can use the same token on Aether's own REST API (`/api/...`) in an `X-API-Key: <token>` header. It acts as the profile that created it. It cannot change the password, two-factor sign-in, profiles, PINs, users or tokens, sign out everywhere, switch profiles or do anything admin-only (settings, deleting files, Soulseek, the organizer): those need a web sign-in and answer 403. *Sign out everywhere* and turning on two-factor sign-in revoke every app token of the account.
 
 ## How sign-in works
 

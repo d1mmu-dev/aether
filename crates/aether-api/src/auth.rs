@@ -185,8 +185,9 @@ pub async fn authenticate(
     }))
 }
 
-/// An authenticated admin ([`AuthUser::is_admin`]: role admin on the main profile). A missing
-/// or bad token is 401 (from `AuthUser`), anyone else is 403.
+/// An authenticated admin ([`AuthUser::is_admin`]: role admin on the main profile) in a signed-in
+/// session. A missing or bad token is 401 (from `AuthUser`), anyone else is 403: an app token
+/// lives in a third-party app, so a leaked one must not delete files or change server settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdminUser(pub AuthUser);
 
@@ -198,6 +199,7 @@ impl FromRequestParts<AppState> for AdminUser {
         if !user.is_admin() {
             return Err(ApiError::Forbidden("Admin access required"));
         }
+        user.require_session()?;
         Ok(Self(user))
     }
 }

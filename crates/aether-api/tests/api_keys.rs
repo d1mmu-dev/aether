@@ -563,3 +563,74 @@ async fn an_app_token_cannot_manage_credentials(pool: PgPool) {
         .await;
     me.assert_status_ok();
 }
+
+/// Audit S-1: an admin's app token is no admin. A leaked phone-app token cannot open
+/// registration, change the Soulseek account or delete music files.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn an_admin_app_token_is_refused_on_admin_routes(pool: PgPool) {
+    let state = common::state(pool);
+    let (ana, jwt) = common::user_with_token(&state, "ana").await;
+    sqlx::query("UPDATE users SET role = 'admin' WHERE id = $1")
+        .bind(ana.id)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let server = serve(&state);
+    let body = create(&server, &jwt, "phone").await;
+    let token = body["apiKey"].as_str().unwrap();
+    let artist = Uuid::now_v7();
+    let refused: Vec<(&str, String, Value)> = vec![
+        ("GET", "/api/system-settings".into(), json!({})),
+        ("POST", "/api/system-settings".into(), json!({"registrationOpen": true})),
+        (
+            "POST",
+            "/api/soulseek/account".into(),
+            json!({"username": "x", "password": "y"}),
+        ),
+        (
+            "DELETE",
+            format!("/api/library/artists/{artist}?deleteFiles=true"),
+            json!({}),
+        ),
+    ];
+    for (method, path, body) in refused {
+        let req = match method {
+            "GET" => server.get(&path),
+            "POST" => server.post(&path),
+            _ => server.delete(&path),
+        };
+        let res = req.add_header("x-api-key", token).json(&body).await;
+        assert_eq!(
+            res.status_code(),
+            StatusCode::FORBIDDEN,
+            "{method} {path}: {}",
+            res.text()
+        );
+    }
+    // The signed-in admin still gets in.
+    server
+        .get("/api/system-settings")
+        .authorization_bearer(&jwt)
+        .await
+        .assert_status_ok();
+}
+
+/// Audit S-1: "sign out everywhere" also ends the account's app tokens.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn sign_out_everywhere_revokes_app_tokens(pool: PgPool) {
+    let state = common::state(pool);
+    let (_, jwt) = common::user_with_token(&state, "ana").await;
+    let server = serve(&state);
+    let body = create(&server, &jwt, "phone").await;
+    let token = body["apiKey"].as_str().unwrap();
+    server
+        .post("/api/auth/logout-all")
+        .authorization_bearer(&jwt)
+        .await
+        .assert_status_ok();
+    server
+        .get("/api/auth/me")
+        .add_header("x-api-key", token)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+}

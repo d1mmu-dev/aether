@@ -546,11 +546,17 @@ pub async fn set_profile_pin_hash(pool: &PgPool, id: Uuid, hash: Option<&str>) -
     Ok(())
 }
 
+/// Ends every sign-in of the account: bumps the token version and revokes its app tokens, which
+/// do not carry the version.
 pub async fn bump_token_version(pool: &PgPool, id: Uuid) -> sqlx::Result<i32> {
-    sqlx::query_scalar!(
+    let mut tx = pool.begin().await?;
+    let version = sqlx::query_scalar!(
         "UPDATE users SET token_version = token_version + 1 WHERE id = $1 RETURNING token_version",
         id
     )
-    .fetch_one(pool)
-    .await
+    .fetch_one(&mut *tx)
+    .await?;
+    api_keys::delete_all_for_account(&mut tx, AccountId::new(id)).await?;
+    tx.commit().await?;
+    Ok(version)
 }
