@@ -18,8 +18,12 @@ pub fn audio_md5(path: &Path) -> Result<[u8; 16], TagWriteError> {
     let mut input = OsString::from("file:");
     input.push(abs.as_os_str());
     // A corrupt file can loop ffmpeg forever: stop it after 5 min of CPU time (audit C-5).
+    // Only local files (a renamed playlist cannot reach the network), and none of our secrets.
     let out = Command::new("ffmpeg")
-        .args(["-v", "error", "-timelimit", "300", "-i"])
+        .env_clear()
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+        .args(["-nostdin", "-v", "error", "-timelimit", "300"])
+        .args(["-protocol_whitelist", "file", "-i"])
         .arg(&input)
         .args(["-map", "0:a:0", "-c", "copy", "-f", "md5", "-"])
         .stdin(Stdio::null())

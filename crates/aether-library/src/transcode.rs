@@ -405,8 +405,19 @@ fn file_arg(path: &Path) -> OsString {
 }
 
 async fn run_ffmpeg(ffmpeg: &Path, source: &Path, dest: &Path, kbps: u32) -> Result<(), String> {
+    // Only local files (a renamed playlist cannot reach the network), and none of our secrets.
     let child = Command::new(ffmpeg)
-        .args(["-y", "-v", "error", "-nostdin", "-i"])
+        .env_clear()
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+        .args([
+            "-y",
+            "-v",
+            "error",
+            "-nostdin",
+            "-protocol_whitelist",
+            "file",
+            "-i",
+        ])
         .arg(file_arg(source))
         .args(["-vn", "-map", "0:a:0", "-c:a", "libmp3lame", "-b:a"])
         .arg(format!("{kbps}k"))

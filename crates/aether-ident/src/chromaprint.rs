@@ -140,7 +140,10 @@ pub async fn fingerprint_file(path: &Path, timeout: Duration) -> Result<Fingerpr
         .map_err(DecodeError::Missing)?;
 
     let mut child = Command::new("ffmpeg")
-        // Only local files, even for inputs a renamed playlist would open (defence in depth).
+        // Only local files, even for inputs a renamed playlist would open (defence in depth),
+        // and none of our secrets in its environment.
+        .env_clear()
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
         .args([
             "-nostdin",
             "-v",
