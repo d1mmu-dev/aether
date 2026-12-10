@@ -2,8 +2,8 @@
 //! codes (TOTP, RFC 6238: HMAC-SHA1, six digits, 30-second steps, one step either side for clock
 //! drift) and one-use recovery codes (sixteen hex characters, stored only as SHA-256 hashes).
 
-use rand::RngCore;
 use hmac::{Hmac, KeyInit, Mac};
+use rand::RngCore;
 use sha1::Sha1;
 use subtle::ConstantTimeEq;
 

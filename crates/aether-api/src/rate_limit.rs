@@ -47,7 +47,7 @@ impl RateLimiter {
             let window = self.window;
             hits.retain(|_, (start, _)| now.saturating_duration_since(*start) < window);
             if hits.len() >= MAX_ADDRESSES {
-                key = OVERFLOW;
+                key = wide_network(ip);
             }
         }
         let (start, count) = hits.entry(key).or_insert((now, 0));
@@ -64,8 +64,15 @@ impl RateLimiter {
     }
 }
 
-/// The count of addresses past [`MAX_ADDRESSES`].
-const OVERFLOW: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+/// Past [`MAX_ADDRESSES`], a new address shares the count of its wide network (IPv4 /16,
+/// IPv6 /32), not one global count: a flood from one big IPv6 block then fills only its own
+/// buckets and a household address keeps working (security review TM-006).
+fn wide_network(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => IpAddr::V4(Ipv4Addr::from(u32::from(v4) & 0xffff_0000)),
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !((1u128 << 96) - 1))),
+    }
+}
 
 /// An IPv6 client usually holds a whole /64, so it counts as one address.
 fn network(ip: IpAddr) -> IpAddr {
@@ -199,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn past_the_address_cap_new_addresses_share_a_count() {
+    fn past_the_address_cap_new_addresses_share_their_wide_network() {
         let limiter = RateLimiter::new(1, Duration::from_secs(60));
         let now = Instant::now();
         for i in 0..MAX_ADDRESSES as u32 {
@@ -207,10 +214,13 @@ mod tests {
             assert_eq!(limiter.hit(ip, now), Ok(()));
         }
         assert_eq!(limiter.hit(v4(1), now), Ok(()));
-        assert!(
-            limiter.hit(v4(2), now).is_err(),
-            "shares the overflow count"
-        );
+        assert!(limiter.hit(v4(2), now).is_err(), "shares its /16's count");
+        // Another /16, and the flooding IPv6 block's neighbour, keep their own counts.
+        assert_eq!(limiter.hit("198.51.100.1".parse().unwrap(), now), Ok(()));
+        for _ in 0..3 {
+            let _ = limiter.hit("2001:db8:1::1".parse().unwrap(), now);
+        }
+        assert_eq!(limiter.hit("2001:db9::1".parse().unwrap(), now), Ok(()));
         // Once the old windows ended, they are dropped and addresses count apart again.
         let later = now + Duration::from_secs(61);
         assert_eq!(limiter.hit(v4(3), later), Ok(()));
