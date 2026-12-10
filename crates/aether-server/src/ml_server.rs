@@ -268,8 +268,6 @@ pub async fn run(
         "aether ML server listening"
     );
     let app = router(MlServer::new(Arc::new(session), info, concurrent).with_api_key(api_key));
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await?;
+    crate::serve::serve(listener, app, shutdown).await?;
     Ok(())
 }

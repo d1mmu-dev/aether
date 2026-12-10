@@ -14,6 +14,8 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 futures.workspace = true
 aether-api.workspace = true
 aether-core.workspace = true

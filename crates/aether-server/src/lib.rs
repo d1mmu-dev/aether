@@ -14,6 +14,7 @@ use tracing::Span;
 pub mod jobs;
 pub mod ml_server;
 mod pwa;
+pub mod serve;
 pub mod web_proxy;
 pub mod web_ssr;
 

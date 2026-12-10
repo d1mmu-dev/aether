@@ -1,4 +1,3 @@
-use std::future::IntoFuture;
 use std::time::Duration;
 
 use aether_api::AppState;
@@ -448,16 +447,11 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("binding {}", config.bind_addr))?;
     info!(addr = %config.bind_addr, "aether listening");
     let signalled = shutdown.clone();
-    let server = axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(async move {
+    let server = aether_server::serve::serve(listener, app, async move {
         shutdown_signal().await;
         // Ends SSE streams and anything else holding a connection open.
         signalled.cancel();
-    })
-    .into_future();
+    });
     tokio::pin!(server);
     let served =
         aether_server::web_ssr::serve(&mut server, web_ssr.as_mut(), &shutdown, SHUTDOWN_GRACE)
