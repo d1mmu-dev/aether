@@ -70,6 +70,16 @@ impl Live {
     /// The addresses `url`'s host may be reached at, each checked; `Err` refuses the hop
     /// (`Permanent("NOT_PUBLIC")` for an address that is not public).
     pub(crate) async fn checked_addrs<T>(&self, url: &Url) -> Result<Vec<IpAddr>, Outcome<T>> {
+        self.addrs_if_public(url, true).await
+    }
+
+    /// As [`Self::checked_addrs`]; the private-image allowances (tests, captures) apply only
+    /// when `allowances` is set, so an API redirect to another host never gets them.
+    pub(crate) async fn addrs_if_public<T>(
+        &self,
+        url: &Url,
+        allowances: bool,
+    ) -> Result<Vec<IpAddr>, Outcome<T>> {
         let host = url.host_str().unwrap_or("");
         let port = url.port_or_known_default().unwrap_or(80);
         if host.is_empty() {
@@ -98,12 +108,13 @@ impl Live {
             return Err(transient("NETWORK", format!("{host} has no address")));
         }
         let refused = ips.iter().any(|&ip| {
-            !(self.cfg.allow_private_images
-                || ssrf::is_public(ip)
-                || self
-                    .cfg
-                    .private_image_allow
-                    .contains(&SocketAddr::new(ip, port)))
+            !(ssrf::is_public(ip)
+                || allowances
+                    && (self.cfg.allow_private_images
+                        || self
+                            .cfg
+                            .private_image_allow
+                            .contains(&SocketAddr::new(ip, port))))
         });
         if refused {
             return Err(permanent(

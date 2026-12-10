@@ -440,6 +440,24 @@ async fn https_to_http_redirect_refused(pool: PgPool) {
     assert_eq!(replay.asked().len(), 1);
 }
 
+/// Security review C-S2: an API redirect to another host never carries a form body, and a GET
+/// reaches only public addresses.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn cross_host_redirects_are_checked(pool: PgPool) {
+    let mut post = entry("POST", "/p", 307, Value::Null);
+    post.headers
+        .insert("location".into(), "https://attacker.example/p".into());
+    let replay = Replay::start(Recording(vec![redirect("/r", "http://10.0.0.5/x"), post])).await;
+    let net = net(&replay, &pool);
+    let get = net.get_json::<Value>(Req::get(Host::Deezer, "/r")).await;
+    assert_eq!(kind(&get), Kind::Permanent("NOT_PUBLIC"), "{get:?}");
+    let post = net
+        .post_form_json::<Value>(Req::post_form(Host::AcoustId, "/p", "client=key".into()))
+        .await;
+    assert_eq!(kind(&post), Kind::Permanent("REDIRECT_REFUSED"), "{post:?}");
+    assert_eq!(replay.asked().len(), 2);
+}
+
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn query_encoded_and_matched(pool: PgPool) {
     let replay = Replay::start(Recording(vec![entry(
