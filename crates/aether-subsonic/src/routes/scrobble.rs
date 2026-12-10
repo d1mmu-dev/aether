@@ -161,6 +161,11 @@ async fn get_now_playing(
         .into_iter()
         .map(|o| (o.profile, o))
         .collect();
+    // A profile that turned sharing off is seen by its own account only (security review B-4).
+    let hidden: HashSet<ProfileId> = aether_db::user_settings::not_sharing_live(pool, &profiles)
+        .await?
+        .into_iter()
+        .collect();
     let gone: Vec<ProfileId> = profiles
         .into_iter()
         .filter(|p| !owners.contains_key(p))
@@ -170,6 +175,9 @@ async fn get_now_playing(
         .into_values()
         .filter_map(|p| {
             let owner = owners.get(&p.profile)?;
+            if hidden.contains(&p.profile) && owner.account != user.user.account {
+                return None;
+            }
             let name = subsonic_owner_name(
                 user.user.profile,
                 user.user.account,

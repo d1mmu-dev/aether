@@ -49,7 +49,7 @@ async fn refile(
 /// `waiting`, `active`, `completed` or `failed`.
 async fn status(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     Path(job_id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let not_found = || ApiError::NotFound("Job not found");
@@ -66,6 +66,7 @@ async fn status(
         "status": status,
         "progress": progress,
         "result": null,
-        "error": job.last_error,
+        // Failure text can name files and tags: not for a Kids profile (audit A-13).
+        "error": job.last_error.filter(|_| user.profile_kind != aether_core::profile::ProfileKind::Kids),
     })))
 }

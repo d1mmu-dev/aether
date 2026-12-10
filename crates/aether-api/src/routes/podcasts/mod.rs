@@ -43,11 +43,15 @@ use ai::{AiFilter, from_db, put_label, retain_visible};
 
 async fn refresh_one(
     State(state): State<AppState>,
-    _user: AuthUser,
+    user: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     use aether_podcast::refresh::{FeedFailure, RefreshError, RefreshOutcome};
     let id = uuid::Uuid::parse_str(&id).map_err(|_| ApiError::NotFound("Podcast not found"))?;
+    // Only a followed show, as refresh-all: nobody makes the server fetch every stored feed.
+    if !aether_db::podcasts::is_subscribed(&state.pool, user.profile, id).await? {
+        return Err(ApiError::NotFound("Podcast not found"));
+    }
     match aether_podcast::refresh::refresh(&state.podcast_catalog, id).await {
         Ok(RefreshOutcome::Missing) => Err(ApiError::NotFound("Podcast not found")),
         Ok(RefreshOutcome::Superseded) => Err(ApiError::Conflict("Podcast refresh was superseded")),

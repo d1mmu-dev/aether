@@ -58,6 +58,10 @@ async fn start(
     user: AuthUser,
     body: Bytes,
 ) -> Result<Response, ApiError> {
+    // Peers' file names are unfiltered: not for a Kids profile (security review TM-004).
+    if user.profile_kind == aether_core::profile::ProfileKind::Kids {
+        return Err(ApiError::Forbidden("Not available on a Kids profile"));
+    }
     // One settings snapshot: the key is the one bound to this URL (D-291).
     let kv = state.settings.get().await?;
     let url = kv

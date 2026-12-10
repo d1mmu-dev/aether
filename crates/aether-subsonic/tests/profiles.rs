@@ -785,6 +785,29 @@ fixture_test!(now_playing_per_profile, |env| {
             entry("alice (alice)", "Symfonium", t5),
         ]
     );
+    // The kids profile stops sharing: other accounts no longer see it, its own account still does
+    // (security review B-4).
+    sqlx::query(
+        "INSERT INTO user_settings (profile_id, share_live_listening) VALUES ($1, false)
+         ON CONFLICT (profile_id) DO UPDATE SET share_live_listening = false",
+    )
+    .bind(kids)
+    .execute(&env.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        playing(&call(&env, "getNowPlaying", &admin, &[]).await),
+        vec![entry("alice", "Symfonium", t5)]
+    );
+    assert_eq!(
+        playing(&call(&env, "getNowPlaying", &alice_key(), &[]).await).len(),
+        3
+    );
+    sqlx::query("UPDATE user_settings SET share_live_listening = true WHERE profile_id = $1")
+        .bind(kids)
+        .execute(&env.pool)
+        .await
+        .unwrap();
     // A kids submission ends the kids slot only.
     ok(&call(
         &env,

@@ -119,3 +119,17 @@ pub async fn upsert(pool: &PgPool, profile: ProfileId, patch: Patch) -> sqlx::Re
 pub async fn hides_podcast_ai(pool: &PgPool, profile: ProfileId) -> sqlx::Result<bool> {
     Ok(get(pool, profile).await?.podcast_ai_filter != "show")
 }
+
+/// Of `profiles`, those that turned live-listening sharing off (no row = sharing, the default).
+pub async fn not_sharing_live(
+    pool: &PgPool,
+    profiles: &[ProfileId],
+) -> sqlx::Result<Vec<ProfileId>> {
+    sqlx::query_scalar(
+        "SELECT profile_id FROM user_settings
+         WHERE profile_id = ANY($1) AND NOT share_live_listening",
+    )
+    .bind(profiles)
+    .fetch_all(pool)
+    .await
+}

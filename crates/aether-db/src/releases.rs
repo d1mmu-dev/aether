@@ -729,17 +729,21 @@ impl From<sqlx::Error> for ChoiceError {
 }
 
 /// Upstream `setChoice`: records an explicit answer to a `choice` item of that release (an action key, such as the
-/// mood-mix question, or an unknown key is [`ChoiceError::Unknown`] and writes nothing).
+/// mood-mix question, an unknown key, or an admin-only choice from a non-admin is [`ChoiceError::Unknown`] and
+/// writes nothing).
 pub async fn set_choice(
     pool: &PgPool,
     catalog: &[Release],
-    profile: ProfileId,
+    viewer: Viewer,
     version: &str,
     key: &str,
     enabled: bool,
 ) -> Result<(), ChoiceError> {
-    let asked =
-        find_release(catalog, version).is_some_and(|r| choices_in(r).iter().any(|c| c.key == key));
+    let asked = find_release(catalog, version).is_some_and(|r| {
+        choices_in(r)
+            .iter()
+            .any(|c| c.key == key && (!c.admin_only || viewer.is_admin))
+    });
     if !asked {
         return Err(ChoiceError::Unknown);
     }
@@ -749,7 +753,7 @@ pub async fn set_choice(
          ON CONFLICT (profile_id, key) DO UPDATE SET enabled = EXCLUDED.enabled, decided_by = 'EXPLICIT',
              decided_at = now(), version = EXCLUDED.version",
     )
-    .bind(profile)
+    .bind(viewer.profile)
     .bind(key)
     .bind(version)
     .bind(enabled)

@@ -118,10 +118,14 @@ async fn progress(State(state): State<AppState>, _user: AuthUser) -> Result<Json
     Ok(Json(answer))
 }
 
-async fn status(State(state): State<AppState>, _user: AuthUser) -> Result<Json<Value>, ApiError> {
+async fn status(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>, ApiError> {
     let s = enrichment::state(&state.pool).await?;
     let counts = enrichment::status_counts(&state.pool).await?;
     let mut out = state_json(&s);
+    // Failure text can name files and tags: not for a Kids profile (audit A-13).
+    if user.profile_kind == aether_core::profile::ProfileKind::Kids {
+        out["lastError"] = Value::Null;
+    }
     out["hung"] = json!(coordinator::hung(&s, OffsetDateTime::now_utc()));
     out["artists"] = json!(counts.artists);
     out["tracks"] = json!(counts.tracks);
