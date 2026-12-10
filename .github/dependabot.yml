@@ -1,0 +1,7 @@
+# Actions are pinned by commit SHA (security review D-5); Dependabot proposes the bumps.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

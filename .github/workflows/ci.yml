@@ -8,14 +8,14 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: cargo install cargo-audit --locked
       - run: cargo audit --deny warnings --ignore RUSTSEC-2026-0543 --ignore RUSTSEC-2024-0436
   rust:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: pgvector/pgvector:pg17@sha256:ac08538c6f8b9904c33c8224c5e5706dbe760aca29db1d096972b4052c22a75d
         env:
           POSTGRES_USER: aether
           POSTGRES_PASSWORD: aether
@@ -26,7 +26,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
       # Same image under the C locale: the fold tests must hold under both.
       postgres-c:
-        image: pgvector/pgvector:pg17
+        image: pgvector/pgvector:pg17@sha256:ac08538c6f8b9904c33c8224c5e5706dbe760aca29db1d096972b4052c22a75d
         env:
           POSTGRES_USER: aether
           POSTGRES_PASSWORD: aether
@@ -53,7 +53,7 @@ jobs:
           df -h /
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       # The input-snapshot tests need FICLONE, which the runner's ext4 lacks; they fail loudly
       # without it (docs/m4-input-snapshots.md). Give them a real reflink filesystem (loop XFS,
@@ -73,7 +73,7 @@ jobs:
           findmnt /mnt/aether-reflink
           echo "AETHER_TEST_REFLINK_DIR=/mnt/aether-reflink" >> "$GITHUB_ENV"
       # Pinned toolchains (audit E-4): a new release never changes a green build by itself.
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-12-10
         with:
           toolchain: 1.100.0
           components: rustfmt, clippy
@@ -87,7 +87,7 @@ jobs:
           sudo install -d -o root -g root -m 755 /opt/aether
           sudo sh scripts/acquire-ort.sh /opt/aether/ort
           python3 scripts/test-ort-packaging.py
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - name: Per-profile keys grep gate (M-PROF, D-240)
         run: tools/check-profile-keys.sh
@@ -133,7 +133,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: pgvector/pgvector:pg17@sha256:ac08538c6f8b9904c33c8224c5e5706dbe760aca29db1d096972b4052c22a75d
         env:
           POSTGRES_USER: aether
           POSTGRES_PASSWORD: aether
@@ -147,14 +147,14 @@ jobs:
       SQLX_OFFLINE: "true"
       AETHER_NET_DENY_REAL: "1"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # aether-web builds on stable and nightly (see crates/aether-web/README.md); nightly keeps parity with dev.
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-12-10
         with:
           toolchain: nightly-2026-12-01
           targets: wasm32-unknown-unknown
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # aether-server links aether-ml (via aether-ident), which needs the pinned dynamic libsoxr.
       - name: Build pinned patched dynamic libsoxr (private prefix)
         run: |
