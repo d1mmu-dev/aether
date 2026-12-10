@@ -54,7 +54,15 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: |
+          sudo apt-get update
+          # Runner image 20261207 has no Ubuntu archive configured (only Microsoft's): add it.
+          if ! apt-cache show ffmpeg >/dev/null 2>&1; then
+            . /etc/os-release
+            echo "deb http://archive.ubuntu.com/ubuntu $VERSION_CODENAME main universe" | sudo tee /etc/apt/sources.list.d/ubuntu-archive.list
+            sudo apt-get update
+          fi
+          sudo apt-get install -y ffmpeg
       # The input-snapshot tests need FICLONE, which the runner's ext4 lacks; they fail loudly
       # without it (docs/m4-input-snapshots.md). Give them a real reflink filesystem (loop XFS,
       # reflink=1) owned by the runner user instead of skipping them, and prove a clone works.
