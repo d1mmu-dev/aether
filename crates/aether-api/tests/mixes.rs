@@ -30,14 +30,8 @@ struct Env {
     tracks: Vec<Uuid>,
 }
 
-fn token_for(state: &aether_api::AppState, user: &User, profile: ProfileId) -> String {
-    state.jwt.issue_access(
-        user.account(),
-        profile,
-        &user.username,
-        &user.role,
-        user.token_version,
-    )
+async fn token_for(state: &aether_api::AppState, user: &User, profile: ProfileId) -> String {
+    common::session_token(state, user, profile).await
 }
 
 /// Ten artists with one 2005 album of four songs each (40 songs), and ana's plays: songs 0..5 heard 6, 5, .., 1
@@ -58,7 +52,7 @@ async fn env(pool: PgPool) -> Env {
     .await
     .unwrap()
     .unwrap();
-    let kid = token_for(&state, &ana_user, kid_profile.id);
+    let kid = token_for(&state, &ana_user, kid_profile.id).await;
     let mut tracks = Vec::new();
     for a in 0..10 {
         let artist = format!("Artist {a}");

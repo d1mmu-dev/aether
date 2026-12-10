@@ -250,10 +250,11 @@ pub async fn run(
         remote::check_api_key(key).map_err(|e| anyhow::anyhow!("AETHER_ML_API_KEY: {e}"))?;
     }
     let addr = SocketAddr::new(config.bind_addr.ip(), port);
+    // Without a key only this machine may call it (security review D-2).
     if api_key.is_none() && !addr.ip().is_loopback() {
-        tracing::warn!(
-            %addr,
-            "AETHER_ML_API_KEY is unset: anyone who can reach this port can use the GPU"
+        anyhow::bail!(
+            "AETHER_ML_API_KEY is required when the ML server listens on {addr}: set one \
+             (e.g. openssl rand -hex 32) or bind to loopback with AETHER_BIND_HOST=127.0.0.1"
         );
     }
     let listener = tokio::net::TcpListener::bind(addr)
@@ -267,8 +268,6 @@ pub async fn run(
         "aether ML server listening"
     );
     let app = router(MlServer::new(Arc::new(session), info, concurrent).with_api_key(api_key));
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown)
-        .await?;
+    crate::serve::serve(listener, app, shutdown).await?;
     Ok(())
 }

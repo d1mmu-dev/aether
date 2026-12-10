@@ -188,7 +188,7 @@ async fn choice(
     match releases::set_choice(
         &state.pool,
         &state.releases,
-        user.profile,
+        viewer(&user),
         &version,
         &key,
         enabled,

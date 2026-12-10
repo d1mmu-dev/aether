@@ -604,13 +604,7 @@ async fn library_global_reads_allow_nonmain_profiles_without_personal_data_or_fe
         .await
         .unwrap()
         .unwrap();
-        tokens.push(state.jwt.issue_access(
-            user.account(),
-            p.id,
-            &user.username,
-            &user.role,
-            user.token_version,
-        ));
+        tokens.push(common::session_token(&state, user, p.id).await);
     }
     let srv = TestServer::new(aether_api::router(state)).unwrap();
     for path in [

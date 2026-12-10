@@ -1133,7 +1133,6 @@ fn map3d(s: &Scene) -> DomNode {
         .child(canvas)
         .child(input);
     if get_driver().is_browser() {
-        vertigo::js! { window.eval(SCENE_JS) };
         let playing = s.ctx.player.now_playing().map(|(id, _)| id);
         let state = Computed::from(bind!(s, playing, |c| (
             s.lit.get(c),
@@ -1192,8 +1191,6 @@ fn map3d(s: &Scene) -> DomNode {
         </div>
     }
 }
-
-const SCENE_JS: &str = include_str!("vibe3d.js");
 
 // ---- toolbar (search) -----------------------------------------------------------------------------------------
 

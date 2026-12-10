@@ -150,7 +150,7 @@ pub async fn authenticate(
         return Ok(None);
     };
     match claims.kind() {
-        None | Some(TokenKind::Refresh) => return Ok(None),
+        None => return Ok(None),
         Some(TokenKind::Stream) if !is_media_path(path) => return Ok(None),
         Some(TokenKind::Access | TokenKind::Stream) => {}
     }
@@ -185,8 +185,9 @@ pub async fn authenticate(
     }))
 }
 
-/// An authenticated admin ([`AuthUser::is_admin`]: role admin on the main profile). A missing
-/// or bad token is 401 (from `AuthUser`), anyone else is 403.
+/// An authenticated admin ([`AuthUser::is_admin`]: role admin on the main profile) in a signed-in
+/// session. A missing or bad token is 401 (from `AuthUser`), anyone else is 403: an app token
+/// lives in a third-party app, so a leaked one must not delete files or change server settings.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdminUser(pub AuthUser);
 
@@ -198,6 +199,7 @@ impl FromRequestParts<AppState> for AdminUser {
         if !user.is_admin() {
             return Err(ApiError::Forbidden("Admin access required"));
         }
+        user.require_session()?;
         Ok(Self(user))
     }
 }
@@ -240,7 +242,7 @@ impl TrustedProxies {
         Self(nets.into())
     }
 
-    fn trusts(&self, ip: IpAddr) -> bool {
+    pub fn trusts(&self, ip: IpAddr) -> bool {
         self.0.iter().any(|net| net.contains(&ip))
     }
 

@@ -265,6 +265,16 @@ pub async fn download_with_limits(
         .as_deref()
         .and_then(|s| s.parse().ok());
 
+    // Make room first, so the cache stays under its cap while this body is written, not only
+    // after (security review C-N2). Downloads running at once can still overlap.
+    let room = expected_bytes
+        .unwrap_or(limits.max_bytes)
+        .min(limits.max_bytes) as f64
+        / 1024.0
+        / 1024.0;
+    if let Err(error) = trim_to(ctx, (MAX_CACHE_MB - room).max(0.0)).await {
+        tracing::warn!(%error, "could not make room in the podcast cache");
+    }
     let temp = TempFile::new(attempt_temp_path(&ctx.data_dir, episode));
     let written = tokio::time::timeout(
         limits.whole,

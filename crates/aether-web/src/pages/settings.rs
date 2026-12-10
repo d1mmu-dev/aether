@@ -44,8 +44,8 @@ pub fn validate(current: &str, new: &str, confirm: &str) -> Result<ChangePasswor
     if current.is_empty() {
         return Err(Msg::EnterCurrentPassword);
     }
-    if new.chars().count() < 6 {
-        return Err(Msg::NewPasswordTooShort);
+    if !aether_api_types::auth::password_length_ok(new) {
+        return Err(Msg::NewPasswordLength);
     }
     if new != confirm {
         return Err(Msg::PasswordsDoNotMatch);
@@ -550,18 +550,18 @@ mod tests {
         );
         assert_eq!(
             validate("old", "short", "short").unwrap_err(),
-            Msg::NewPasswordTooShort
+            Msg::NewPasswordLength
         );
         assert_eq!(
-            validate("old", "secret1", "secret2").unwrap_err(),
+            validate("old", "secret12", "secret13").unwrap_err(),
             Msg::PasswordsDoNotMatch
         );
-        // Six characters counted as characters, not bytes.
-        let body = validate("old", "żółćźę", "żółćźę").unwrap();
-        assert_eq!(body.new_password, "żółćźę");
+        // Eight characters counted as characters, not bytes.
+        let body = validate("old", "żółćźęąś", "żółćźęąś").unwrap();
+        assert_eq!(body.new_password, "żółćźęąś");
         assert_eq!(
-            Msg::NewPasswordTooShort.text(Locale::Pl),
-            "Nowe hasło musi mieć co najmniej 6 znaków"
+            Msg::NewPasswordLength.text(Locale::Pl),
+            "Nowe hasło musi mieć od 8 do 256 znaków"
         );
     }
 

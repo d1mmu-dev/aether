@@ -827,13 +827,7 @@ fixture_test!(
             .await
             .unwrap()
             .unwrap();
-        let jwt = state.jwt.issue_access(
-            admin_user.account(),
-            admin_user.main_profile(),
-            &admin_user.username,
-            &admin_user.role,
-            admin_user.token_version,
-        );
+        let jwt = common::session_token(&state, &admin_user, admin_user.main_profile()).await;
         let api = TestServer::new(aether_api::router(state)).unwrap();
         let track = track_id(1).to_string();
         let res = api

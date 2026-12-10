@@ -9,6 +9,7 @@ pub mod jobs;
 pub mod names;
 pub mod organize;
 pub mod resolve;
+pub mod sandbox;
 pub mod scan;
 pub mod slskd;
 pub mod slskd_config;

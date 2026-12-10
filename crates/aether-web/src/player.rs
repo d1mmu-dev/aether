@@ -122,32 +122,6 @@ pub fn episode_resume(
 /// `audio-controls-context.tsx`: every 15 s while playing, plus on pause and at the end).
 pub const PROGRESS_EVERY: f64 = 15.0;
 
-/// Drives every progress bar on each animation frame while playing (twice a second when paused or
-/// idle, so a phone does not draw frames for nothing; `play` wakes it at once), so the fill moves smoothly (60 fps) like
-/// other web players. Firefox reports `currentTime` only every ~40 ms (Chrome every frame), so the
-/// shown position is interpolated: the last reported position plus the time played since, by the
-/// page clock (`performance.now()`). A new report nudges the clock back into line (a seek or a
-/// drift over 0.3 s jumps), and the bar never steps backwards while playing. Bars carry
-/// `data-progress-fill` (their width is set here, never by the reactive tree); the full player's
-/// seek slider carries `data-progress-range` and is left alone while dragged. Installed once.
-pub const BAR_SCRIPT: &str = "(function(){if(window.__aetherBars)return;window.__aetherBars=1;var drag=null;\
-document.addEventListener('pointerdown',function(e){if(e.target&&e.target.matches&&e.target.matches('[data-progress-range]'))drag=e.target;},true);\
-document.addEventListener('pointerup',function(){drag=null;},true);\
-var el=null,last=-1,base=0,t0=0,shown=0;\
-function pos(a,now){var ct=a.currentTime;var run=!a.paused&&!a.ended&&!a.seeking&&a.readyState>2;\
-if(a!==el||!run){el=a;last=ct;base=ct;t0=now;shown=ct;return ct;}\
-var rate=a.playbackRate||1;var est=base+(now-t0)/1000*rate;\
-if(ct!==last){last=ct;var off=ct-est;if(Math.abs(off)>0.3){base=ct;t0=now;shown=ct;return ct;}base=est+off*0.2;t0=now;est=base;}\
-if(est<shown&&shown-est<0.3)est=shown;shown=est;return est;}\
-function f(){var now=performance.now();var a=document.querySelector('audio');var t=0,d=0;\
-if(a&&isFinite(a.duration)&&a.duration>0){d=a.duration;t=Math.min(d,Math.max(0,pos(a,now)));}\
-var p=d>0?t/d*100:0;var w=p.toFixed(4)+'%';\
-var fs=document.querySelectorAll('[data-progress-fill]');for(var i=0;i<fs.length;i++){if(fs[i].style.width!==w)fs[i].style.width=w;}\
-var rs=document.querySelectorAll('[data-progress-range]');for(var j=0;j<rs.length;j++){var r=rs[j];if(r===drag)continue;var m=String(Math.max(1,d));if(r.max!==m)r.max=m;r.value=String(t);}\
-if(a&&!a.paused&&!a.ended)go();else tm=setTimeout(go,500);}\
-var sched=0,tm=0;function go(){clearTimeout(tm);if(sched)return;sched=1;requestAnimationFrame(function(){sched=0;f();});}\
-document.addEventListener('play',go,true);go();})();";
-
 /// Fisher-Yates with the browser's random source.
 pub(crate) fn shuffled(
     mut queue: Vec<aether_api_types::playback_state::QueueItem>,
@@ -944,7 +918,7 @@ impl Player {
             let me = self.clone();
             *self.0.ticker.borrow_mut() =
                 Some(get_driver().set_interval(POLL_MS, move || me.tick()));
-            crate::media_session::run(BAR_SCRIPT.to_owned());
+            crate::ui::bridge("progressBars", Vec::new());
         }
         if self.0.restored.replace(true) {
             return;
@@ -1041,7 +1015,7 @@ impl Player {
         self.0.queue_ended.set(false);
         self.0.episode_marks.borrow_mut().clear();
         self.0.sleep_deadline.set(None);
-        media_session::run(media_session::metadata_script(None));
+        media_session::set_metadata(None);
         *self.0.audio.borrow_mut() = None;
         *self.0.ticker.borrow_mut() = None;
         let me = self.clone();
@@ -1145,7 +1119,7 @@ impl Player {
             return;
         }
         self.0.media_position_at.set(now);
-        media_session::run(media_session::position_script(duration, position));
+        media_session::set_position(duration, position);
     }
 
     /// Writes the position of the current `<audio>` to storage once it moved by a second.
@@ -1688,13 +1662,14 @@ mod tests {
 
     #[test]
     fn the_bar_script_drives_fills_and_the_slider_every_frame() {
-        assert!(BAR_SCRIPT.contains("requestAnimationFrame("));
+        const BARS: &str = include_str!("bridge.js");
+        assert!(BARS.contains("requestAnimationFrame("));
         // Paused or idle it redraws twice a second, not every frame; `play` wakes it at once.
-        assert!(BAR_SCRIPT.contains("setTimeout(go,500)"), "idle rate");
-        assert!(BAR_SCRIPT.contains("addEventListener('play',go,true)"));
-        assert!(BAR_SCRIPT.contains("[data-progress-fill]"));
-        assert!(BAR_SCRIPT.contains("[data-progress-range]"));
-        assert!(BAR_SCRIPT.contains("window.__aetherBars"), "installed once");
+        assert!(BARS.contains("setTimeout(go,500)"), "idle rate");
+        assert!(BARS.contains("addEventListener('play',go,true)"));
+        assert!(BARS.contains("[data-progress-fill]"));
+        assert!(BARS.contains("[data-progress-range]"));
+        assert!(BARS.contains("window.__aetherBars"), "installed once");
     }
 
     fn poll_once<F: Future>(fut: &mut std::pin::Pin<Box<F>>) -> std::task::Poll<F::Output> {

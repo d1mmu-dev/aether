@@ -291,20 +291,8 @@ fn focus_after_move(scope: &str, len: usize, current: usize, to: usize, kind: &s
 
 /// Focuses the first existing element among `ids` once the change is drawn (nothing in SSR or tests).
 fn focus_first(ids: &[String]) {
-    let lookups: Vec<String> = ids
-        .iter()
-        .map(|id| format!("document.getElementById({})", js_string(id)))
-        .collect();
-    crate::ui::eval_after_paint(format!("({})?.focus()", lookups.join(" || ")));
-}
-
-/// A JavaScript string literal for an element id we built ourselves (letters, digits and dashes).
-fn js_string(id: &str) -> String {
-    let safe: String = id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .collect();
-    format!("\"{safe}\"")
+    let ids = ids.iter().map(|id| crate::ui::js(id.as_str())).collect();
+    crate::ui::bridge_after_paint("focusFirst", vec![vertigo::JsJson::List(ids)]);
 }
 
 /// The clear-queue confirmation (upstream `ConfirmDialog`), drawn at the shell's top level so no transformed
@@ -429,11 +417,5 @@ mod tests {
             "highlight and aria-current are enough; no extra now-playing caption"
         );
         drop(node);
-    }
-
-    #[test]
-    fn focus_ids_cannot_break_out_of_the_script() {
-        assert_eq!(js_string("desk-up-3"), "\"desk-up-3\"");
-        assert_eq!(js_string("a\");alert(1);//"), "\"aalert1\"");
     }
 }

@@ -348,6 +348,40 @@ async fn aborts_a_download_of_unknown_length_at_the_size_cap(pool: PgPool) {
     assert_nothing_kept(&c, &data_dir, episode).await;
 }
 
+/// Security review C-N2: room is made before a body is written, so a full cache does not grow
+/// past its cap while downloads run (here the download then fails; the old episode is gone).
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_full_cache_makes_room_before_a_download(pool: PgPool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (url, _host) =
+        endless_host(4096, std::time::Duration::from_millis(1), Framing::Chunked).await;
+    let episode = show_and_episode(&pool, &format!("{url}/e.mp3")).await;
+    let data_dir = tmp.path().join("data");
+    let c = ctx(&pool, &data_dir, &url);
+    let (old, _) = two_episodes(&pool).await;
+    let ana = user(&pool, "ana").await;
+    podcasts::upsert_download(
+        &pool,
+        ProfileId::new(ana),
+        old,
+        &format!("podcast-audio/{old}.audio"),
+        cache::MAX_CACHE_MB,
+    )
+    .await
+    .unwrap();
+    let limits = DownloadLimits {
+        max_bytes: 64 * 1024,
+        ..DownloadLimits::default()
+    };
+    let _ = cache::download_with_limits(&c, episode, ProfileId::new(ana), limits).await;
+    assert!(
+        podcasts::download_record(&pool, old)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn aborts_a_download_that_trickles_past_its_deadline(pool: PgPool) {
     let tmp = tempfile::tempdir().unwrap();

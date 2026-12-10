@@ -79,6 +79,20 @@ const ASSETS: &[Asset] = &[
         cache: REVALIDATE,
         body: include_bytes!("../assets/pwa/sw.js"),
     },
+    // aether-web's page scripts in one file, so pages call them instead of `eval` (CSP without
+    // 'unsafe-eval'). Revalidated like the worker: a release replaces them at once.
+    Asset {
+        path: "/aether.js",
+        content_type: "application/javascript; charset=utf-8",
+        cache: REVALIDATE,
+        body: concat!(
+            include_str!("../../aether-web/src/bridge.js"),
+            include_str!("../../aether-web/src/pages/tint.js"),
+            include_str!("../../aether-web/src/pages/progress.js"),
+            include_str!("../../aether-web/src/pages/vibe/vibe3d.js"),
+        )
+        .as_bytes(),
+    },
     Asset {
         path: "/offline.html",
         content_type: "text/html; charset=utf-8",
@@ -212,6 +226,23 @@ mod tests {
         assert_eq!(cache, REVALIDATE);
         let sw = String::from_utf8(body).unwrap();
         assert!(sw.contains(r"\/api\/library\/cover-art") && sw.contains("'/offline.html'"));
+        let (status, kind, cache, body) = get_path("/aether.js").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(kind.starts_with("application/javascript"));
+        assert_eq!(cache, REVALIDATE);
+        let page = String::from_utf8(body).unwrap();
+        for global in [
+            "window.aether =",
+            "window.aetherTint",
+            "window.aetherOpenProgress",
+            "window.aetherVibe3d",
+        ] {
+            assert!(page.contains(global), "{global}");
+        }
+        assert!(
+            !page.contains("eval("),
+            "the bridge never runs strings as code"
+        );
         let (status, kind, _, body) = get_path("/offline.html").await;
         assert_eq!(status, StatusCode::OK);
         assert!(kind.starts_with("text/html"));

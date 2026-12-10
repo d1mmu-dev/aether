@@ -728,9 +728,26 @@ mod remote_proxy {
         env_with(pool, rec, true).await
     }
 
+    /// The proxy serves only stored show/episode images (security review C-N1): a show with
+    /// this image makes `url` one.
+    async fn known(pool: &PgPool, url: &str) {
+        sqlx::query(
+            "INSERT INTO podcasts (id, feed_url, title, image_url) \
+             VALUES (gen_random_uuid(), gen_random_uuid()::text, 'Show', $1)",
+        )
+        .bind(url)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
     async fn env_with(pool: PgPool, rec: Recording, allow_private_images: bool) -> Env {
         let guard = PROXY_TEST_LOCK.lock().await;
+        let paths: Vec<String> = rec.0.iter().map(|e| e.url.clone()).collect();
         let replay = Replay::start(rec).await;
+        for path in paths {
+            known(&pool, &format!("{}{path}", replay.url())).await;
+        }
         let mut cfg = NetConfig::for_tests(Bases::all(&replay.url()));
         cfg.allow_private_images = allow_private_images;
         let net = Net::new(cfg, pool.clone(), IdentifySwitch::new(false, true));
@@ -793,8 +810,25 @@ mod remote_proxy {
         assert_eq!(response.as_bytes().as_ref(), bytes.as_slice());
     }
 
+    /// Security review C-N1: a URL the server never handed out is not fetched.
+    #[sqlx::test(migrator = "aether_db::MIGRATOR")]
+    async fn an_unknown_url_is_not_fetched(pool: PgPool) {
+        let e = env(pool, Recording(vec![])).await;
+        let res = e
+            .server
+            .get(&format!(
+                "/api/library/cover-art?url={}",
+                e.url("/other.jpg")
+            ))
+            .authorization_bearer(&e.token)
+            .await;
+        res.assert_status(StatusCode::NOT_FOUND);
+        assert!(e.replay.asked().is_empty());
+    }
+
     #[sqlx::test(migrator = "aether_db::MIGRATOR")]
     async fn task15_bad_address_is_400_green(pool: PgPool) {
+        known(&pool, "http://127.0.0.1:1/a").await;
         let e = env_with(pool, Recording(vec![]), false).await;
         for url in [
             "/api/library/cover-art/not-a-uuid",
@@ -822,11 +856,12 @@ mod remote_proxy {
         cfg.allow_private_images = true;
         let net = Net::new(cfg, pool.clone(), IdentifySwitch::new(true, false));
         let data = tempfile::tempdir().unwrap();
-        let state = super::common::state(pool)
+        let state = super::common::state(pool.clone())
             .with_net(Arc::new(net))
             .with_data_dir(data.path().to_path_buf());
         let (_, token) = super::common::user_with_token(&state, "ana").await;
         let server = axum_test::TestServer::new(aether_api::router(state)).unwrap();
+        known(&pool, &format!("{}/off.jpg", replay.url())).await;
         let res = server
             .get(&format!(
                 "/api/library/cover-art?url={}/off.jpg",
@@ -998,6 +1033,7 @@ mod remote_proxy {
 
     #[sqlx::test(migrator = "aether_db::MIGRATOR")]
     async fn url_proxy_private_address_is_400(pool: PgPool) {
+        known(&pool, "http://127.0.0.1:1/x.jpg").await;
         let e = env_with(pool, Recording(vec![]), false).await;
         let res = e
             .server
@@ -1010,11 +1046,12 @@ mod remote_proxy {
 
     #[sqlx::test(migrator = "aether_db::MIGRATOR")]
     async fn url_proxy_host_down_is_502(pool: PgPool) {
-        let e = env(pool, Recording(vec![])).await;
         // Keep the port bound but not listening so no other server can reuse it.
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let dead = format!("http://{}/x.jpg", socket.local_addr().unwrap());
+        known(&pool, &dead).await;
+        let e = env(pool, Recording(vec![])).await;
         let res = e
             .server
             .get(&format!("/api/library/cover-art?url={dead}"))
@@ -1084,6 +1121,9 @@ mod remote_proxy {
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
+        for id in ["warm", "one", "two", "cold"] {
+            known(&pool, &format!("{base}/{id}")).await;
+        }
         let origin_task = tokio::spawn(async move { axum::serve(listener, origin).await.unwrap() });
 
         let mut cfg = NetConfig::for_tests(Bases::all(&base));

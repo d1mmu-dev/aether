@@ -112,6 +112,18 @@ async fn refresh_routes_require_authentication(pool: PgPool) {
 
 // ---- Task 9: manual refresh of a followed show, refresh-all, the refresh fence ----
 
+/// Security review B-5: a show the caller does not follow is not refreshed (no feed fetch).
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn manual_refresh_of_an_unfollowed_show_is_not_found(pool: PgPool) {
+    let env = env(pool.clone()).await;
+    let feed = env.host.url("/feed.xml");
+    let show = store(&pool, &feed, "Old Title", None).await;
+    let res = env.get(&format!("/api/podcasts/{show}/refresh")).await;
+    res.assert_status(StatusCode::NOT_FOUND);
+    let show = podcasts::show_by_id(&pool, show).await.unwrap().unwrap();
+    assert_eq!(show.title, "Old Title");
+}
+
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn manual_refresh_succeeds_green(pool: PgPool) {
     let env = env(pool.clone()).await;
@@ -1055,13 +1067,7 @@ async fn followed_list_is_newest_follow_first_with_five_newest_episodes_and_prog
         })
     );
     // Another user follows nothing.
-    let other_token = env.state.jwt.issue_access(
-        other.account(),
-        other.main_profile(),
-        &other.username,
-        &other.role,
-        other.token_version,
-    );
+    let other_token = common::session_token(&env.state, &other, other.main_profile()).await;
     let theirs = env
         .server
         .get("/api/podcasts")

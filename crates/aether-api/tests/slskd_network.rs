@@ -187,14 +187,8 @@ async fn command(env: &Env, token: &str, which: &str, body: Value) -> axum_test:
 }
 
 /// A token for a new `kind` profile of the admin.
-fn sibling(env: &Env, profile: aether_core::profile::ProfileId) -> String {
-    env.state.jwt.issue_access(
-        env.user.account(),
-        profile,
-        &env.user.username,
-        &env.user.role,
-        env.user.token_version,
-    )
+async fn sibling(env: &Env, profile: aether_core::profile::ProfileId) -> String {
+    common::session_token(&env.state, &env.user, profile).await
 }
 
 async fn sibling_token(env: &Env, kind: ProfileKind) -> String {
@@ -210,7 +204,7 @@ async fn sibling_token(env: &Env, kind: ProfileKind) -> String {
     .await
     .unwrap()
     .unwrap();
-    sibling(env, profile.id)
+    sibling(env, profile.id).await
 }
 
 async fn settings_rows(pool: &PgPool) -> Vec<(String, Option<Value>, Option<Vec<u8>>)> {

@@ -155,6 +155,7 @@ pub async fn disable(conn: &mut PgConnection, user: Uuid) -> sqlx::Result<bool> 
 /// An admin's reset for a person who cannot sign in with it: 2FA off whatever its state, and every
 /// session of the account ended. False when there is no such account.
 pub async fn reset(pool: &PgPool, user: Uuid) -> sqlx::Result<bool> {
+    let mut tx = pool.begin().await?;
     let done = sqlx::query(
         "UPDATE users SET two_factor_secret = NULL, two_factor_recovery = NULL,
                 two_factor_pending = NULL, two_factor_pending_at = NULL, two_factor_last_step = 0,
@@ -162,7 +163,10 @@ pub async fn reset(pool: &PgPool, user: Uuid) -> sqlx::Result<bool> {
          WHERE id = $1",
     )
     .bind(user)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    crate::api_keys::delete_all_for_account(&mut tx, aether_core::profile::AccountId::new(user))
+        .await?;
+    tx.commit().await?;
     Ok(done.rows_affected() == 1)
 }

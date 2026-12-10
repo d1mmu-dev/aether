@@ -48,13 +48,7 @@ async fn env(pool: PgPool) -> Env {
     .unwrap()
     .unwrap()
     .id;
-    let kid = state.jwt.issue_access(
-        ana_user.account(),
-        kid_profile,
-        &ana_user.username,
-        &ana_user.role,
-        ana_user.token_version,
-    );
+    let kid = common::session_token(&state, &ana_user, kid_profile).await;
     Env {
         server: TestServer::new(aether_api::router(state)).unwrap(),
         pool,

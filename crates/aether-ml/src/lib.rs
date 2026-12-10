@@ -16,12 +16,10 @@ pub mod text_tokenizer;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::ffi::CString;
 use std::fmt;
-use std::fs::File;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::io::FromRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -339,61 +337,42 @@ pub fn verify_artifact(
     validate_basename(&descriptor.id, descriptor.basename)?;
 
     let target_path = model_dir.join(descriptor.basename);
-    let c_path = CString::new(target_path.as_os_str().as_bytes()).map_err(|_| {
-        ArtifactError::UnsafeBasename {
+    if target_path.as_os_str().as_bytes().contains(&0) {
+        return Err(ArtifactError::UnsafeBasename {
             id: descriptor.id.clone(),
             basename: descriptor.basename.to_string(),
-        }
-    })?;
-
-    let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOFOLLOW;
-    let fd = unsafe { libc::open(c_path.as_ptr(), flags) };
-
-    if fd < 0 {
-        let err = std::io::Error::last_os_error();
-        return match err.raw_os_error() {
-            Some(libc::ENOENT) => Err(ArtifactError::Missing {
-                id: descriptor.id.clone(),
-            }),
-            Some(libc::ELOOP) => Err(ArtifactError::SymlinkRefused {
-                id: descriptor.id.clone(),
-            }),
-            Some(libc::EACCES) | Some(libc::EPERM) => Err(ArtifactError::PermissionDenied {
-                id: descriptor.id.clone(),
-            }),
-            Some(code) => Err(ArtifactError::Io {
-                id: descriptor.id.clone(),
-                errno: code,
-            }),
-            None => Err(ArtifactError::Io {
-                id: descriptor.id.clone(),
-                errno: 0,
-            }),
-        };
-    }
-
-    // Inspect file handle
-    let mut stat_buf: libc::stat = unsafe { std::mem::zeroed() };
-    let stat_res = unsafe { libc::fstat(fd, &mut stat_buf) };
-    if stat_res != 0 {
-        unsafe { libc::close(fd) };
-        let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-        return Err(ArtifactError::Io {
-            id: descriptor.id.clone(),
-            errno: err,
         });
     }
 
-    let file_type = stat_buf.st_mode & libc::S_IFMT;
-    if file_type != libc::S_IFREG {
-        unsafe { libc::close(fd) };
+    // std adds O_CLOEXEC; the File owns the descriptor from the start, so no path can leak it.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(&target_path)
+        .map_err(|err| match err.raw_os_error() {
+            Some(libc::ENOENT) => ArtifactError::Missing {
+                id: descriptor.id.clone(),
+            },
+            Some(libc::ELOOP) => ArtifactError::SymlinkRefused {
+                id: descriptor.id.clone(),
+            },
+            Some(libc::EACCES) | Some(libc::EPERM) => ArtifactError::PermissionDenied {
+                id: descriptor.id.clone(),
+            },
+            code => ArtifactError::Io {
+                id: descriptor.id.clone(),
+                errno: code.unwrap_or(0),
+            },
+        })?;
+    let metadata = file.metadata().map_err(|e| ArtifactError::Io {
+        id: descriptor.id.clone(),
+        errno: e.raw_os_error().unwrap_or(0),
+    })?;
+    if !metadata.file_type().is_file() {
         return Err(ArtifactError::NotRegular {
             id: descriptor.id.clone(),
         });
     }
-
-    // Wrap fd in File so it is closed automatically on drop
-    let file = unsafe { File::from_raw_fd(fd) };
 
     let mut buffer = Vec::new();
     let mut reader = file.take(descriptor.max_bytes.saturating_add(1));

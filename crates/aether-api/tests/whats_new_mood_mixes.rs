@@ -370,10 +370,20 @@ async fn state_null_without_mix(pool: PgPool) {
             .await
             .unwrap();
     let kid = Listener {
-        token: e
-            .state
-            .jwt
-            .issue_access(b.account, kid, &username, &role, token_version),
+        token: aether_api::sessions::start(
+            &e.state,
+            &aether_api::sessions::Owner {
+                account: b.account,
+                profile: kid,
+                username: &username,
+                role: &role,
+                token_version,
+            },
+            &axum::http::HeaderMap::new(),
+        )
+        .await
+        .unwrap()
+        .access,
         profile: kid,
         account: b.account,
         track_ids: vec![],

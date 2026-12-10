@@ -1,4 +1,3 @@
-use std::future::IntoFuture;
 use std::time::Duration;
 
 use aether_api::AppState;
@@ -10,8 +9,20 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
+fn main() -> anyhow::Result<()> {
+    // `aether sandbox-exec`: confine, then run ffmpeg (TM-002). Before any thread starts.
+    let mut args = std::env::args_os().skip(1);
+    if args
+        .next()
+        .is_some_and(|a| a == aether_library::sandbox::SUBCOMMAND)
+    {
+        std::process::exit(aether_library::sandbox::exec_main(args));
+    }
+    hub()
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn hub() -> anyhow::Result<()> {
     // `aether ml`: only the remote machine-learning server (D-395); it needs no database.
     let ml_mode = std::env::args().nth(1).as_deref() == Some("ml");
     let config = if ml_mode {
@@ -34,6 +45,18 @@ async fn main() -> anyhow::Result<()> {
         .init();
     if ml_mode {
         return aether_server::ml_server::run(&config, shutdown_signal()).await;
+    }
+    // ffmpeg runs confined to its own files (security review TM-002).
+    match std::env::current_exe() {
+        Ok(exe) => {
+            let status = aether_library::sandbox::enable(exe);
+            if status == "FullyEnforced" {
+                info!(%status, "ffmpeg sandbox");
+            } else {
+                warn!(%status, "ffmpeg sandbox is not fully enforced on this kernel");
+            }
+        }
+        Err(error) => warn!(%error, "ffmpeg sandbox off: cannot find the aether binary"),
     }
 
     // Before anything starts: a bad expression must fail startup, not the first fire.
@@ -448,16 +471,11 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("binding {}", config.bind_addr))?;
     info!(addr = %config.bind_addr, "aether listening");
     let signalled = shutdown.clone();
-    let server = axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(async move {
+    let server = aether_server::serve::serve(listener, app, async move {
         shutdown_signal().await;
         // Ends SSE streams and anything else holding a connection open.
         signalled.cancel();
-    })
-    .into_future();
+    });
     tokio::pin!(server);
     let served =
         aether_server::web_ssr::serve(&mut server, web_ssr.as_mut(), &shutdown, SHUTDOWN_GRACE)

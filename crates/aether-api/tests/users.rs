@@ -21,9 +21,10 @@ async fn change_password_requires_current(pool: PgPool) {
     let short = server
         .post("/api/auth/change-password")
         .authorization_bearer(&token)
-        .json(&json!({ "currentPassword": "password1", "newPassword": "abc" }))
+        .json(&json!({ "currentPassword": "password1", "newPassword": "seven77" }))
         .await;
     short.assert_status(StatusCode::BAD_REQUEST);
+    short.assert_json(&json!({ "error": "New password must be 8 to 256 characters" }));
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
@@ -135,7 +136,7 @@ async fn admin_creates_and_lists_users(pool: PgPool) {
     let created = server
         .post("/api/auth/create-user")
         .authorization_bearer(&admin)
-        .json(&json!({ "username": "ben", "password": "secret1", "role": "user" }))
+        .json(&json!({ "username": "ben", "password": "secret12", "role": "user" }))
         .await;
     created.assert_status_ok();
     let created: Value = created.json();
@@ -147,13 +148,13 @@ async fn admin_creates_and_lists_users(pool: PgPool) {
     server
         .post("/api/auth/create-user")
         .authorization_bearer(&admin)
-        .json(&json!({ "username": "BEN", "password": "secret1" }))
+        .json(&json!({ "username": "BEN", "password": "secret12" }))
         .await
         .assert_status(StatusCode::BAD_REQUEST);
     server
         .post("/api/auth/create-user")
         .authorization_bearer(&admin)
-        .json(&json!({ "username": "cy", "password": "secret1", "role": "root" }))
+        .json(&json!({ "username": "cy", "password": "secret12", "role": "root" }))
         .await
         .assert_status(StatusCode::BAD_REQUEST);
 
@@ -175,7 +176,7 @@ async fn admin_creates_and_lists_users(pool: PgPool) {
     // The created user can sign in and skips onboarding.
     let login: Value = server
         .post("/api/auth/login")
-        .json(&json!({ "username": "ben", "password": "secret1" }))
+        .json(&json!({ "username": "ben", "password": "secret12" }))
         .await
         .json();
     assert_eq!(login["user"]["onboardingComplete"], true);
@@ -198,7 +199,7 @@ async fn non_admin_gets_403(pool: PgPool) {
     server
         .post("/api/auth/create-user")
         .authorization_bearer(&plain)
-        .json(&json!({ "username": "cy", "password": "secret1" }))
+        .json(&json!({ "username": "cy", "password": "secret12" }))
         .await
         .assert_status(StatusCode::FORBIDDEN);
     server
@@ -292,14 +293,14 @@ async fn registration_toggle_opens_signup(pool: PgPool) {
     let server = common::server(pool);
     let first: Value = server
         .post("/api/onboarding/register")
-        .json(&json!({ "username": "ana", "password": "secret1" }))
+        .json(&json!({ "username": "ana", "password": "secret12" }))
         .await
         .json();
     let admin = first["token"].as_str().unwrap();
 
     server
         .post("/api/onboarding/register")
-        .json(&json!({ "username": "ben", "password": "secret1" }))
+        .json(&json!({ "username": "ben", "password": "secret12" }))
         .await
         .assert_status(StatusCode::FORBIDDEN);
 
@@ -320,7 +321,7 @@ async fn registration_toggle_opens_signup(pool: PgPool) {
 
     server
         .post("/api/onboarding/register")
-        .json(&json!({ "username": "ben", "password": "secret1" }))
+        .json(&json!({ "username": "ben", "password": "secret12" }))
         .await
         .assert_status_ok();
 }
@@ -337,19 +338,19 @@ async fn create_user_caps_username_at_50_characters(pool: PgPool) {
     server
         .post("/api/auth/create-user")
         .authorization_bearer(&admin)
-        .json(&json!({ "username": fifty, "password": "secret1" }))
+        .json(&json!({ "username": fifty, "password": "secret12" }))
         .await
         .assert_status_ok();
     server
         .post("/api/auth/login")
-        .json(&json!({ "username": fifty, "password": "secret1" }))
+        .json(&json!({ "username": fifty, "password": "secret12" }))
         .await
         .assert_status_ok();
 
     let res = server
         .post("/api/auth/create-user")
         .authorization_bearer(&admin)
-        .json(&json!({ "username": "é".repeat(51), "password": "secret1" }))
+        .json(&json!({ "username": "é".repeat(51), "password": "secret12" }))
         .await;
     res.assert_status(StatusCode::BAD_REQUEST);
     res.assert_json(&json!({ "error": "Username must be at most 50 characters" }));
@@ -358,7 +359,7 @@ async fn create_user_caps_username_at_50_characters(pool: PgPool) {
     server
         .post("/api/auth/create-user")
         .authorization_bearer(&admin)
-        .json(&json!({ "username": format!("  {}  ", "x".repeat(50)), "password": "secret1" }))
+        .json(&json!({ "username": format!("  {}  ", "x".repeat(50)), "password": "secret12" }))
         .await
         .assert_status_ok();
 }

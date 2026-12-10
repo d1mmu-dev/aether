@@ -37,15 +37,31 @@ async fn add_profile(state: &AppState, user: &User, name: &str, kind: ProfileKin
     .unwrap()
 }
 
-/// A correctly signed token for any profile id, with no sign-in session behind it.
-fn signed(state: &AppState, user: &User, profile: ProfileId) -> String {
-    state.jwt.issue_access(
-        user.account(),
-        profile,
-        &user.username,
-        &user.role,
-        user.token_version,
+/// A correctly signed token for any profile id, naming a sign-in session that does not exist.
+fn signed(user: &User, profile: ProfileId) -> String {
+    sign(json!({
+        "userId": user.id,
+        "profileId": profile,
+        "username": user.username,
+        "role": user.role,
+        "tokenVersion": user.token_version,
+        "sid": Uuid::now_v7(),
+    }))
+}
+
+/// `claims` plus `iat`/`exp`, signed with the server's secret and algorithm.
+fn sign(mut claims: Value) -> String {
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    claims["iat"] = json!(now);
+    claims["exp"] = json!(now + 3600);
+    // The shape is checked against `Claims`.
+    let _: Claims = serde_json::from_value(claims.clone()).unwrap();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(common::SECRET.as_bytes()),
     )
+    .unwrap()
 }
 
 async fn access(state: &AppState, user: &User, profile: ProfileId) -> String {
@@ -63,25 +79,15 @@ fn claims(token: &str) -> Value {
     .unwrap()
 }
 
-/// A token signed the way every token was before M-PROF: upstream's claims, no `profileId`.
-fn legacy_token(user: &User) -> String {
-    let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    let claims = json!({
+/// Upstream's claims without `profileId`, as every token before M-PROF, in sign-in session `sid`.
+fn legacy_token(user: &User, sid: &Value) -> String {
+    sign(json!({
         "userId": user.id,
         "username": user.username,
         "role": user.role,
         "tokenVersion": user.token_version,
-        "iat": now,
-        "exp": now + 3600,
-    });
-    // Same secret and algorithm as the server; the shape is checked against `Claims`.
-    let _: Claims = serde_json::from_value(claims.clone()).unwrap();
-    jsonwebtoken::encode(
-        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
-        &claims,
-        &jsonwebtoken::EncodingKey::from_secret(common::SECRET.as_bytes()),
-    )
-    .unwrap()
+        "sid": sid,
+    }))
 }
 
 async fn me(server: &TestServer, token: &str) -> axum_test::TestResponse {
@@ -91,8 +97,8 @@ async fn me(server: &TestServer, token: &str) -> axum_test::TestResponse {
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn legacy_token_without_profile_acts_as_main(pool: PgPool) {
     let state = common::state(pool);
-    let (admin, _) = common::user_with_token(&state, "ana").await;
-    let token = legacy_token(&admin);
+    let (admin, session) = common::user_with_token(&state, "ana").await;
+    let token = legacy_token(&admin, &claims(&session)["sid"]);
     let server = TestServer::new(aether_api::router(state)).unwrap();
 
     let res = me(&server, &token).await;
@@ -142,7 +148,7 @@ async fn token_naming_foreign_profile_is_401(pool: PgPool) {
     // Correctly signed, ana's account and token version, but a profile of bob's account:
     // never "that other profile", whether bob's kids or bob's main.
     for foreign in [bobs_kids.id, bob.main_profile()] {
-        let token = signed(&state, &ana, foreign);
+        let token = signed(&ana, foreign);
         me(&server, &token)
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
@@ -153,7 +159,7 @@ async fn token_naming_foreign_profile_is_401(pool: PgPool) {
             .assert_status(StatusCode::UNAUTHORIZED);
     }
     // A profile id that names nothing at all.
-    let token = signed(&state, &ana, ProfileId::new(Uuid::now_v7()));
+    let token = signed(&ana, ProfileId::new(Uuid::now_v7()));
     me(&server, &token)
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
@@ -501,10 +507,20 @@ async fn password_change_revokes_every_profile(pool: PgPool) {
     let state = common::state(pool);
     let (user, main) = common::user_with_token(&state, "ana").await;
     let kids = add_profile(&state, &user, "Kids", ProfileKind::Kids).await;
-    let kids_token = access(&state, &user, kids.id).await;
-    let kids_refresh = state
-        .jwt
-        .issue_refresh(user.account(), kids.id, user.token_version);
+    let kids_session = aether_api::sessions::start(
+        &state,
+        &aether_api::sessions::Owner {
+            account: user.account(),
+            profile: kids.id,
+            username: &user.username,
+            role: &user.role,
+            token_version: user.token_version,
+        },
+        &axum::http::HeaderMap::new(),
+    )
+    .await
+    .unwrap();
+    let (kids_token, kids_refresh) = (kids_session.access, kids_session.refresh);
     let server = TestServer::new(aether_api::router(state.clone())).unwrap();
     // An app token of the kids profile.
     aether_db::api_keys::create(

@@ -2,7 +2,7 @@
 use axum::body::Bytes;
 use base64::Engine;
 use flate2::{Compression, write::GzEncoder};
-use sha1::{Digest as _, Sha1};
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use tokio::sync::Mutex;

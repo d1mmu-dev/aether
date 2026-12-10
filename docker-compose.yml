@@ -3,7 +3,9 @@ services:
     build: .
     image: aether:dev
     ports:
-      - "3030:3030"
+      # This machine only. For other devices on a trusted LAN use "3030:3030"; on the internet keep
+      # loopback and put a TLS reverse proxy in front (README, "Exposing it").
+      - "127.0.0.1:3030:3030"
     volumes:
       # Read-write on purpose (M4 embeddings): the private snapshot directory lives on the SAME
       # mount as the library, because a reflink cannot cross mounts. See docs/m4-input-snapshots.md.
@@ -16,6 +18,19 @@ services:
       # The library scanner skips dot-prefixed directories, so it is never indexed.
       - AETHER_SNAPSHOT_DIR=/music/.aether-snapshots
       # - AETHER_ORGANIZE_TARGET=/organized
+    # Hardening: a read-only image, no privilege gain, only the capabilities the entrypoint needs
+    # (start Postgres, fix volume owners, drop to the aether user, forward the stop signal).
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/postgresql:mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+    pids_limit: 1024
+    # Raise for big libraries with CLAP analysis on the CPU.
+    mem_limit: 8g
     restart: unless-stopped
     # aether drains for up to 10 s, then the bundled Postgres needs time to stop cleanly.
     stop_grace_period: 30s

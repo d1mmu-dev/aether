@@ -63,9 +63,9 @@ async fn register(
         ));
     }
     users::check_new_username(&username).map_err(|e| ApiError::Invalid(e.into()))?;
-    if body.password.chars().count() < 6 {
+    if !aether_api_types::auth::password_length_ok(&body.password) {
         return Err(ApiError::Invalid(
-            "Password must be at least 6 characters".into(),
+            "Password must be 8 to 256 characters".into(),
         ));
     }
 

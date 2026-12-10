@@ -63,13 +63,7 @@ async fn matching_reads_are_library_global_for_all_profile_kinds(pool: PgPool) {
         .await
         .unwrap()
         .unwrap();
-        tokens.push(state.jwt.issue_access(
-            user.account(),
-            p.id,
-            &user.username,
-            &user.role,
-            user.token_version,
-        ));
+        tokens.push(common::session_token(&state, user, p.id).await);
     }
     let srv = TestServer::new(aether_api::router(state)).unwrap();
     let mut expected: Vec<Value> = Vec::new();

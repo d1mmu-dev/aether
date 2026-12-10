@@ -93,6 +93,12 @@ pub fn redirect_allowed(from: &str, to: &str) -> bool {
     )
 }
 
+/// Same host and port, counting an `http` to `https` upgrade on default ports as the same.
+fn same_host(from: &Url, to: &Url) -> bool {
+    from.host_str() == to.host_str()
+        && (from.port() == to.port() || (from.port().is_none() && to.port().is_none()))
+}
+
 /// Everything the client needs from the outside.
 #[derive(Debug, Clone)]
 pub struct NetConfig {
@@ -739,6 +745,19 @@ impl Live {
                         format!("redirect from {} refused", url.scheme()),
                     ));
                 };
+                // Another host: a form body (it carries the AcoustID key) never follows, and a
+                // GET goes only to public addresses (security review C-S2).
+                if !same_host(&url, &next) {
+                    if method == Method::Post {
+                        return Err(permanent(
+                            "REDIRECT_REFUSED",
+                            "a form post is not sent on to another host",
+                        ));
+                    }
+                    // shortcut: checked here, not pinned like fetch.rs; a rebinding host gets a
+                    // blind GET without secrets. Pin when a source needs more.
+                    self.addrs_if_public::<T>(&next, false).await?;
+                }
                 // 307 and 308 repeat the request; the others continue with a GET.
                 if !matches!(
                     status,

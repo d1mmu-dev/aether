@@ -2,7 +2,12 @@
 //!
 //! Failures 1-4 are free. From the 5th consecutive failure on, the key is blocked for
 //! `min(2^(f-4), 900)` seconds (2 s, 4 s, 8 s, ... up to 15 minutes). A success clears the key,
-//! and a key with no failure for 15 minutes is forgotten. All methods take an explicit `now`
+//! and a key with no failure for 15 minutes is forgotten.
+//!
+//! Every name also has a budget across all addresses (security review TM-003/TM-004), so many
+//! addresses cannot guess faster than one: 20 free failures, then the same backoff. A profile
+//! PIN (`pin:<account>`) gets 10 free failures and blocks of up to a day, forgotten a day after
+//! the block ends, so a 4-digit PIN takes years, not weeks. All methods take an explicit `now`
 //! where time matters, so tests need no sleeping.
 
 use std::collections::HashMap;
@@ -14,6 +19,33 @@ pub const FREE_FAILURES: u32 = 5;
 pub const MAX_BLOCK: Duration = Duration::from_secs(900);
 pub const FORGET_AFTER: Duration = Duration::from_secs(900);
 pub const MAX_KEYS: usize = 100_000;
+
+/// When a key blocks and for how long.
+#[derive(Debug, Clone, Copy)]
+struct Policy {
+    free: u32,
+    max_block: Duration,
+    forget_after: Duration,
+}
+
+const PER_ADDRESS: Policy = Policy {
+    free: FREE_FAILURES,
+    max_block: MAX_BLOCK,
+    forget_after: FORGET_AFTER,
+};
+pub const ACCOUNT_FREE_FAILURES: u32 = 20;
+const PER_NAME: Policy = Policy {
+    free: ACCOUNT_FREE_FAILURES,
+    max_block: MAX_BLOCK,
+    forget_after: FORGET_AFTER,
+};
+pub const PIN_FREE_FAILURES: u32 = 10;
+pub const PIN_MAX_BLOCK: Duration = Duration::from_secs(24 * 3600);
+const PER_PIN: Policy = Policy {
+    free: PIN_FREE_FAILURES,
+    max_block: PIN_MAX_BLOCK,
+    forget_after: PIN_MAX_BLOCK,
+};
 
 /// A refused attempt: try again after `retry_after`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,23 +68,45 @@ struct Entry {
 }
 
 impl Entry {
-    /// Idle for `FORGET_AFTER`, counted from the later of the last failure and the end of the
+    /// Idle for `forget_after`, counted from the later of the last failure and the end of the
     /// block, so a maximum block is always served in full before the count can restart.
-    fn forgotten(&self, now: Instant) -> bool {
+    fn forgotten(&self, now: Instant, forget_after: Duration) -> bool {
         let since = self
             .blocked_until
             .map_or(self.last_failure, |until| until.max(self.last_failure));
-        now.saturating_duration_since(since) >= FORGET_AFTER
+        now.saturating_duration_since(since) >= forget_after
     }
 }
 
 type Key = (IpAddr, String);
 
-pub struct LoginLimiter {
-    max_keys: usize,
-    entries: Mutex<HashMap<Key, Entry>>,
+/// The two budgets of one attempt: (address, name) and the name across all addresses.
+#[derive(Clone, PartialEq)]
+enum Slot {
+    Address(Key),
+    Name(String),
 }
 
+impl Slot {
+    fn policy(&self) -> Policy {
+        match self {
+            Slot::Address(_) => PER_ADDRESS,
+            Slot::Name(name) if name.starts_with("pin:") => PER_PIN,
+            Slot::Name(_) => PER_NAME,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Tables {
+    by_address: HashMap<Key, Entry>,
+    by_name: HashMap<String, Entry>,
+}
+
+pub struct LoginLimiter {
+    max_keys: usize,
+    tables: Mutex<Tables>,
+}
 impl Default for LoginLimiter {
     fn default() -> Self {
         Self::new()
@@ -67,7 +121,7 @@ impl LoginLimiter {
     pub fn with_capacity(max_keys: usize) -> Self {
         Self {
             max_keys: max_keys.max(1),
-            entries: Mutex::new(HashMap::new()),
+            tables: Mutex::new(Tables::default()),
         }
     }
 
@@ -90,31 +144,101 @@ impl LoginLimiter {
         (Self::network(ip), username.to_lowercase())
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Entry>> {
-        self.entries
+    /// Both budgets an attempt on `key` is counted in.
+    fn slots(key: &Key) -> [Slot; 2] {
+        [Slot::Address(key.clone()), Slot::Name(key.1.clone())]
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Tables> {
+        self.tables
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Whether an attempt may go ahead. Never extends a block.
-    pub fn check(&self, ip: IpAddr, username: &str, now: Instant) -> Result<(), Blocked> {
-        self.check_key(&Self::key(ip, username), now)
+    fn entry<'t>(tables: &'t mut Tables, slot: &Slot) -> Option<&'t mut Entry> {
+        match slot {
+            Slot::Address(key) => tables.by_address.get_mut(key),
+            Slot::Name(name) => tables.by_name.get_mut(name),
+        }
     }
 
-    fn check_key(&self, key: &Key, now: Instant) -> Result<(), Blocked> {
-        let mut entries = self.lock();
-        let Some(entry) = entries.get(key) else {
-            return Ok(());
+    fn remove(tables: &mut Tables, slot: &Slot) {
+        match slot {
+            Slot::Address(key) => tables.by_address.remove(key),
+            Slot::Name(name) => tables.by_name.remove(name),
         };
-        if entry.forgotten(now) {
-            entries.remove(key);
-            return Ok(());
+    }
+
+    /// The block on `slot` now, dropping a forgotten entry.
+    fn blocked(tables: &mut Tables, slot: &Slot, now: Instant) -> Option<Blocked> {
+        let policy = slot.policy();
+        let entry = Self::entry(tables, slot)?;
+        if entry.forgotten(now, policy.forget_after) {
+            Self::remove(tables, slot);
+            return None;
         }
-        match entry.blocked_until {
-            Some(until) if until > now => Err(Blocked {
+        entry
+            .blocked_until
+            .filter(|until| *until > now)
+            .map(|until| Blocked {
                 retry_after: until - now,
-            }),
-            _ => Ok(()),
+            })
+    }
+
+    /// The longest block over `slots`, if any.
+    fn longest(tables: &mut Tables, slots: &[Slot], now: Instant) -> Option<Blocked> {
+        slots
+            .iter()
+            .filter_map(|slot| Self::blocked(tables, slot, now))
+            .max_by_key(|b| b.retry_after)
+    }
+
+    /// Counts one failure on `slot`. A full table first evicts its oldest failure: making
+    /// blocked keys permanent would let junk keys fill the store and disable the limiter.
+    fn charge(&self, tables: &mut Tables, slot: &Slot, now: Instant) {
+        let policy = slot.policy();
+        let max_keys = self.max_keys;
+        fn bump<K: Clone + Eq + std::hash::Hash>(
+            map: &mut HashMap<K, Entry>,
+            key: &K,
+            max_keys: usize,
+            policy: Policy,
+            now: Instant,
+        ) {
+            if !map.contains_key(key) && map.len() >= max_keys {
+                let oldest = map
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.last_failure)
+                    .map(|(key, _)| key.clone());
+                if let Some(oldest) = oldest {
+                    map.remove(&oldest);
+                }
+            }
+            let entry = map.entry(key.clone()).or_insert(Entry {
+                failures: 0,
+                last_failure: now,
+                blocked_until: None,
+            });
+            entry.failures = entry.failures.saturating_add(1);
+            entry.last_failure = now;
+            if entry.failures >= policy.free {
+                let exponent = (entry.failures - (policy.free - 1)).min(20);
+                let block = Duration::from_secs(1u64 << exponent).min(policy.max_block);
+                entry.blocked_until = Some(now + block);
+            }
+        }
+        match slot {
+            Slot::Address(key) => bump(&mut tables.by_address, key, max_keys, policy, now),
+            Slot::Name(name) => bump(&mut tables.by_name, name, max_keys, policy, now),
+        }
+    }
+
+    /// Whether an attempt may go ahead. Never extends a block.
+    pub fn check(&self, ip: IpAddr, username: &str, now: Instant) -> Result<(), Blocked> {
+        let slots = Self::slots(&Self::key(ip, username));
+        match Self::longest(&mut self.lock(), &slots, now) {
+            Some(blocked) => Err(blocked),
+            None => Ok(()),
         }
     }
 
@@ -122,53 +246,14 @@ impl LoginLimiter {
     /// counts the attempt as a failure right away, so parallel or abandoned guesses cannot
     /// slip past the backoff. Call [`Attempt::success`] when the password was right; dropping
     /// the attempt (wrong password, client hang-up, error) leaves the failure counted.
-    ///
-    /// A blocked key may still be evicted when the store is full (oldest failure first): making
-    /// blocked keys permanent would let junk keys fill the store and disable the limiter.
     pub fn begin(&self, ip: IpAddr, username: &str, now: Instant) -> Result<Attempt<'_>, Blocked> {
-        self.begin_key(Self::key(ip, username), now)
-    }
-
-    fn begin_key(&self, key: Key, now: Instant) -> Result<Attempt<'_>, Blocked> {
-        let mut entries = self.lock();
-        if let Some(entry) = entries.get(&key) {
-            if entry.forgotten(now) {
-                entries.remove(&key);
-            } else if let Some(until) = entry.blocked_until
-                && until > now
-            {
-                return Err(Blocked {
-                    retry_after: until - now,
-                });
-            }
-        }
-        if !entries.contains_key(&key) && entries.len() >= self.max_keys {
-            let oldest = entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_failure)
-                .map(|(key, _)| key.clone());
-            if let Some(oldest) = oldest {
-                entries.remove(&oldest);
-            }
-        }
-        let entry = entries.entry(key.clone()).or_insert(Entry {
-            failures: 0,
-            last_failure: now,
-            blocked_until: None,
-        });
-        entry.failures = entry.failures.saturating_add(1);
-        entry.last_failure = now;
-        if entry.failures >= FREE_FAILURES {
-            let exponent = (entry.failures - (FREE_FAILURES - 1)).min(20);
-            let block = Duration::from_secs(1u64 << exponent).min(MAX_BLOCK);
-            entry.blocked_until = Some(now + block);
-        }
-        Ok(Attempt { limiter: self, key })
+        self.begin_all(ip, &[username], now)
+            .map(|mut all| all.pop().expect("one name gives one attempt"))
     }
 
     /// Starts one attempt on the typed name plus further keys (the database's fold of it).
-    /// Every distinct key is checked first; when any is blocked the longest block is returned
-    /// and nothing is charged. Otherwise each distinct key is charged once.
+    /// Every distinct key is checked first, in both budgets; when any is blocked the longest
+    /// block is returned and nothing is charged. Otherwise each distinct key is charged once.
     pub fn begin_all(
         &self,
         ip: IpAddr,
@@ -182,24 +267,21 @@ impl LoginLimiter {
                 keys.push(key);
             }
         }
-        let mut longest: Option<Blocked> = None;
-        for key in &keys {
-            if let Err(blocked) = self.check_key(key, now)
-                && longest.is_none_or(|l| blocked.retry_after > l.retry_after)
-            {
-                longest = Some(blocked);
-            }
-        }
-        if let Some(blocked) = longest {
+        let slots: Vec<Slot> = keys.iter().flat_map(Self::slots).collect();
+        let mut tables = self.lock();
+        if let Some(blocked) = Self::longest(&mut tables, &slots, now) {
             return Err(blocked);
         }
-        keys.iter()
-            .map(|key| self.begin_key(key.clone(), now))
-            .collect()
-    }
-
-    fn clear(&self, key: &Key) {
-        self.lock().remove(key);
+        for slot in &slots {
+            self.charge(&mut tables, slot, now);
+        }
+        Ok(keys
+            .iter()
+            .map(|key| Attempt {
+                limiter: self,
+                slots: Self::slots(key),
+            })
+            .collect())
     }
 }
 
@@ -207,13 +289,16 @@ impl LoginLimiter {
 #[must_use = "call success() when the password was right"]
 pub struct Attempt<'a> {
     limiter: &'a LoginLimiter,
-    key: Key,
+    slots: [Slot; 2],
 }
 
 impl Attempt<'_> {
-    /// The password was right: forget the key.
+    /// The password was right: forget the key in both budgets.
     pub fn success(self) {
-        self.limiter.clear(&self.key);
+        let mut tables = self.limiter.lock();
+        for slot in &self.slots {
+            LoginLimiter::remove(&mut tables, slot);
+        }
     }
 }
 
@@ -441,5 +526,46 @@ mod tests {
         for kept in ["a", "c", "d"] {
             assert!(limiter.check(IP, kept, at).is_err(), "{kept} kept");
         }
+    }
+
+    fn ip(n: u32) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n))
+    }
+
+    #[test]
+    fn many_addresses_share_one_budget_per_name() {
+        let (limiter, now) = (LoginLimiter::new(), Instant::now());
+        for n in 0..ACCOUNT_FREE_FAILURES {
+            drop(limiter.begin(ip(n), "alice", now).unwrap());
+        }
+        // A fresh address, under its own 5 free failures, is still refused for this name.
+        let blocked = limiter.begin(ip(999), "alice", now).err().unwrap();
+        assert_eq!(blocked.retry_after, Duration::from_secs(2));
+        assert!(limiter.begin(ip(999), "bob", now).is_ok());
+        // The right password clears the name's budget too.
+        let later = now + blocked.retry_after;
+        limiter.begin(ip(999), "alice", later).unwrap().success();
+        assert!(limiter.check(ip(1000), "alice", later).is_ok());
+    }
+
+    #[test]
+    fn a_pin_is_blocked_for_up_to_a_day_from_any_address() {
+        let (limiter, mut now) = (LoginLimiter::new(), Instant::now());
+        let pin = "pin:0190-account";
+        for n in 0..40 {
+            if let Err(blocked) = limiter.check(ip(n), pin, now) {
+                now += blocked.retry_after;
+            }
+            drop(limiter.begin(ip(n), pin, now).unwrap());
+        }
+        let blocked = limiter.check(ip(500), pin, now).unwrap_err();
+        assert_eq!(blocked.retry_after, PIN_MAX_BLOCK);
+        // Not forgotten a quarter of an hour after the block ends, unlike a password key.
+        let after = now + PIN_MAX_BLOCK + FORGET_AFTER;
+        drop(limiter.begin(ip(501), pin, after).unwrap());
+        assert_eq!(
+            limiter.check(ip(502), pin, after).unwrap_err().retry_after,
+            PIN_MAX_BLOCK
+        );
     }
 }

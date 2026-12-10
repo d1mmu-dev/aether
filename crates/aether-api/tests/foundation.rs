@@ -73,9 +73,7 @@ async fn valid_access_token_is_accepted(pool: PgPool) {
 async fn refresh_token_is_not_an_access_token(pool: PgPool) {
     let state = common::state(pool);
     let (user, _) = common::user_with_token(&state, "ana").await;
-    let refresh = state
-        .jwt
-        .issue_refresh(user.account(), user.main_profile(), user.token_version);
+    let refresh = common::upstream_refresh_jwt(&user);
     probe(state)
         .get("/whoami")
         .authorization_bearer(&refresh)
@@ -207,9 +205,7 @@ async fn stream_ticket_endpoint(pool: PgPool) {
 async fn refresh_and_empty_query_tokens_are_rejected(pool: PgPool) {
     let state = common::state(pool);
     let (user, _) = common::user_with_token(&state, "ana").await;
-    let refresh = state
-        .jwt
-        .issue_refresh(user.account(), user.main_profile(), user.token_version);
+    let refresh = common::upstream_refresh_jwt(&user);
     let server = probe(state);
     server
         .get(&format!("/media/stream?token={refresh}"))

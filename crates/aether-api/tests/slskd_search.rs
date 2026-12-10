@@ -373,13 +373,7 @@ async fn a_sibling_profile_of_the_same_account_cannot_read_a_search(pool: PgPool
     .await
     .unwrap()
     .unwrap();
-    let teen_token = state.jwt.issue_access(
-        ana.account(),
-        teen.id,
-        &ana.username,
-        &ana.role,
-        ana.token_version,
-    );
+    let teen_token = common::session_token(&state, &ana, teen.id).await;
     let server = TestServer::new(aether_api::router(state)).unwrap();
     configure(
         &server,
@@ -400,6 +394,38 @@ async fn a_sibling_profile_of_the_same_account_cannot_read_a_search(pool: PgPool
     assert_eq!(res.status_code(), StatusCode::NOT_FOUND);
     let own = results(&server, &teen_token, &id).await;
     assert_eq!(own["count"], 2);
+}
+
+/// Security review TM-004: peers' file names are unfiltered, so a Kids profile cannot search.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_kids_profile_cannot_search(pool: PgPool) {
+    let slskd = stub(sample(), true).await;
+    let state = common::state(pool.clone())
+        .with_slskd_search_limits(fast(Duration::from_secs(2)))
+        .with_net(net(&pool));
+    let (ana, admin) = common::user_with_token(&state, "ana").await;
+    let kids = profiles::create(
+        &state.pool,
+        ana.account(),
+        NewProfile {
+            name: "Kids".into(),
+            kind: ProfileKind::Kids,
+            avatar: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let kids_token = common::session_token(&state, &ana, kids.id).await;
+    let server = TestServer::new(aether_api::router(state)).unwrap();
+    configure(
+        &server,
+        &admin,
+        json!({ "soulseekEnabled": true, "slskdUrl": slskd.url() }),
+    )
+    .await;
+    let res = start(&server, &kids_token, json!({ "query": "q" })).await;
+    assert_eq!(res.status_code(), StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]

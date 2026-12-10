@@ -952,6 +952,17 @@ pub async fn episode_audio(pool: &PgPool, episode: Uuid) -> sqlx::Result<Option<
 
 /// The episode's own `image_url` (Task 15, `routes/podcasts/cover.rs`); `None` when the
 /// episode does not exist or has none, same as upstream's `episode?.imageUrl`.
+/// Whether `url` is a stored show's or episode's image (security review C-N1).
+pub async fn is_known_image(pool: &PgPool, url: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM podcasts WHERE image_url = $1)
+             OR EXISTS (SELECT 1 FROM podcast_episodes WHERE image_url = $1)",
+    )
+    .bind(url)
+    .fetch_one(pool)
+    .await
+}
+
 pub async fn episode_cover_url(pool: &PgPool, episode: Uuid) -> sqlx::Result<Option<String>> {
     sqlx::query_scalar!(
         "SELECT image_url FROM podcast_episodes WHERE id = $1",

@@ -107,6 +107,8 @@ async fn security_headers_on_every_response(pool: PgPool) {
             .find(|d| d.trim().starts_with("script-src"))
             .unwrap();
         assert!(!script.contains("unsafe-inline"), "{script}");
+        // Security review TM-005: no string is ever run as code; WebAssembly still compiles.
+        assert_eq!(script.trim(), "script-src 'self' 'wasm-unsafe-eval'");
         assert!(!csp.contains("ws:"), "{csp}");
         // aether-web's embedded Montserrat is a data: URI; `font-src 'self'` alone silently drops it.
         assert!(
@@ -177,4 +179,26 @@ async fn behind_a_trusted_proxy_the_limiter_blocks_the_forwarded_client(pool: Pg
     attempt("198.51.100.2")
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
+}
+
+/// Security review D: `X-Forwarded-Proto` counts only from a trusted proxy, and behind one over
+/// HTTPS every answer carries HSTS.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn hsts_only_behind_a_trusted_https_proxy(pool: PgPool) {
+    async fn hsts(server: &axum_test::TestServer) -> Option<HeaderValue> {
+        server
+            .get("/api/health")
+            .add_header("x-forwarded-proto", "https")
+            .await
+            .maybe_header("strict-transport-security")
+    }
+    let untrusted = server(pool.clone(), &config(&[]));
+    assert_eq!(hsts(&untrusted).await, None);
+    let mut cfg = config(&[]);
+    cfg.trusted_proxies = vec!["0.0.0.0/32".parse().unwrap()];
+    let trusted = server(pool, &cfg);
+    assert_eq!(
+        hsts(&trusted).await,
+        Some(HeaderValue::from_static("max-age=31536000"))
+    );
 }

@@ -14,6 +14,7 @@ use tracing::Span;
 pub mod jobs;
 pub mod ml_server;
 mod pwa;
+pub mod serve;
 pub mod web_proxy;
 pub mod web_ssr;
 
@@ -32,15 +33,54 @@ const SECURITY_HEADERS: &[(&str, &str)] = &[
     ("x-dns-prefetch-control", "on"),
     (
         "content-security-policy",
-        // No inline script (the pages load only `wasm_run.js` from 'self'); 'unsafe-eval' stays for
-        // WebAssembly and aether-web's `window.eval` bridges. No WebSocket is used: 'self' only.
-        "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; \
+        // No inline script and no `eval`: the pages load `wasm_run.js` and `/aether.js` from 'self';
+        // 'wasm-unsafe-eval' lets them compile WebAssembly and nothing else. No WebSocket: 'self'.
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: blob: https://cdn-images.dzcdn.net https://e-cdns-images.dzcdn.net \
          https://assets.pippa.io https://is1-ssl.mzstatic.com; media-src 'self' blob:; \
          connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; worker-src 'self'; \
          object-src 'none'; base-uri 'self'; form-action 'self'",
     ),
 ];
+
+/// `X-Forwarded-*` headers count only from a trusted proxy (security review D nice-to-have 1-2):
+/// from anyone else they are dropped, so the sign-in cookie's origin check and `Secure` flag
+/// cannot be steered by a client. Behind a trusted HTTPS proxy every answer carries HSTS.
+async fn forwarded(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::extract::{ConnectInfo, connect_info::MockConnectInfo};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    // The peer as `ClientIp` reads it: a socket without connect info is 0.0.0.0.
+    let ext = request.extensions();
+    let peer = ext
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip())
+        .or_else(|| ext.get::<MockConnectInfo<SocketAddr>>().map(|c| c.0.ip()))
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+        .to_canonical();
+    let trusted = ext
+        .get::<aether_api::auth::TrustedProxies>()
+        .is_some_and(|proxies| proxies.trusts(peer));
+    let headers = request.headers_mut();
+    if !trusted {
+        for name in ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"] {
+            headers.remove(name);
+        }
+    }
+    let https = headers
+        .get("x-forwarded-proto")
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"https"));
+    let mut response = next.run(request).await;
+    if https {
+        response.headers_mut().insert(
+            axum::http::header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        );
+    }
+    response
+}
 
 pub fn app(state: AppState, config: &Config) -> Router {
     app_with_web(state, config, None)
@@ -87,10 +127,11 @@ pub fn app_with_web(
     if !config.trusted_proxies.is_empty() {
         tracing::info!(proxies = ?config.trusted_proxies, "trusting X-Forwarded-For from these proxies");
     }
-    app.layer(axum::Extension(aether_api::auth::TrustedProxies::new(
-        &config.trusted_proxies,
-    )))
-    .layer(TraceLayer::new_for_http().make_span_with(span_for))
+    app.layer(axum::middleware::from_fn(forwarded))
+        .layer(axum::Extension(aether_api::auth::TrustedProxies::new(
+            &config.trusted_proxies,
+        )))
+        .layer(TraceLayer::new_for_http().make_span_with(span_for))
 }
 
 /// Query strings can contain credentials or private remote URLs on any route.

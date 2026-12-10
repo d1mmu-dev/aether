@@ -45,13 +45,7 @@ async fn family(state: &AppState, name: &str) -> Family {
     .await
     .unwrap()
     .unwrap();
-    let kids_token = state.jwt.issue_access(
-        user.account(),
-        kids.id,
-        &user.username,
-        &user.role,
-        user.token_version,
-    );
+    let kids_token = common::session_token(state, &user, kids.id).await;
     Family {
         user,
         kids,

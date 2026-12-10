@@ -150,13 +150,7 @@ async fn podcast_refresh_failure_shows_in_http_counts_and_retries(pool: PgPool) 
     .execute(&pool)
     .await
     .unwrap();
-    let admin = state.jwt.issue_access(
-        user.account(),
-        user.main_profile(),
-        &user.username,
-        &user.role,
-        user.token_version,
-    );
+    let admin = common::session_token(&state, &user, user.main_profile()).await;
 
     let srv = TestServer::new(aether_api::router(state.clone())).unwrap();
 
@@ -1118,6 +1112,10 @@ async fn kids_profiles_cannot_read_failure_reports(pool: PgPool) {
     .await
     .unwrap()
     .unwrap();
+    sqlx::query("UPDATE enrichment_state SET last_error = '/music/a/b.flac: bad header'")
+        .execute(&state.pool)
+        .await
+        .unwrap();
     let srv = TestServer::new(aether_api::router(state)).unwrap();
     let res = srv
         .post(&format!("/api/profiles/{}/switch", kids.id))
@@ -1139,4 +1137,17 @@ async fn kids_profiles_cannot_read_failure_reports(pool: PgPool) {
             .await
             .assert_status_ok();
     }
+    // The pipeline's status stays readable, without its failure text.
+    let status = |token: String| {
+        let srv = &srv;
+        async move {
+            srv.get("/api/enrichment/status")
+                .authorization_bearer(&token)
+                .await
+                .json::<Value>()["lastError"]
+                .clone()
+        }
+    };
+    assert_eq!(status(kids_token).await, Value::Null);
+    assert_eq!(status(bob).await, "/music/a/b.flac: bad header");
 }

@@ -24,8 +24,8 @@ pub fn validate(username: &str, password: &str, confirm: &str) -> Result<Credent
     if !(3..=50).contains(&username.chars().count()) {
         return Err(Msg::UsernameLength);
     }
-    if password.chars().count() < 6 {
-        return Err(Msg::PasswordTooShort);
+    if !aether_api_types::auth::password_length_ok(password) {
+        return Err(Msg::PasswordLength);
     }
     if password != confirm {
         return Err(Msg::PasswordsDoNotMatch);
@@ -133,7 +133,7 @@ fn form(ctx: &Ctx) -> DomNode {
                                     </div>
                                     <div>
                                         <label for="password" class={LABEL}>{t(Msg::Password)}</label>
-                                        <input id="password" type="password" name="password" placeholder={t(Msg::AtLeastSixCharacters)} autocomplete="new-password"
+                                        <input id="password" type="password" name="password" placeholder={t(Msg::PasswordLengthHint)} autocomplete="new-password"
                                             class={input} value={password.clone()} on_input={bind!(password, |v: String| password.set(v))} />
                                     </div>
                                     <div>
@@ -284,21 +284,25 @@ mod tests {
 
     #[test]
     fn mirrors_the_backend_rules() {
-        assert!(validate("ab", "secret1", "secret1").is_err());
-        assert!(validate("admin", "short", "short").is_err());
+        assert!(validate("ab", "secret12", "secret12").is_err());
+        assert!(validate("admin", "seven77", "seven77").is_err());
+        assert!(validate("admin", &"x".repeat(257), &"x".repeat(257)).is_err());
         assert_eq!(
-            validate("admin", "secret1", "other").unwrap_err(),
+            validate("admin", "secret12", "other").unwrap_err(),
             Msg::PasswordsDoNotMatch
         );
         assert_eq!(
-            validate(" admin ", "secret1", "secret1").unwrap().username,
+            validate(" admin ", "secret12", "secret12")
+                .unwrap()
+                .username,
             "admin"
         );
     }
 
     #[test]
     fn length_counts_characters_not_bytes() {
-        // Three characters, six bytes.
-        assert!(validate("żół", "secret1", "secret1").is_ok());
+        // Three characters, six bytes; eight characters, sixteen bytes.
+        assert!(validate("żół", "secret12", "secret12").is_ok());
+        assert!(validate("admin", "żółćźęąś", "żółćźęąś").is_ok());
     }
 }

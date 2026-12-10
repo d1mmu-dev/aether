@@ -422,13 +422,7 @@ async fn a_profile_without_a_choice_follows_the_server_default(pool: PgPool) {
     .await
     .unwrap()
     .unwrap();
-    let guest_token = env.state.jwt.issue_access(
-        env.user.account(),
-        guest.id,
-        &env.user.username,
-        &env.user.role,
-        env.user.token_version,
-    );
+    let guest_token = common::session_token(&env.state, &env.user, guest.id).await;
     env.server
         .post("/api/system-settings")
         .authorization_bearer(&env.token)

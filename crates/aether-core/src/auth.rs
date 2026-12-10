@@ -76,7 +76,6 @@ pub struct Claims {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {
     Access,
-    Refresh,
     Stream,
 }
 
@@ -94,11 +93,12 @@ impl Claims {
 
     /// What the token is for, from the exact `type`/`scope` pair this server issues. Any other
     /// pair (an unknown type or scope, or both set) is `None`: [`JwtKeys::decode`] refuses such a
-    /// token, so it never falls back to a full access token (M8).
+    /// token, so it never falls back to a full access token (M8). An access token must name its
+    /// sign-in session: one forged with a leaked secret then still needs a live session id.
+    /// Upstream's refresh JWT (`type: refresh`) is refused; refresh tokens are opaque (D-396).
     pub fn kind(&self) -> Option<TokenKind> {
         match (self.token_type.as_deref(), self.scope.as_deref()) {
-            (None, None) => Some(TokenKind::Access),
-            (Some("refresh"), None) => Some(TokenKind::Refresh),
+            (None, None) if self.sid.is_some() => Some(TokenKind::Access),
             (None, Some("stream")) => Some(TokenKind::Stream),
             _ => None,
         }
@@ -124,54 +124,6 @@ impl JwtKeys {
             decoding: DecodingKey::from_secret(secret.as_bytes()),
             validation,
         }
-    }
-
-    pub fn issue_access(
-        &self,
-        account: AccountId,
-        profile: ProfileId,
-        username: &str,
-        role: &str,
-        token_version: i32,
-    ) -> String {
-        self.sign(
-            Claims {
-                user_id: account.into_uuid(),
-                profile_id: profile_claim(account, profile),
-                username: Some(username.to_string()),
-                role: Some(role.to_string()),
-                token_version,
-                token_type: None,
-                sid: None,
-                scope: None,
-                iat: 0,
-                exp: 0,
-            },
-            ACCESS_TTL_SECS,
-        )
-    }
-
-    pub fn issue_refresh(
-        &self,
-        account: AccountId,
-        profile: ProfileId,
-        token_version: i32,
-    ) -> String {
-        self.sign(
-            Claims {
-                user_id: account.into_uuid(),
-                profile_id: profile_claim(account, profile),
-                username: None,
-                role: None,
-                token_version,
-                token_type: Some("refresh".into()),
-                sid: None,
-                scope: None,
-                iat: 0,
-                exp: 0,
-            },
-            REFRESH_TTL_SECS,
-        )
     }
 
     /// A media-URL token; `sid` ties it to a sign-in session, so it ends with it.
@@ -209,11 +161,21 @@ impl JwtKeys {
         token_version: i32,
         sid: Uuid,
     ) -> String {
-        let mut claims = self
-            .decode(&self.issue_access(account, profile, username, role, token_version))
-            .expect("a token just signed decodes");
-        claims.sid = Some(sid);
-        self.sign(claims, ACCESS_TTL_SECS)
+        self.sign(
+            Claims {
+                user_id: account.into_uuid(),
+                profile_id: profile_claim(account, profile),
+                username: Some(username.to_string()),
+                role: Some(role.to_string()),
+                token_version,
+                token_type: None,
+                sid: Some(sid),
+                scope: None,
+                iat: 0,
+                exp: 0,
+            },
+            ACCESS_TTL_SECS,
+        )
     }
 
     pub fn decode(&self, token: &str) -> Result<Claims, InvalidToken> {
@@ -284,8 +246,16 @@ mod tests {
         let keys = JwtKeys::new("secret");
         let id = Uuid::now_v7();
         let account = AccountId::new(id);
+        let sid = Uuid::now_v7();
         let claims = keys
-            .decode(&keys.issue_access(account, ProfileId::main_of(account), "ana", "admin", 3))
+            .decode(&keys.issue_session_access(
+                account,
+                ProfileId::main_of(account),
+                "ana",
+                "admin",
+                3,
+                sid,
+            ))
             .unwrap();
         assert_eq!(claims.user_id, id);
         assert_eq!(claims.profile_id, None);
@@ -298,13 +268,10 @@ mod tests {
     }
 
     #[test]
-    fn refresh_and_stream_tokens_have_their_kind() {
+    fn stream_tokens_have_their_kind() {
         let keys = JwtKeys::new("secret");
         let account = AccountId::new(Uuid::now_v7());
         let main = ProfileId::main_of(account);
-        let refresh = keys.decode(&keys.issue_refresh(account, main, 0)).unwrap();
-        assert_eq!(refresh.kind(), Some(TokenKind::Refresh));
-        assert_eq!(refresh.exp - refresh.iat, REFRESH_TTL_SECS);
         let stream = keys
             .decode(&keys.issue_stream(account, main, 0, None))
             .unwrap();
@@ -316,7 +283,7 @@ mod tests {
     fn wire_format_matches_upstream() {
         let keys = JwtKeys::new("secret");
         let account = AccountId::new(Uuid::nil());
-        let token = keys.issue_refresh(account, ProfileId::main_of(account), 7);
+        let token = keys.issue_stream(account, ProfileId::main_of(account), 7, None);
         let payload = token.split('.').nth(1).unwrap();
         use base64::Engine;
         let json: serde_json::Value = serde_json::from_slice(
@@ -327,7 +294,7 @@ mod tests {
         .unwrap();
         assert_eq!(json["userId"], "00000000-0000-0000-0000-000000000000");
         assert_eq!(json["tokenVersion"], 7);
-        assert_eq!(json["type"], "refresh");
+        assert_eq!(json["scope"], "stream");
         assert!(json.get("username").is_none());
         // A main-profile token carries exactly upstream's claims.
         assert!(json.get("profileId").is_none());
@@ -339,8 +306,7 @@ mod tests {
         let account = AccountId::new(Uuid::now_v7());
         let kids = ProfileId::new(Uuid::now_v7());
         for token in [
-            keys.issue_access(account, kids, "ana", "user", 1),
-            keys.issue_refresh(account, kids, 1),
+            keys.issue_session_access(account, kids, "ana", "user", 1, Uuid::now_v7()),
             keys.issue_stream(account, kids, 1, None),
         ] {
             let claims = keys.decode(&token).unwrap();
@@ -374,8 +340,14 @@ mod tests {
     #[test]
     fn other_secret_is_rejected() {
         let account = AccountId::new(Uuid::now_v7());
-        let token =
-            JwtKeys::new("a").issue_access(account, ProfileId::main_of(account), "u", "user", 0);
+        let token = JwtKeys::new("a").issue_session_access(
+            account,
+            ProfileId::main_of(account),
+            "u",
+            "user",
+            0,
+            Uuid::now_v7(),
+        );
         assert_eq!(JwtKeys::new("b").decode(&token), Err(InvalidToken));
     }
 
@@ -416,6 +388,9 @@ mod tests {
             exp: 0,
         };
         for (token_type, scope) in [
+            // An access token without a session, and upstream's refresh JWT.
+            (None, None),
+            (Some("refresh"), None),
             (Some("admin"), None),
             (None, Some("download")),
             (Some("refresh"), Some("stream")),

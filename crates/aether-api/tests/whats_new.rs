@@ -215,13 +215,7 @@ async fn env(pool: PgPool, catalog: Vec<Release>) -> Env {
     .unwrap()
     .unwrap()
     .id;
-    let kid = state.jwt.issue_access(
-        admin_user.account(),
-        kid_profile,
-        &admin_user.username,
-        &admin_user.role,
-        admin_user.token_version,
-    );
+    let kid = common::session_token(&state, &admin_user, kid_profile).await;
     // The server was set up long ago and the library holds old analysis: an upgrade.
     set_installed(&pool, OLD).await;
     Env {
@@ -530,6 +524,19 @@ async fn refile_item_dropped_once_refiled(pool: PgPool) {
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn current_answers_and_done(pool: PgPool) {
     let e = env(pool, reopen_fixture()).await;
+    // Nobody but an admin answers an admin-only choice (security review B-3).
+    for token in [&e.member, &e.kid] {
+        let res = e
+            .post(
+                token,
+                "9.0.0/choice",
+                json!({ "key": "fixture.admin", "enabled": true }),
+            )
+            .await;
+        res.assert_status(StatusCode::BAD_REQUEST);
+    }
+    assert!(e.choices(e.member_profile).await.is_empty());
+    assert!(e.choices(e.kid_profile).await.is_empty());
     // A member closes it; pending drops it, current reads it again with only the member's items.
     e.dismiss(&e.member, "9.0.0").await.assert_status_ok();
     assert!(e.pending_versions(&e.member).await.is_empty());
