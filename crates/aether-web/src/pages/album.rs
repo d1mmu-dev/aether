@@ -485,6 +485,7 @@ fn album_body(
             {edited_mark(ctx, album.has_user_overrides)}
             {album_editor(ctx, album, reload)}
             {crate::library_delete::button(ctx, &ctx.is_admin(), crate::library_delete::Item { kind: crate::library_delete::Kind::Album, id: album.id.to_string(), title: title.clone() }, crate::library_delete::HERO_BUTTON)}
+            {crate::kids_allow::chips(ctx, "album", album.id)}
         </div>
     };
     let root = tint_scope(DomElement::new("div").attr_static("data-state", "ready"), cover.as_deref())

@@ -42,6 +42,26 @@ pub fn is_avatar_preset(key: &str) -> bool {
     AVATAR_PRESETS.contains(&key)
 }
 
+/// One thing a parent approved for a kids profile (`GET /api/profiles/{id}/allowed`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KidsAllowed {
+    /// `artist`, `album` or `playlist`.
+    pub kind: String,
+    pub id: Uuid,
+    pub name: String,
+    /// An album's artist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// A kids profile's approvals; empty: the whole library except explicit music.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KidsAllowedResponse {
+    pub items: Vec<KidsAllowed>,
+}
+
 /// `GET /api/profiles`: the account's profiles (main first, then by creation), the one the
 /// session acts as, and how many the account may hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -44,9 +44,11 @@ pub(super) fn render(ctx: &Ctx) -> DomNode {
             let name = p.name.clone();
             let kind = ctx.prefs.text(kind_label(p.kind));
             let edit = if manager { editor(&ctx, Some(p.clone()), data.clone(), error.clone(), busy.clone()) } else { dom! { <span /> } };
+            let allowed = if manager && p.kind == ProfileKind::Kids { crate::kids_allow::settings_list(&ctx, p.id) } else { dom! { <span /> } };
             dom! { <div class="border border-white/10 rounded-lg p-4 space-y-3">
                 <div class="flex items-center gap-3">{picture}<span class="font-semibold text-white">{name}</span><span class="text-xs text-brand">{kind}</span></div>
                 {edit}
+                {allowed}
             </div> }
         }).collect();
             let add = if can_add(manager, answer.profiles.len(), answer.max) {

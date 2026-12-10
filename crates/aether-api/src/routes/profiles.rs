@@ -29,6 +29,86 @@ pub fn routes() -> Router<AppState> {
         .route("/profiles/{id}", put(update).delete(remove))
         .route("/profiles/{id}/switch", post(switch))
         .route("/profiles/pin", put(set_pin))
+        .route("/profiles/{id}/allowed", axum::routing::get(allowed))
+        .route(
+            "/profiles/{id}/allowed/{kind}/{item}",
+            put(allow).delete(disallow),
+        )
+}
+
+/// A kids profile of the caller's account, for its parent (the main profile, signed in).
+async fn kids_profile(state: &AppState, user: &AuthUser, raw: &str) -> Result<ProfileId, ApiError> {
+    manager(user)?;
+    let id = profile_id(raw)?;
+    match profiles::find(&state.pool, user.account, id).await? {
+        Some(p) if p.kind == core::ProfileKind::Kids => Ok(id),
+        Some(_) => Err(ApiError::BadRequest(
+            "Only a kids profile has approvals".into(),
+        )),
+        None => Err(NOT_FOUND),
+    }
+}
+
+/// `GET /api/profiles/{id}/allowed`: what the parent approved; empty means the whole library
+/// except explicit music (D-246 follow-up).
+async fn allowed(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<aether_api_types::profiles::KidsAllowedResponse>, ApiError> {
+    let id = kids_profile(&state, &user, &id).await?;
+    let items = aether_db::kids::allowed(&state.pool, id.into_uuid())
+        .await?
+        .into_iter()
+        .map(|a| aether_api_types::profiles::KidsAllowed {
+            kind: a.kind,
+            id: a.item_id,
+            name: a.name,
+            detail: a.detail,
+        })
+        .collect();
+    Ok(Json(aether_api_types::profiles::KidsAllowedResponse {
+        items,
+    }))
+}
+
+fn allow_target(
+    kind: &str,
+    item: &str,
+) -> Result<(aether_db::kids::AllowKind, uuid::Uuid), ApiError> {
+    let kind = aether_db::kids::AllowKind::parse(kind)
+        .ok_or_else(|| ApiError::BadRequest("Kind must be artist, album or playlist".into()))?;
+    let item = item.parse().map_err(|_| ApiError::NotFound("Not found"))?;
+    Ok((kind, item))
+}
+
+/// `PUT /api/profiles/{id}/allowed/{kind}/{item}`: approves an artist, album or playlist.
+async fn allow(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((id, kind, item)): Path<(String, String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let id = kids_profile(&state, &user, &id).await?;
+    let (kind, item) = allow_target(&kind, &item)?;
+    if !aether_db::kids::exists(&state.pool, kind, item).await? {
+        return Err(ApiError::NotFound("Not found"));
+    }
+    aether_db::kids::allow(&state.pool, id.into_uuid(), kind, item).await?;
+    state.kids.forget(id.into_uuid());
+    Ok(Json(json!({ "allowed": true })))
+}
+
+/// `DELETE /api/profiles/{id}/allowed/{kind}/{item}`.
+async fn disallow(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Path((id, kind, item)): Path<(String, String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let id = kids_profile(&state, &user, &id).await?;
+    let (kind, item) = allow_target(&kind, &item)?;
+    aether_db::kids::disallow(&state.pool, id.into_uuid(), kind, item).await?;
+    state.kids.forget(id.into_uuid());
+    Ok(Json(json!({ "allowed": false })))
 }
 
 const NOT_FOUND: ApiError = ApiError::NotFound("Profile not found");

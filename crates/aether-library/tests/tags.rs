@@ -600,3 +600,41 @@ fn m4a_lyr_read() {
     let l = tags::read(&p).unwrap().lyrics.unwrap();
     assert_eq!(l.plain.as_deref(), Some("words"));
 }
+
+/// Kids profiles hide explicit music: the iTunes advisory tag is read in FLAC, MP3 and M4A.
+#[test]
+fn reads_the_explicit_advisory() {
+    use lofty::prelude::*;
+    if !require_ffmpeg() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for ext in ["flac", "mp3", "m4a"] {
+        let p = make_audio(dir.path(), &format!("e.{ext}"), Tags::full());
+        assert!(!tags::read(&p).unwrap().explicit, "{ext}");
+        if ext == "flac" {
+            // Vorbis comments: lofty has no generic key for it, so ffmpeg writes it.
+            let tagged = dir.path().join("e-tagged.flac");
+            let status = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-y", "-i"])
+                .arg(&p)
+                .args(["-c", "copy", "-metadata", "ITUNESADVISORY=1"])
+                .arg(&tagged)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            std::fs::rename(&tagged, &p).unwrap();
+        } else {
+            let mut file = lofty::read_from_path(&p).unwrap();
+            let tag = file.primary_tag_mut().unwrap();
+            assert!(
+                tag.insert_text(lofty::tag::ItemKey::ParentalAdvisory, "1".into()),
+                "{ext}"
+            );
+            file.save_to_path(&p, lofty::config::WriteOptions::default())
+                .unwrap();
+        }
+        assert!(tags::read(&p).unwrap().explicit, "{ext}");
+        assert!(tags::read_explicit(&p).unwrap(), "{ext}");
+    }
+}

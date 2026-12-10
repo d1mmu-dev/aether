@@ -129,6 +129,7 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
             {edited_mark(ctx, detail.has_user_overrides)}
             {artist_editor(ctx, detail, reload)}
             {crate::library_delete::button(ctx, &ctx.is_admin(), crate::library_delete::Item { kind: crate::library_delete::Kind::Artist, id: detail.artist.id.to_string(), title: name.clone() }, crate::library_delete::HERO_BUTTON)}
+            {crate::kids_allow::chips(ctx, "artist", detail.artist.id)}
         </div>
     };
     let root = tint_scope(

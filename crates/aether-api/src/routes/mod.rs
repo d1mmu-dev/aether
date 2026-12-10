@@ -76,6 +76,10 @@ pub fn router(state: AppState) -> Router {
         .merge(recommendations::routes())
         .fallback(|| async { ApiError::NotFound("Not found") });
 
+    let api = api.layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        crate::kids::layer,
+    ));
     Router::new()
         .route("/health", get(health::health))
         .nest("/api", api)

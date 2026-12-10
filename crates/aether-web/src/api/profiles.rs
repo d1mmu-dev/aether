@@ -87,6 +87,34 @@ pub async fn set_pin(
         .await
 }
 
+fn allowed_path(kid: uuid::Uuid) -> String {
+    format!("{LIST_PATH}/{kid}/allowed")
+}
+
+/// What a parent approved for the kids profile `kid` (D-246 follow-up).
+pub async fn allowed(
+    client: &ApiClient,
+    kid: uuid::Uuid,
+) -> Result<aether_api_types::profiles::KidsAllowedResponse, ApiError> {
+    client.get(&allowed_path(kid)).await
+}
+
+/// Approves (`on`) or withdraws `kind` (`artist`, `album`, `playlist`) `item` for `kid`.
+pub async fn set_allowed(
+    client: &ApiClient,
+    kid: uuid::Uuid,
+    kind: &str,
+    item: uuid::Uuid,
+    on: bool,
+) -> Result<serde_json::Value, ApiError> {
+    let path = format!("{}/{kind}/{item}", allowed_path(kid));
+    if on {
+        client.put(&path, &serde_json::json!({})).await
+    } else {
+        client.delete(&path).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

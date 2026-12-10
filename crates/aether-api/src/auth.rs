@@ -208,6 +208,19 @@ impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let user = session_of(parts, state).await?;
+        // A kids profile's answer is shaped on the way out (`crate::kids`).
+        if user.profile_kind == ProfileKind::Kids
+            && let Some(slot) = parts.extensions.get::<crate::kids::KidsSlot>()
+        {
+            slot.mark(user.profile.into_uuid());
+        }
+        Ok(user)
+    }
+}
+
+async fn session_of(parts: &mut Parts, state: &AppState) -> Result<AuthUser, ApiError> {
+    {
         let path = original_path(parts).to_owned();
         let path = path.as_str();
         // A bad header falls through to a valid `?token=` on media paths, as upstream does.

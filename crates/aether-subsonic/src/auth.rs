@@ -262,6 +262,19 @@ impl FromRequestParts<SubsonicCtx> for SubsonicUser {
         parts: &mut Parts,
         ctx: &SubsonicCtx,
     ) -> Result<Self, SubsonicError> {
+        let caller = Self::authenticate(parts, ctx).await?;
+        // A kids profile's answer is shaped on the way out (`aether_api::kids`).
+        if caller.user.profile_kind == ProfileKind::Kids
+            && let Some(slot) = parts.extensions.get::<aether_api::kids::KidsSlot>()
+        {
+            slot.mark(caller.user.profile.into_uuid());
+        }
+        Ok(caller)
+    }
+}
+
+impl SubsonicUser {
+    async fn authenticate(parts: &mut Parts, ctx: &SubsonicCtx) -> Result<Self, SubsonicError> {
         let params = Params::from_request_parts(parts, ctx).await?;
         let Ok(ClientIp(ip)) = ClientIp::from_request_parts(parts, ctx).await;
         let now = Instant::now();

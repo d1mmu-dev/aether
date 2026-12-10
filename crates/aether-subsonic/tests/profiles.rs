@@ -857,3 +857,44 @@ fixture_test!(deleted_profiles_now_playing_slots_are_dropped, |env| {
     .unwrap();
     assert!(playing(&call(&env, "getNowPlaying", &alice_key(), &[]).await).is_empty());
 });
+
+// D-246 follow-up: a kids profile sees no explicit track, in JSON and XML alike, and a request
+// naming one is "not found" (70).
+fixture_test!(kids_see_no_explicit_track, |env| {
+    let (_, token) = kids_of_alice(&env).await;
+    let hidden = track_id(1).to_string();
+    sqlx::query("UPDATE tracks SET explicit = true WHERE id = $1")
+        .bind(track_id(1))
+        .execute(&env.pool)
+        .await
+        .unwrap();
+    let album = album_id(1).to_string();
+    let json = rest(
+        &env.server,
+        "getAlbum",
+        &[("apiKey", &token), ("id", &album)],
+    )
+    .await;
+    let songs: Vec<&str> = json["album"]["song"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(songs.len(), 4);
+    assert!(!songs.contains(&hidden.as_str()));
+    let xml = rest_xml(
+        &env.server,
+        "getAlbum",
+        &[("apiKey", &token), ("id", &album)],
+    )
+    .await;
+    assert!(!xml.contains(&hidden), "{xml}");
+    let song = rest(
+        &env.server,
+        "getSong",
+        &[("apiKey", &token), ("id", &hidden)],
+    )
+    .await;
+    assert_eq!(song["error"]["code"], 70, "{song}");
+});

@@ -211,6 +211,30 @@ impl Node {
     }
 }
 
+impl Node {
+    /// Drops every listed node (at any depth) that `hidden` says a kids profile may not see.
+    pub fn retain(&mut self, hidden: &impl Fn(&Node) -> bool) {
+        for child in &mut self.children {
+            match child {
+                Child::One(node) => node.retain(hidden),
+                Child::List(_, nodes) => {
+                    nodes.retain(|n| !hidden(n));
+                    nodes.iter_mut().for_each(|n| n.retain(hidden));
+                }
+                Child::Scalars(..) | Child::Text(..) => {}
+            }
+        }
+    }
+
+    /// A string attribute.
+    pub fn attr_str(&self, key: &str) -> Option<&str> {
+        self.attrs.iter().find_map(|(k, v)| match v {
+            Value::Str(s) if *k == key => Some(s.as_str()),
+            _ => None,
+        })
+    }
+}
+
 /// `f=json` and `f=jsonp` (without a callback, as upstream) give JSON; anything else XML.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Format {

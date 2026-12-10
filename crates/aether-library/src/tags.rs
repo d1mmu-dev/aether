@@ -47,6 +47,8 @@ pub struct RawTags {
     pub disc_total: Option<u32>,
     pub track_total: Option<u32>,
     pub lyrics: Option<EmbeddedLyrics>,
+    /// The advisory tag says explicit (`ITUNESADVISORY` / MP4 `rtng` 1 or 4).
+    pub explicit: bool,
 }
 
 /// Field overrides merged over a file's tags on every read (`track_tag_overrides.fields`, spec
@@ -455,15 +457,108 @@ pub fn read(path: &Path) -> Result<RawTags, TagError> {
     out.disc_total = tag.disk_total();
     out.track_total = tag.track_total();
     out.lyrics = lyrics_of(tag, sylt);
+    out.explicit = explicit_of(path, tagged.file_type(), tag);
     Ok(out)
+}
+
+/// The advisory tag: the generic `ParentalAdvisory` (ID3v2 `ITUNESADVISORY`, MP4 `rtng`), or
+/// for Vorbis comments (FLAC, Ogg, Opus), which lofty does not map, `ITUNESADVISORY` read raw.
+fn explicit_of(path: &Path, file_type: FileType, tag: &lofty::tag::Tag) -> bool {
+    use lofty::config::ParseOptions;
+    use lofty::file::AudioFile;
+    if tag
+        .get_string(ItemKey::ParentalAdvisory)
+        .is_some_and(advisory_explicit)
+    {
+        return true;
+    }
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let options = ParseOptions::new().read_properties(false);
+    let value = match file_type {
+        FileType::Flac => lofty::flac::FlacFile::read_from(&mut f, options)
+            .ok()
+            .and_then(|file| {
+                file.vorbis_comments()?
+                    .get("ITUNESADVISORY")
+                    .map(str::to_owned)
+            }),
+        FileType::Opus => lofty::ogg::OpusFile::read_from(&mut f, options)
+            .ok()
+            .and_then(|file| {
+                file.vorbis_comments()
+                    .get("ITUNESADVISORY")
+                    .map(str::to_owned)
+            }),
+        FileType::Vorbis => lofty::ogg::VorbisFile::read_from(&mut f, options)
+            .ok()
+            .and_then(|file| {
+                file.vorbis_comments()
+                    .get("ITUNESADVISORY")
+                    .map(str::to_owned)
+            }),
+        _ => None,
+    };
+    value.as_deref().is_some_and(advisory_explicit)
+}
+
+/// iTunes advisory values: 1 (and MP4's old 4) explicit, 2 clean, 0 none.
+fn advisory_explicit(value: &str) -> bool {
+    let value = value.trim();
+    value == "1" || value == "4" || value.eq_ignore_ascii_case("explicit")
+}
+
+/// Only the advisory tag of `path` (the pass that fills rows from before it was read).
+pub fn read_explicit(path: &Path) -> Result<bool, TagError> {
+    let tagged = Probe::open(path)?.guess_file_type()?.read()?;
+    Ok(tagged
+        .primary_tag()
+        .or_else(|| tagged.first_tag())
+        .is_some_and(|tag| explicit_of(path, tagged.file_type(), tag)))
+}
+
+/// Reads the advisory tag of every track stored before it was read (`tracks.explicit IS NULL`),
+/// a batch at a time, until none is left. An unreadable file counts as not explicit.
+pub async fn fill_explicit(pool: &sqlx::PgPool, root: &Path) -> sqlx::Result<usize> {
+    let mut done = 0;
+    loop {
+        let batch = aether_db::kids::unread(pool, 200).await?;
+        if batch.is_empty() {
+            return Ok(done);
+        }
+        for (id, rel) in batch {
+            let path = root.join(&rel);
+            let explicit =
+                tokio::task::spawn_blocking(move || read_explicit(&path).unwrap_or(false))
+                    .await
+                    .unwrap_or(false);
+            aether_db::kids::store_read(pool, id, &rel, explicit).await?;
+            done += 1;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_ARTIST_MBIDS, MAX_GENRE_CHARS, MAX_GENRES, genres_from, looks_synced, mbids_from,
-        normalize_isrc, parse_mbid, year_of,
+        MAX_ARTIST_MBIDS, MAX_GENRE_CHARS, MAX_GENRES, advisory_explicit, genres_from,
+        looks_synced, mbids_from, normalize_isrc, parse_mbid, year_of,
     };
+
+    #[test]
+    fn advisory_values() {
+        for (v, explicit) in [
+            ("1", true),
+            (" 4 ", true),
+            ("Explicit", true),
+            ("2", false),
+            ("0", false),
+            ("", false),
+        ] {
+            assert_eq!(advisory_explicit(v), explicit, "{v:?}");
+        }
+    }
 
     #[test]
     fn genres_capped_in_count_and_length() {

@@ -450,6 +450,10 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
         icon("lock", "w-5 h-5")
     };
 
+    let kids = match id.parse() {
+        Ok(playlist) => crate::kids_allow::chips(ctx, "playlist", playlist),
+        Err(_) => dom! { <span class="hidden" /> },
+    };
     let list = if tracks.is_empty() {
         dom! {
             <div class="relative overflow-hidden rounded-lg border-2 border-white/10 bg-gradient-to-br from-(--bg-secondary) to-(--bg-primary) p-12">
@@ -494,6 +498,7 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
                         <div class="flex-1 min-w-0 pb-1">
                             {title_view}
                             {counts}
+                            {kids}
                         </div>
                     </div>
                     {message_view}
