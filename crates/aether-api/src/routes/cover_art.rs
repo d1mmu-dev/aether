@@ -35,6 +35,21 @@ struct UrlParams {
     size: Option<String>,
 }
 
+/// Apple's podcast artwork (`https://<host>.mzstatic.com/...`), which search, charts and
+/// previews hand out without storing. Any other URL must be a stored show's or episode's image,
+/// so the proxy is not a fetcher for arbitrary URLs (security review C-N1). The host is read
+/// strictly: anything unusual in it is simply not Apple's.
+fn is_apple_artwork(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(host, _)| {
+            host.ends_with(".mzstatic.com")
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        })
+}
+
 fn parse_width(size: Option<&str>) -> Option<u32> {
     size.and_then(|s| s.parse::<u32>().ok()).filter(|n| *n > 0)
 }
@@ -48,6 +63,9 @@ async fn no_id(
     let Some(url) = params.url.filter(|u| !u.is_empty()) else {
         return Err(ApiError::BadRequest("No cover ID or URL provided".into()));
     };
+    if !is_apple_artwork(&url) && !aether_db::podcasts::is_known_image(&state.pool, &url).await? {
+        return Err(ApiError::NotFound("Cover art not found"));
+    }
     let width = parse_width(params.size.as_deref());
     match media::remote_cover(&state, &url, width).await {
         RemoteCoverResult::Found(cover) => {
@@ -153,4 +171,25 @@ async fn cover_art(
         img.bytes,
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_plain_apple_artwork_hosts_pass() {
+        use super::is_apple_artwork as apple;
+        assert!(apple(
+            "https://is1-ssl.mzstatic.com/image/thumb/a/600x600bb.jpg"
+        ));
+        for url in [
+            "http://is1-ssl.mzstatic.com/a.jpg",
+            "https://mzstatic.com.evil.example/a.jpg",
+            "https://evil.example\\@is1.mzstatic.com/a.jpg",
+            "https://user@is1.mzstatic.com/a.jpg",
+            "https://is1.mzstatic.com:8443/a.jpg",
+            "https://is1.mzstatic.com",
+        ] {
+            assert!(!apple(url), "{url}");
+        }
+    }
 }

@@ -83,7 +83,15 @@ pub enum AudioError {
 
     #[error("decoded audio changed between passes")]
     DecodedIdentityMismatch,
+
+    #[error("decoding took longer than {} s", .0.as_secs())]
+    TimedOut(std::time::Duration),
 }
+
+/// One decode pass may take this long. A hostile file that keeps the demuxer producing packets
+/// (security review C) then fails instead of holding a worker for ever; a 10-hour mix decodes
+/// in well under a minute.
+const MAX_DECODE_TIME: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// Decodes an audio file from `path`, windowing to the last 90 seconds (or full track if <= 90s),
 /// downmixing to mono by averaging channels, and resampling to mono 16 kHz and mono 48 kHz.
@@ -253,8 +261,18 @@ fn decode_pass(
 
     let track_id = track.id;
     let mut interleaved: Vec<f32> = Vec::new();
+    #[cfg(not(test))]
+    let limit = MAX_DECODE_TIME;
+    #[cfg(test)]
+    let limit = TEST_DECODE_LIMIT
+        .with(|l| l.get())
+        .unwrap_or(MAX_DECODE_TIME);
+    let started = std::time::Instant::now();
 
     loop {
+        if started.elapsed() > limit {
+            return Err(AudioError::TimedOut(limit));
+        }
         #[cfg(test)]
         let next_packet = if INJECT_DEMUX_RESET.with(|count| {
             let n = count.get();
@@ -503,6 +521,7 @@ thread_local! {
     static INJECT_RESET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INJECT_DEMUX_RESET: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static INJECT_RATE_CHANGE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TEST_DECODE_LIMIT: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
@@ -819,6 +838,33 @@ mod tests {
                 "decoder error must reject the entire input (reset={reset})"
             );
         }
+    }
+
+    #[test]
+    fn a_decode_past_its_time_limit_fails() {
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + 32_000u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        for v in [
+            16u32.to_le_bytes().to_vec(),
+            1u16.to_le_bytes().to_vec(),
+            1u16.to_le_bytes().to_vec(),
+            16_000u32.to_le_bytes().to_vec(),
+            32_000u32.to_le_bytes().to_vec(),
+            2u16.to_le_bytes().to_vec(),
+            16u16.to_le_bytes().to_vec(),
+        ] {
+            wav.extend_from_slice(&v);
+        }
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&32_000u32.to_le_bytes());
+        wav.resize(44 + 32_000, 1);
+        TEST_DECODE_LIMIT.with(|l| l.set(Some(std::time::Duration::ZERO)));
+        let result = decode_and_resample_bytes(&wav, Some("wav"));
+        TEST_DECODE_LIMIT.with(|l| l.set(None));
+        assert!(matches!(result, Err(AudioError::TimedOut(_))), "{result:?}");
+        assert!(decode_and_resample_bytes(&wav, Some("wav")).is_ok());
     }
 
     #[test]

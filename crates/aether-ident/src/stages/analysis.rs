@@ -493,6 +493,10 @@ fn audio_error_to_stage_failure(e: audio::AudioError) -> StageFailure {
             "DECODED_IDENTITY_MISMATCH",
             "decoded audio changed between passes",
         )),
+        audio::AudioError::TimedOut(limit) => StageFailure::Unreadable(Failure::new(
+            "DECODE_TIMEOUT",
+            format!("decoding took longer than {} s", limit.as_secs()),
+        )),
     }
 }
 
