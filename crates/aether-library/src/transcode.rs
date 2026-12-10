@@ -405,8 +405,9 @@ fn file_arg(path: &Path) -> OsString {
 }
 
 async fn run_ffmpeg(ffmpeg: &Path, source: &Path, dest: &Path, kbps: u32) -> Result<(), String> {
-    // Only local files (a renamed playlist cannot reach the network), and none of our secrets.
-    let child = Command::new(ffmpeg)
+    // Only local files (a renamed playlist cannot reach the network), none of our secrets, and
+    // confined to reading `source` and writing beside `dest` (TM-002).
+    let child = Command::from(crate::sandbox::command(ffmpeg, &[source], dest.parent()))
         .env_clear()
         .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
         .args([

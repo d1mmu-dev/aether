@@ -4,7 +4,7 @@
 
 use std::ffi::OsString;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use super::TagWriteError;
 
@@ -18,8 +18,9 @@ pub fn audio_md5(path: &Path) -> Result<[u8; 16], TagWriteError> {
     let mut input = OsString::from("file:");
     input.push(abs.as_os_str());
     // A corrupt file can loop ffmpeg forever: stop it after 5 min of CPU time (audit C-5).
-    // Only local files (a renamed playlist cannot reach the network), and none of our secrets.
-    let out = Command::new("ffmpeg")
+    // Only local files (a renamed playlist cannot reach the network), none of our secrets, and
+    // confined to reading this file (TM-002).
+    let out = crate::sandbox::command("ffmpeg", &[&abs], None)
         .env_clear()
         .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
         .args(["-nostdin", "-v", "error", "-timelimit", "300"])

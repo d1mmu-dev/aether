@@ -77,6 +77,7 @@ tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-util = "0.7"
 tower = { version = "0.5", features = ["util"] }
+landlock = "0.4"
 hyper = { version = "1", features = ["server", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "tokio", "service"] }
 tower-http = { version = "0.6", features = ["cors", "fs", "set-header", "trace"] }

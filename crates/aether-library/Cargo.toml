@@ -11,6 +11,7 @@ aether-core.workspace = true
 aether-db.workspace = true
 aether-jobs.workspace = true
 aether-net.workspace = true
+landlock.workspace = true
 futures.workspace = true
 hex.workspace = true
 image.workspace = true
