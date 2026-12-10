@@ -107,6 +107,8 @@ async fn security_headers_on_every_response(pool: PgPool) {
             .find(|d| d.trim().starts_with("script-src"))
             .unwrap();
         assert!(!script.contains("unsafe-inline"), "{script}");
+        // Security review TM-005: no string is ever run as code; WebAssembly still compiles.
+        assert_eq!(script.trim(), "script-src 'self' 'wasm-unsafe-eval'");
         assert!(!csp.contains("ws:"), "{csp}");
         // aether-web's embedded Montserrat is a data: URI; `font-src 'self'` alone silently drops it.
         assert!(

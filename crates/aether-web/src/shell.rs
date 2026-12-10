@@ -131,16 +131,7 @@ fn shortcut_listener(ctx: &Ctx) -> DomNode {
 
 /// The focused element's tag name, `isContentEditable` and `role` (the body when nothing has focus).
 fn focused_element() -> (String, bool, String) {
-    let found = get_driver()
-        .dom_access()
-        .root("window")
-        .call(
-            "eval",
-            vec![vertigo::JsJson::String(
-                "(() => { const e = document.activeElement; return e ? [e.tagName, e.isContentEditable === true, e.getAttribute('role') || ''] : ['BODY', false, '']; })()".to_owned(),
-            )],
-        )
-        .fetch();
+    let found = crate::ui::bridge("activeElement", Vec::new());
     match found {
         vertigo::JsJson::List(items) => match items.as_slice() {
             [
@@ -766,9 +757,13 @@ fn side_panel(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
 
 /// Focuses `#id` once the change is drawn, without scrolling the clipped page row sideways to reveal it.
 fn focus_without_scroll(id: &'static str) {
-    crate::ui::eval_after_paint(format!(
-        "document.getElementById(\"{id}\")?.focus({{preventScroll: true}})"
-    ));
+    crate::ui::bridge_after_paint(
+        "focusFirst",
+        vec![
+            vertigo::JsJson::List(vec![crate::ui::js(id)]),
+            vertigo::JsJson::True,
+        ],
+    );
 }
 
 /// The phone / tablet queue: a bottom sheet opened from the mini player.
@@ -787,8 +782,11 @@ fn queue_sheet(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
             }
             false
         });
-        crate::ui::eval_after_paint(
-            "document.getElementById(\"queue-sheet-close\")?.focus()".to_owned(),
+        crate::ui::bridge_after_paint(
+            "focusFirst",
+            vec![vertigo::JsJson::List(vec![crate::ui::js(
+                "queue-sheet-close",
+            )])],
         );
         dom! {
             <div class="fixed inset-0 z-(--z-panel) min-[1025px]:hidden" on_key_down={on_key}>

@@ -196,11 +196,10 @@ pub fn clock(ctx: &Ctx, listening: &ListeningStats, period: &str) -> DomNode {
                         }
                         let Some(next) = steer(&e.key, cell) else { return false };
                         cursor.set(next);
-                        let script = format!(
-                            "document.querySelector('[data-cell=\"{}-{}\"]')?.focus()",
-                            next.0, next.1
+                        crate::ui::bridge(
+                            "focusSelector",
+                            vec![crate::ui::js(format!("[data-cell=\"{}-{}\"]", next.0, next.1))],
                         );
-                        vertigo::js! { window.eval(script) };
                         true
                     });
                     let disabled = (n == 0).to_string();

@@ -167,20 +167,35 @@ pub const INPUT: &str = "w-full px-4 py-2.5 bg-white/5 border border-white/10 ro
 pub const LABEL: &str = "block text-sm font-medium text-[var(--text-primary)] mb-1.5";
 
 /// An empty state: big icon, heading, one line of help (plain text or a language-following `Computed`).
-/// Runs `script` (built from our own ids and selectors, never server text) once the next change
-/// is drawn, e.g. to move focus. Nothing in SSR or tests.
-pub fn eval_after_paint(script: String) {
+/// Calls `window.aether.<method>(args…)` from `bridge.js` (served as `/aether.js`): values go
+/// in as arguments, never as code, so the page needs no `eval` (CSP without 'unsafe-eval').
+/// `Null` in SSR and tests.
+pub fn bridge(method: &str, args: Vec<vertigo::JsJson>) -> vertigo::JsJson {
+    if !get_driver().is_browser() {
+        return vertigo::JsJson::Null;
+    }
+    get_driver()
+        .dom_access()
+        .root("window")
+        .get("aether")
+        .call(method, args)
+        .fetch()
+}
+
+/// [`bridge`] once the next change is drawn, e.g. to move focus.
+pub fn bridge_after_paint(method: &'static str, args: Vec<vertigo::JsJson>) {
     if !get_driver().is_browser() {
         return;
     }
     get_driver().spawn(async move {
         get_driver().next_paint().await;
-        get_driver()
-            .dom_access()
-            .root("window")
-            .call("eval", vec![vertigo::JsJson::String(script)])
-            .exec();
+        bridge(method, args);
     });
+}
+
+/// A string argument for [`bridge`].
+pub fn js(text: impl Into<String>) -> vertigo::JsJson {
+    vertigo::JsJson::String(text.into())
 }
 
 pub fn empty_state(

@@ -20,22 +20,19 @@ struct LyricsReply {
 }
 
 /// Back to the visible button that opened the full player.
-const FOCUS_OPENER: &str = "Array.from(document.querySelectorAll('[data-testid=full-player-open]')).find(e=>e.getClientRects().length)?.focus()";
+fn focus_opener() {
+    crate::ui::bridge_after_paint(
+        "focusFirstVisible",
+        vec![crate::ui::js("[data-testid=full-player-open]")],
+    );
+}
 
-fn script(code: &str) {
-    if get_driver().is_browser() {
-        get_driver()
-            .dom_access()
-            .root("window")
-            .call("eval", vec![JsJson::String(code.into())])
-            .exec();
-    }
+fn lyrics(action: &str) {
+    crate::ui::bridge("lyrics", vec![crate::ui::js(action)]);
 }
 
 fn stop_lyric_animation() {
-    script(
-        "(()=>{const p=document.querySelector('[data-testid=lyrics-panel]');if(p)p.scrollTo({top:p.scrollTop,behavior:'instant'});})()",
-    );
+    lyrics("stop");
 }
 
 pub fn entry(ctx: &Ctx, open: Value<bool>) -> DomNode {
@@ -61,22 +58,27 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
         let tab = Value::new(false);
         let close = bind!(open, |_| {
             open.set(false);
-            crate::ui::eval_after_paint(FOCUS_OPENER.to_owned());
+            focus_opener();
         });
         let key = bind!(open, |e: vertigo::KeyDownEvent| {
             if e.key == "Escape" {
                 open.set(false);
-                crate::ui::eval_after_paint(FOCUS_OPENER.to_owned());
+                focus_opener();
                 return true;
             }
             if e.key == "Tab" {
-                let backwards = if e.shift_key { "true" } else { "false" };
-                script(&format!("(()=>{{const d=document.querySelector('[data-testid=full-player]');if(!d)return;const a=Array.from(d.querySelectorAll('button:not(:disabled),input,a[href],[tabindex=\"0\"]')).filter(e=>e.getClientRects().length);if(!a.length)return;let i=a.indexOf(document.activeElement);a[({backwards}?((i<=0?a.length:i)-1):((i+1)%a.length))].focus();}})()"));
+                crate::ui::bridge(
+                    "trapTab",
+                    vec![crate::ui::js("[data-testid=full-player]"), JsJson::from(e.shift_key)],
+                );
                 return true;
             }
             false
         });
-        crate::ui::eval_after_paint("document.getElementById('full-player-close')?.focus()".to_owned());
+        crate::ui::bridge_after_paint(
+            "focusFirst",
+            vec![JsJson::List(vec![crate::ui::js("full-player-close")])],
+        );
         let playing = ctx.player.playing();
         let play_label = {
             let locale = ctx.prefs.locale.clone();
@@ -182,15 +184,15 @@ pub(crate) fn lyrics_panel(ctx: &Ctx) -> DomNode {
             let action = match e.key.as_str() {
                 "ArrowDown" => "p.scrollBy(0,40)",
                 "ArrowUp" => "p.scrollBy(0,-40)",
-                "PageDown" => "p.scrollBy(0,p.clientHeight*0.8)",
-                "PageUp" => "p.scrollBy(0,-p.clientHeight*0.8)",
-                "Home" => "p.scrollTo(0,0)",
-                "End" => "p.scrollTo(0,p.scrollHeight)",
+                "PageDown" => "pageDown",
+                "PageUp" => "pageUp",
+                "Home" => "home",
+                "End" => "end",
                 _ => return false,
             };
             stop_lyric_animation();
             follow.borrow_mut().manual(get_driver().utc_now());
-            script(&format!("(()=>{{const p=document.querySelector('[data-testid=lyrics-panel]');if(p){{{action};}}}})()"));
+            lyrics(action);
             true
         }};
         loader.root("lyrics-panel")
@@ -242,13 +244,17 @@ fn lyrics_text(ctx: &Ctx, reply: &LyricsReply, follow: Rc<RefCell<lyrics::Follow
         root.append_drop_resource(DropResource::new(move || retired.set(false)));
         root.append_drop_resource(get_driver().set_interval(100, move || {
             let line = vertigo::transaction(|c| active.get(c));
-            if follow.borrow_mut().target(get_driver().utc_now(), line).is_some() {
+            if follow
+                .borrow_mut()
+                .target(get_driver().utc_now(), line)
+                .is_some()
+            {
                 let alive = alive.clone();
                 get_driver().spawn(async move {
                     get_driver().next_paint().await;
                     if alive.get() {
                         // Scroll only the lyrics pane, never the page or keyboard focus.
-                        script("(()=>{const p=document.querySelector('[data-testid=lyrics-panel]');const l=p?.querySelector('[data-testid=lyrics-line][aria-current=true]');if(!p||!l)return;const a=p.getBoundingClientRect(),b=l.getBoundingClientRect();p.scrollTo({top:p.scrollTop+b.top-a.top-(p.clientHeight-b.height)/2,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});})()");
+                        lyrics("follow");
                     }
                 });
             }

@@ -51,17 +51,10 @@ pub fn metadata(item: &QueueItem, cover: Option<String>, locale: Locale) -> Meta
     }
 }
 
-/// Wraps `body` so it runs only where the Media Session API exists.
-fn guarded(body: &str) -> String {
-    format!("if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') {{ {body} }}")
-}
-
-/// Sets (or with `None` clears) `navigator.mediaSession.metadata`.
-pub fn metadata_script(meta: Option<&Metadata>) -> String {
+/// The `navigator.mediaSession.metadata` to set (`null` clears it): artwork in every OS size.
+pub fn metadata_json(meta: Option<&Metadata>) -> serde_json::Value {
     let Some(meta) = meta else {
-        return guarded(
-            "navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = \"none\";",
-        );
+        return serde_json::Value::Null;
     };
     let artwork: Vec<_> = meta
         .artwork
@@ -72,72 +65,57 @@ pub fn metadata_script(meta: Option<&Metadata>) -> String {
             })
         })
         .collect();
-    let data = json!({
+    json!({
         "title": meta.title,
         "artist": meta.artist,
         "album": meta.album,
         "artwork": artwork,
-    });
-    guarded(&format!(
-        "const m = {data}; m.artwork = m.artwork.map((a) => ({{ ...a, src: new URL(a.src, location.origin).href }})); \
-         navigator.mediaSession.metadata = new MediaMetadata(m);"
-    ))
+    })
 }
 
-/// Sets `navigator.mediaSession.playbackState` (`playing`, `paused` or `none`).
-pub fn state_script(state: &str) -> String {
-    let state = match state {
-        "playing" | "paused" => state,
+/// `navigator.mediaSession.playbackState`: `playing`, `paused` or `none`.
+pub fn playback_state(state: &str) -> &'static str {
+    match state {
+        "playing" => "playing",
+        "paused" => "paused",
         _ => "none",
-    };
-    guarded(&format!(
-        "navigator.mediaSession.playbackState = \"{state}\";"
-    ))
+    }
 }
 
-/// Tells the OS where playback stands, for its scrubber.
-pub fn position_script(duration: f64, position: f64) -> String {
-    if !(duration.is_finite() && duration > 0.0 && position.is_finite()) {
-        return String::new();
+/// Where playback stands, for the OS scrubber; `None` without a known duration.
+pub fn position(duration: f64, position: f64) -> Option<serde_json::Value> {
+    (duration.is_finite() && duration > 0.0 && position.is_finite()).then(|| {
+        json!({
+            "duration": duration,
+            "playbackRate": 1,
+            "position": position.clamp(0.0, duration),
+        })
+    })
+}
+
+/// Sets the metadata (`aether.mediaMetadata`; nothing in SSR or tests).
+pub fn set_metadata(meta: Option<&Metadata>) {
+    crate::ui::bridge("mediaMetadata", vec![to_js(metadata_json(meta))]);
+}
+
+pub fn set_state(state: &str) {
+    crate::ui::bridge("mediaState", vec![crate::ui::js(playback_state(state))]);
+}
+
+pub fn set_position(duration: f64, at: f64) {
+    if let Some(state) = position(duration, at) {
+        crate::ui::bridge("mediaPosition", vec![to_js(state)]);
     }
-    let state = json!({
-        "duration": duration,
-        "playbackRate": 1,
-        "position": position.clamp(0.0, duration),
-    });
-    guarded(&format!(
-        "if ('setPositionState' in navigator.mediaSession) {{ try {{ navigator.mediaSession.setPositionState({state}); }} catch (e) {{}} }}"
-    ))
 }
 
 /// Installs the action handlers once; each writes a command into the bridge input.
-pub fn handlers_script() -> String {
-    guarded(&format!(
-        "const send = (command) => {{ const bridge = document.getElementById('{BRIDGE_ID}'); \
-         if (!bridge) return; bridge.value = command; bridge.dispatchEvent(new Event('input', {{ bubbles: true }})); }}; \
-         const set = (action, handler) => {{ try {{ navigator.mediaSession.setActionHandler(action, handler); }} catch (e) {{}} }}; \
-         set('play', () => send('play')); \
-         set('pause', () => send('pause')); \
-         set('previoustrack', () => send('previous')); \
-         set('nexttrack', () => send('next')); \
-         set('seekbackward', (d) => send('seekby:' + -(d.seekOffset || 10))); \
-         set('seekforward', (d) => send('seekby:' + (d.seekOffset || 10))); \
-         set('seekto', (d) => {{ if (d.seekTime !== undefined) send('seekto:' + d.seekTime); }});"
-    ))
+pub fn install_handlers() {
+    crate::ui::bridge("mediaHandlers", vec![crate::ui::js(BRIDGE_ID)]);
 }
 
-/// Runs a script from this module in the page (nothing during SSR or native tests, or for an empty one).
-/// `fetch`, not `exec`: a script ending in an assignment (`playbackState = "paused"`) makes `eval`
-/// return that string, and `exec` panics on any value but null ("Expected null, got string").
-pub fn run(script: String) {
-    if script.is_empty() || !vertigo::get_driver().is_browser() {
-        return;
-    }
-    let _ = vertigo::get_driver()
-        .dom_access()
-        .root("window")
-        .call("eval", vec![vertigo::JsJson::String(script)])
-        .fetch();
+/// A JSON value as text: `bridge.js` reads it with `JSON.parse`, never as code.
+fn to_js(value: serde_json::Value) -> vertigo::JsJson {
+    crate::ui::js(value.to_string())
 }
 
 /// A media-session action as the player applies it.
@@ -227,54 +205,22 @@ mod tests {
     }
 
     #[test]
-    fn scripts_are_guarded_and_carry_the_text_as_json() {
+    fn the_os_gets_every_cover_size_and_a_clamped_position() {
         let meta = Metadata {
             title: "Quote \" and </script>".into(),
             artist: "Ä".into(),
             album: "B".into(),
             artwork: Some("/c".into()),
         };
-        let script = metadata_script(Some(&meta));
-        assert!(
-            script.starts_with("if ('mediaSession' in navigator"),
-            "{script}"
-        );
-        assert!(script.contains("new MediaMetadata("), "{script}");
-        // The title travels as a JSON string, escaped.
-        assert!(script.contains(r#"Quote \" and </script>"#), "{script}");
-        assert!(script.contains("512x512"), "{script}");
-        let cleared = metadata_script(None);
-        assert!(cleared.contains("metadata = null"), "{cleared}");
-        assert!(state_script("paused").contains("playbackState = \"paused\""));
-        assert!(state_script("bogus").contains("\"none\""));
-        let pos = position_script(200.0, 250.0);
-        assert!(pos.contains("setPositionState"), "{pos}");
-        assert!(
-            pos.contains("\"position\":200"),
-            "the position never passes the end: {pos}"
-        );
-        assert_eq!(position_script(0.0, 3.0), "");
-    }
-
-    #[test]
-    fn handlers_cover_the_upstream_actions() {
-        let script = handlers_script();
-        assert!(
-            script.starts_with("if ('mediaSession' in navigator"),
-            "{script}"
-        );
-        for action in [
-            "play",
-            "pause",
-            "previoustrack",
-            "nexttrack",
-            "seekbackward",
-            "seekforward",
-            "seekto",
-        ] {
-            assert!(script.contains(&format!("'{action}'")), "{action}");
-        }
-        assert!(script.contains(BRIDGE_ID));
+        let m = metadata_json(Some(&meta));
+        assert_eq!(m["title"], "Quote \" and </script>");
+        assert_eq!(m["artwork"].as_array().unwrap().len(), ARTWORK_SIZES.len());
+        assert_eq!(m["artwork"][5]["sizes"], "512x512");
+        assert!(metadata_json(None).is_null());
+        assert_eq!(playback_state("paused"), "paused");
+        assert_eq!(playback_state("bogus"), "none");
+        assert_eq!(position(200.0, 250.0).unwrap()["position"], 200.0);
+        assert_eq!(position(0.0, 3.0), None);
     }
 
     #[test]

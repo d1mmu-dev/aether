@@ -33,9 +33,9 @@ const SECURITY_HEADERS: &[(&str, &str)] = &[
     ("x-dns-prefetch-control", "on"),
     (
         "content-security-policy",
-        // No inline script (the pages load only `wasm_run.js` from 'self'); 'unsafe-eval' stays for
-        // WebAssembly and aether-web's `window.eval` bridges. No WebSocket is used: 'self' only.
-        "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; \
+        // No inline script and no `eval`: the pages load `wasm_run.js` and `/aether.js` from 'self';
+        // 'wasm-unsafe-eval' lets them compile WebAssembly and nothing else. No WebSocket: 'self'.
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
          img-src 'self' data: blob: https://cdn-images.dzcdn.net https://e-cdns-images.dzcdn.net \
          https://assets.pippa.io https://is1-ssl.mzstatic.com; media-src 'self' blob:; \
          connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; worker-src 'self'; \

@@ -85,19 +85,7 @@ pub fn with_current(options: &[Country], current: &str) -> Vec<Country> {
     list
 }
 
-/// The constant expression evaluated in the browser: the region names of [`CODES`] in `locale`, or
-/// `null` when the browser has no `Intl.DisplayNames`. Built only from the fixed code list and the
-/// locale's own identifier, never from user input.
-pub fn names_script(locale: Locale) -> String {
-    format!(
-        "(() => {{ try {{ const names = new Intl.DisplayNames([\"{}\"], {{ type: \"region\" }}); \
-         return \"{CODES}\".split(\" \").map((c) => names.of(c.toUpperCase()) || \"\"); }} \
-         catch (e) {{ return null; }} }})()",
-        locale.id()
-    )
-}
-
-/// The browser's answer to [`names_script`]: one string per code, else nothing usable.
+/// The browser's answer to `aether.countryNames`: one string per code, else nothing usable.
 pub fn parse_names(reply: &JsJson) -> Option<Vec<String>> {
     let JsJson::List(items) = reply else {
         return None;
@@ -128,7 +116,11 @@ pub fn options(locale: Locale) -> Rc<Vec<Country>> {
     }) {
         return hit;
     }
-    let reply = vertigo::js! { window.eval(names_script(locale)) };
+    let codes = CODES.split(' ').map(crate::ui::js).collect();
+    let reply = crate::ui::bridge(
+        "countryNames",
+        vec![crate::ui::js(locale.id()), JsJson::List(codes)],
+    );
     let list = Rc::new(match parse_names(&reply) {
         Some(names) => labelled(locale, &names),
         None => fallback(),
@@ -263,15 +255,6 @@ mod tests {
             label: "XK".into()
         }));
         assert_eq!(codes_of(&with_current(&list, "")), codes_of(&list));
-    }
-
-    #[test]
-    fn the_browser_script_names_every_code_in_the_interface_language() {
-        let pl = names_script(Locale::Pl);
-        assert!(pl.contains("new Intl.DisplayNames([\"pl\"]"), "{pl}");
-        assert!(pl.contains(CODES));
-        assert!(pl.contains("catch"));
-        assert!(names_script(Locale::En).contains("([\"en\"]"));
     }
 
     #[test]

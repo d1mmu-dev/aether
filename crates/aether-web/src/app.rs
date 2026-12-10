@@ -27,14 +27,11 @@ pub(crate) const COVER_CACHE: &str = "aether-images-v1";
 
 /// Empties the cover cache, then opens `url`; without the Cache API it just opens `url`.
 pub(crate) fn forget_covers_then_open(url: &str) {
-    let script = format!(
-        "(window.caches ? caches.delete('{COVER_CACHE}') : Promise.resolve()).catch(function () {{}}).then(function () {{ window.location.replace({}); }})",
-        serde_json::Value::from(url)
+    crate::ui::bridge(
+        "forgetCoversThenOpen",
+        vec![crate::ui::js(COVER_CACHE), crate::ui::js(url)],
     );
-    vertigo::js! { window.eval(script) };
 }
-
-const REGISTER_WORKER: &str = "if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(function () {}); }";
 
 pub fn render() -> DomNode {
     let session = Session::new(Rc::new(BrowserStorage));
@@ -84,7 +81,7 @@ pub fn render() -> DomNode {
     // Upstream `ServiceWorkerRegistration`: the worker caches cover art and shows the offline page. Browsers
     // without one, or an insecure origin, simply go on without it.
     if get_driver().is_browser() {
-        vertigo::js! { window.eval(REGISTER_WORKER) };
+        crate::ui::bridge("registerWorker", Vec::new());
     }
 
     // Media URLs carry a stream token (D-389): every request makes sure of it, and this keeps it
@@ -259,6 +256,8 @@ pub fn render() -> DomNode {
                 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
                 <meta name="apple-mobile-web-app-title" content={DOCUMENT_TITLE} />
                 <style>{stylesheet()}</style>
+                // The page's bridge scripts (`bridge.js`, tint, progress, vibe map): no `eval`.
+                <script src="/aether.js"></script>
             </head>
             <body class="antialiased">
                 {body}

@@ -100,7 +100,7 @@ impl Player {
         if !get_driver().is_browser() {
             return input.into();
         }
-        media_session::run(media_session::handlers_script());
+        media_session::install_handlers();
         let shown = {
             let (current, locale) = (self.current(), locale);
             let me = me.clone();
@@ -114,7 +114,7 @@ impl Player {
             })
         };
         input.append_drop_resource(shown.subscribe(|meta: Option<media_session::Metadata>| {
-            media_session::run(media_session::metadata_script(meta.as_ref()));
+            media_session::set_metadata(meta.as_ref());
         }));
         let state = {
             let (current, playing) = (self.current(), self.0.playing.clone());
@@ -125,7 +125,7 @@ impl Player {
             })
         };
         input.append_drop_resource(state.subscribe(|state: &'static str| {
-            media_session::run(media_session::state_script(state));
+            media_session::set_state(state);
         }));
         input.into()
     }

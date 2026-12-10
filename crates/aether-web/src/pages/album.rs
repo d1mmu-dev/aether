@@ -257,9 +257,6 @@ pub(super) fn hero(ctx: &Ctx, hero: Hero) -> DomNode {
 /// The page element carrying the cover palette (upstream `useImageColor`): `tint.js` reads `data-tint-src` and
 /// sets `--hero-tint` / `--page-tint` on it. Installs the script once in the browser.
 pub(super) fn tint_scope(root: vertigo::DomElement, src: Option<&str>) -> vertigo::DomElement {
-    if get_driver().is_browser() {
-        vertigo::js! { window.eval(TINT_JS) };
-    }
     match src {
         Some(src) => root
             .attr("data-tint-src", src.to_owned())
@@ -267,8 +264,6 @@ pub(super) fn tint_scope(root: vertigo::DomElement, src: Option<&str>) -> vertig
         None => root,
     }
 }
-
-const TINT_JS: &str = include_str!("tint.js");
 
 /// Upstream `MetadataEditControls`' "Edited" mark beside a title with user overrides.
 pub(super) fn edited_mark(ctx: &Ctx, edited: bool) -> DomNode {

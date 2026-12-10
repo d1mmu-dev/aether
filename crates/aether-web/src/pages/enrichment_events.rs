@@ -67,8 +67,6 @@ pub(crate) fn subscribe(client: &ApiClient, refresh: impl Fn() + 'static) -> Dom
             }
         }));
     if get_driver().is_browser() {
-        let script = include_str!("progress.js");
-        vertigo::js! {window.eval(script)};
         let init = me.clone();
         get_driver().spawn(async move {
             if init.alive.get() {
