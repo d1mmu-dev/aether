@@ -33,6 +33,60 @@ The bundled Postgres gets a random password on first start (`/data/postgres-pass
 root only) and aether connects as an unprivileged `aether` role. Put your
 music in `./music` or set `MUSIC_DIR` to its location (mounted read-write at `/music`; embeddings keep a private snapshot directory `/music/.aether-snapshots` on the same mount, see [docs/m4-input-snapshots.md](docs/m4-input-snapshots.md)); the `.aether-snapshots` directory is visible in the library on the host. A read-only library cannot hold the snapshots: either disable embeddings (`DISABLE_CLAP=true`) or use a separate read-write mount with reflink support (Btrfs, XFS `reflink=1`) for the library and the snapshot directory.
 
+### Docker Compose example
+
+No clone needed: save this as `compose.yml` in an empty directory, set the music path, and run
+`docker compose up -d`. The first start builds the image from this repository (about 20–40 minutes,
+it compiles the Rust code); later starts take seconds. Then open <http://localhost:3030> and register:
+the first account becomes the admin.
+
+```yaml
+services:
+  aether:
+    build: https://github.com/d1mmu-dev/aether.git#main
+    image: aether:local
+    ports:
+      # This machine only. For other devices on a trusted LAN use "3030:3030"; on the internet keep
+      # this line and put a TLS reverse proxy in front (see "Exposing it").
+      - "127.0.0.1:3030:3030"
+    volumes:
+      # Your music, read-write: embeddings keep a private snapshot directory on the same mount.
+      - /path/to/music:/music
+      - aether_data:/data
+      # Optional: the CLAP model (clap/) and vibe assets (vibe/), see "Vibe engine".
+      # - /path/to/models:/models:ro
+    environment:
+      - AETHER_SNAPSHOT_DIR=/music/.aether-snapshots
+      - TZ=Europe/Warsaw
+      # - AETHER_CLAP_MODEL_DIR=/models/clap
+      # - AETHER_VIBE_ASSET_DIR=/models/vibe
+      # Behind a reverse proxy: its address, and the public URL.
+      # - AETHER_TRUSTED_PROXIES=172.16.0.0/12
+      # - AETHER_PUBLIC_URL=https://music.example.com
+    # Hardening: a read-only image, no privilege gain, only the capabilities the entrypoint needs
+    # (start Postgres, fix volume owners, drop to the aether user, forward the stop signal).
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run/postgresql:mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+    pids_limit: 1024
+    # Raise for big libraries with CLAP analysis on the CPU.
+    mem_limit: 8g
+    restart: unless-stopped
+    # aether drains for up to 10 s, then the bundled Postgres needs time to stop cleanly.
+    stop_grace_period: 30s
+
+volumes:
+  aether_data: {}
+```
+
+Upgrade with `docker compose build --pull && docker compose up -d` (back up first, see below).
+The image bundles Postgres, so this one service is the whole server.
+
 ### Backups and upgrades
 
 Back up the database before every upgrade: a new image runs its migrations on start, and there
@@ -40,9 +94,9 @@ is no downgrade. With the bundled Postgres (run in the directory of your compose
 
 ```bash
 # backup (the server can keep running)
-docker compose exec -T aether gosu postgres pg_dump -Fc aether > aether.dump
+(umask 077; docker compose exec -T aether gosu postgres pg_dump -Fc aether > aether.dump)
 
-# upgrade
+# upgrade (a clone of this repository; with the example above: docker compose build --pull)
 git pull && docker compose up -d --build
 
 # restore (stops aether, loads the dump into /data/postgres, starts aether again)
@@ -57,9 +111,9 @@ models stay where they are. Saved secrets (API keys, 2FA) are encrypted with the
 
 ### Exposing it
 
-Compose publishes port 3030 on every interface over plain HTTP. On anything but a trusted LAN put
-it behind a TLS reverse proxy (Caddy, nginx, Traefik) and publish only on loopback:
-`ports: ["127.0.0.1:3030:3030"]`. Behind HTTPS the sign-in cookie gets `Secure` when the proxy
+Compose publishes port 3030 on loopback only, over plain HTTP. For a trusted LAN publish it on
+every interface (`ports: ["3030:3030"]`). On the internet keep loopback and put a TLS reverse proxy
+(Caddy, nginx, Traefik) in front. Behind HTTPS the sign-in cookie gets `Secure` when the proxy
 sends `X-Forwarded-Proto: https`. The sign-in limiter counts attempts per client address: set
 `AETHER_TRUSTED_PROXIES` to the proxy's address (a proxy on the host or in the compose network
 reaches the container from a Docker bridge address: `172.16.0.0/12`), or every client shares the proxy's address and one person guessing at a username
@@ -224,8 +278,8 @@ AETHER_MODELS_DIR=/path/to/models docker compose -f docker-compose.ml.yml up -d 
 Then list `http://<that-machine>:3033` in **Settings → Library → Remote machine learning**, one URL per line. The hub
 sends each track's analysis to the first server that answers and tries the next one when it fails; with none
 answering it analyses locally (its GPU, else the CPU), shows the error next to the URL and alerts the administrators
-until the server is back. Optionally protect the server with a key: start it with `AETHER_ML_API_KEY` (16-200 visible
-ASCII characters, e.g. `openssl rand -hex 32`) and enter the same key under the URLs in Settings; it is stored
+until the server is back. Protect the server with a key (`docker-compose.ml.yml` requires one): start it with
+`AETHER_ML_API_KEY` (16-200 visible ASCII characters, e.g. `openssl rand -hex 32`, in a `.env` file) and enter the same key under the URLs in Settings; it is stored
 encrypted, sent as `Authorization: Bearer`, and a server refusing it shows "the API key is missing or wrong". The
 traffic is plain HTTP unless you put the server behind TLS, so keep its port on a trusted network either way.
 
