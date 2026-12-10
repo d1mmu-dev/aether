@@ -1052,15 +1052,9 @@ mod appearance {
     use aether_api::AppState;
     use aether_test_support::profiles::{SeededAccount, SeededProfile, seed_two_accounts};
 
-    fn token(state: &AppState, account: &SeededAccount, profile: &SeededProfile) -> String {
+    async fn token(state: &AppState, account: &SeededAccount, profile: &SeededProfile) -> String {
         let user = &account.user;
-        state.jwt.issue_access(
-            user.account(),
-            profile.id,
-            &user.username,
-            &user.role,
-            user.token_version,
-        )
+        common::session_token(state, user, profile.id).await
     }
 
     async fn post(
@@ -1200,10 +1194,10 @@ mod appearance {
         let server = axum_test::TestServer::new(aether_api::router(state.clone())).unwrap();
         let a = &accounts.a;
         let b = &accounts.b;
-        let main = token(&state, a, &a.main);
-        let kids = token(&state, a, &a.kids);
-        let standard = token(&state, a, &a.standard);
-        let other = token(&state, b, &b.main);
+        let main = token(&state, a, &a.main).await;
+        let kids = token(&state, a, &a.kids).await;
+        let standard = token(&state, a, &a.standard).await;
+        let other = token(&state, b, &b.main).await;
         // Main and kids profiles may both choose (same allowed values).
         for (t, locale, theme) in [(&kids, "pl", "daylight"), (&main, "en", "graphite")] {
             server

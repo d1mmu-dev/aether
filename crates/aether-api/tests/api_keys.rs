@@ -297,13 +297,7 @@ async fn profile_token(
     .await
     .unwrap()
     .unwrap();
-    let token = state.jwt.issue_access(
-        user.account(),
-        profile.id,
-        &user.username,
-        &user.role,
-        user.token_version,
-    );
+    let token = common::session_token(state, user, profile.id).await;
     (profile.id, token)
 }
 
@@ -581,7 +575,11 @@ async fn an_admin_app_token_is_refused_on_admin_routes(pool: PgPool) {
     let artist = Uuid::now_v7();
     let refused: Vec<(&str, String, Value)> = vec![
         ("GET", "/api/system-settings".into(), json!({})),
-        ("POST", "/api/system-settings".into(), json!({"registrationOpen": true})),
+        (
+            "POST",
+            "/api/system-settings".into(),
+            json!({"registrationOpen": true}),
+        ),
         (
             "POST",
             "/api/soulseek/account".into(),

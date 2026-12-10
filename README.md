@@ -421,7 +421,7 @@ Upstream's names are kept.
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` or `silent`. |
 | `ALLOWED_ORIGINS` | unset (any origin) | Comma-separated CORS origins. |
 | `AETHER_TRUSTED_PROXIES` | unset | Reverse proxies (IPs or CIDRs, comma-separated) whose `X-Forwarded-For` names the client for the sign-in limiter. |
-| `SESSION_SECRET` | generated | JWT signing secret; overrides the generated one. |
+| `SESSION_SECRET` | generated | JWT signing secret; overrides the generated one. At least 32 bytes (`openssl rand -base64 32`), or startup stops. |
 | `SETTINGS_ENCRYPTION_KEY` | generated | Key for encrypted settings; overrides the generated one. |
 
 New in aether:

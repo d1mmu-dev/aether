@@ -356,19 +356,22 @@ async fn a_stream_token_ends_with_its_sign_in(pool: PgPool) {
         .assert_status(StatusCode::UNAUTHORIZED);
 }
 
-/// Audit quality A-3: a token without a sign-in session (from before sessions existed) is not
-/// turned into a fresh one, so signing out stays final.
+/// Security review D-4: an access token without a sign-in session (from before sessions existed,
+/// or forged with a leaked secret) is refused everywhere, and never turned into a fresh one.
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
-async fn a_token_without_a_session_is_not_renewed(pool: PgPool) {
+async fn a_token_without_a_session_is_refused(pool: PgPool) {
     let state = common::state(pool);
     let (ana, _) = common::user_with_token(&state, "ana").await;
-    let old = state.jwt.issue_access(
-        ana.account(),
-        ana.main_profile(),
-        &ana.username,
-        &ana.role,
-        ana.token_version,
-    );
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let old = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        &json!({
+            "userId": ana.id, "username": ana.username, "role": ana.role,
+            "tokenVersion": ana.token_version, "iat": now, "exp": now + 3600,
+        }),
+        &jsonwebtoken::EncodingKey::from_secret(common::SECRET.as_bytes()),
+    )
+    .unwrap();
     let server = TestServer::new(aether_api::router(state)).unwrap();
     let main = ana.main_profile().into_uuid();
     server
@@ -381,6 +384,11 @@ async fn a_token_without_a_session_is_not_renewed(pool: PgPool) {
         .post("/api/auth/change-password")
         .authorization_bearer(&old)
         .json(&json!({ "currentPassword": "password1", "newPassword": "password2" }))
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    server
+        .get("/api/auth/me")
+        .authorization_bearer(&old)
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
 }

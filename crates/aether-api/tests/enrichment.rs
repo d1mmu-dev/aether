@@ -150,13 +150,7 @@ async fn podcast_refresh_failure_shows_in_http_counts_and_retries(pool: PgPool) 
     .execute(&pool)
     .await
     .unwrap();
-    let admin = state.jwt.issue_access(
-        user.account(),
-        user.main_profile(),
-        &user.username,
-        &user.role,
-        user.token_version,
-    );
+    let admin = common::session_token(&state, &user, user.main_profile()).await;
 
     let srv = TestServer::new(aether_api::router(state.clone())).unwrap();
 

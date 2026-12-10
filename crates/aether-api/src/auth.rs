@@ -150,7 +150,7 @@ pub async fn authenticate(
         return Ok(None);
     };
     match claims.kind() {
-        None | Some(TokenKind::Refresh) => return Ok(None),
+        None => return Ok(None),
         Some(TokenKind::Stream) if !is_media_path(path) => return Ok(None),
         Some(TokenKind::Access | TokenKind::Stream) => {}
     }

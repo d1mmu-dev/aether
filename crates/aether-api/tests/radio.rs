@@ -72,13 +72,7 @@ async fn env_with(pool: PgPool, songs: &[Song], stats: &[(&str, f64)], heads: bo
     .unwrap()
     .unwrap()
     .id;
-    let kid = state.jwt.issue_access(
-        ana_user.account(),
-        kid_profile,
-        &ana_user.username,
-        &ana_user.role,
-        ana_user.token_version,
-    );
+    let kid = common::session_token(&state, &ana_user, kid_profile).await;
     let (bob_user, bob) = common::user_with_token(&state, "bob").await;
     Env {
         server: TestServer::new(aether_api::router(state)).unwrap(),

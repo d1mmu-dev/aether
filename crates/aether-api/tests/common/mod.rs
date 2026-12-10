@@ -71,3 +71,19 @@ pub async fn media_token(server: &axum_test::TestServer, access: &str) -> String
         .unwrap()
         .to_owned()
 }
+
+/// Upstream's refresh JWT (`type: refresh`) for `user`, signed with the test secret: Aether's
+/// refresh tokens are opaque, so this must never authenticate.
+#[allow(dead_code)]
+pub fn upstream_refresh_jwt(user: &User) -> String {
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        &serde_json::json!({
+            "userId": user.id, "tokenVersion": user.token_version, "type": "refresh",
+            "iat": now, "exp": now + 3600,
+        }),
+        &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()),
+    )
+    .unwrap()
+}

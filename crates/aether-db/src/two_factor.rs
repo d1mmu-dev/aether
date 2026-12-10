@@ -165,7 +165,8 @@ pub async fn reset(pool: &PgPool, user: Uuid) -> sqlx::Result<bool> {
     .bind(user)
     .execute(&mut *tx)
     .await?;
-    crate::api_keys::delete_all_for_account(&mut tx, aether_core::profile::AccountId::new(user)).await?;
+    crate::api_keys::delete_all_for_account(&mut tx, aether_core::profile::AccountId::new(user))
+        .await?;
     tx.commit().await?;
     Ok(done.rows_affected() == 1)
 }

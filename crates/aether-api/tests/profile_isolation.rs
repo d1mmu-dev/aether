@@ -127,18 +127,12 @@ impl World {
     }
 
     /// An access token of `who`'s session.
-    fn token(&self, who: Who) -> String {
+    async fn token(&self, who: Who) -> String {
         let user = match who {
             Who::AMain | Who::AKids | Who::AStandard => &self.accounts.a.user,
             Who::BMain | Who::BKids => &self.accounts.b.user,
         };
-        self.state.jwt.issue_access(
-            user.account(),
-            self.profile(who).id,
-            &user.username,
-            &user.role,
-            user.token_version,
-        )
+        common::session_token(&self.state, user, self.profile(who).id).await
     }
 
     async fn send(&self, who: Who, method: &str, path: &str, body: Option<Value>) -> TestResponse {
@@ -149,7 +143,7 @@ impl World {
             "DELETE" => self.server.delete(path),
             _ => unreachable!(),
         }
-        .authorization_bearer(self.token(who));
+        .authorization_bearer(self.token(who).await);
         match body {
             Some(body) => req.json(&body).await,
             None => req.await,
@@ -643,13 +637,7 @@ async fn profile_names_stay_in_the_account(pool: PgPool) {
 async fn write_hide(w: &World, who: Who, n: usize) -> String {
     // A public playlist of a profile outside the matrix (B's standard one).
     let b_standard = &w.accounts.b;
-    let token = w.state.jwt.issue_access(
-        b_standard.user.account(),
-        b_standard.standard.id,
-        &b_standard.user.username,
-        &b_standard.user.role,
-        b_standard.user.token_version,
-    );
+    let token = common::session_token(&w.state, &b_standard.user, b_standard.standard.id).await;
     let res = w
         .server
         .post("/api/playlists")

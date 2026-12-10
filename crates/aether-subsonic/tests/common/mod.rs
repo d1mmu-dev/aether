@@ -134,3 +134,23 @@ pub fn ts_params(secret: &str) -> [(String, String); 2] {
     let t = hex::encode(Md5::digest(format!("{secret}{salt}")));
     [("t".to_owned(), t), ("s".to_owned(), salt)]
 }
+
+/// An access token of a real sign-in session of `user` as `profile`.
+#[allow(dead_code)]
+pub async fn session_token(
+    state: &AppState,
+    user: &User,
+    profile: aether_core::profile::ProfileId,
+) -> String {
+    let owner = aether_api::sessions::Owner {
+        account: user.account(),
+        profile,
+        username: &user.username,
+        role: &user.role,
+        token_version: user.token_version,
+    };
+    aether_api::sessions::start(state, &owner, &axum::http::HeaderMap::new())
+        .await
+        .unwrap()
+        .access
+}

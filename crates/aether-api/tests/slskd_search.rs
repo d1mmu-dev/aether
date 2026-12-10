@@ -373,13 +373,7 @@ async fn a_sibling_profile_of_the_same_account_cannot_read_a_search(pool: PgPool
     .await
     .unwrap()
     .unwrap();
-    let teen_token = state.jwt.issue_access(
-        ana.account(),
-        teen.id,
-        &ana.username,
-        &ana.role,
-        ana.token_version,
-    );
+    let teen_token = common::session_token(&state, &ana, teen.id).await;
     let server = TestServer::new(aether_api::router(state)).unwrap();
     configure(
         &server,

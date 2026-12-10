@@ -215,13 +215,7 @@ async fn env(pool: PgPool, catalog: Vec<Release>) -> Env {
     .unwrap()
     .unwrap()
     .id;
-    let kid = state.jwt.issue_access(
-        admin_user.account(),
-        kid_profile,
-        &admin_user.username,
-        &admin_user.role,
-        admin_user.token_version,
-    );
+    let kid = common::session_token(&state, &admin_user, kid_profile).await;
     // The server was set up long ago and the library holds old analysis: an upgrade.
     set_installed(&pool, OLD).await;
     Env {

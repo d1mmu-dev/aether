@@ -357,6 +357,9 @@ fn slskd_managed(
     }))
 }
 
+/// The shortest `SESSION_SECRET` accepted (the generated one is 32 random bytes, base64).
+pub const MIN_SESSION_SECRET_BYTES: usize = 32;
+
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum ConfigError {
     #[error("missing required environment variable {0}")]
@@ -666,7 +669,19 @@ impl Config {
                 .transpose()?
                 .unwrap_or_default(),
             log_level: value("LOG_LEVEL").unwrap_or_else(|| "info".into()),
-            session_secret: value("SESSION_SECRET"),
+            session_secret: match value("SESSION_SECRET") {
+                // A short HS256 secret falls to an offline guess from any captured token.
+                Some(raw) if raw.len() < MIN_SESSION_SECRET_BYTES => {
+                    return Err(ConfigError::OutOfRange {
+                        name: "SESSION_SECRET",
+                        value: format!("{} bytes", raw.len()),
+                        allowed: format!(
+                            "at least {MIN_SESSION_SECRET_BYTES} bytes, e.g. openssl rand -base64 32"
+                        ),
+                    });
+                }
+                secret => secret,
+            },
             settings_encryption_key: value("SETTINGS_ENCRYPTION_KEY"),
             watch_mode,
             watch_poll_secs,
@@ -1096,7 +1111,7 @@ mod tests {
         );
         let config = key(&[
             ("ACOUSTID_CLIENT_KEY", " abc123XYZ "),
-            ("SESSION_SECRET", "sess-secret-value"),
+            ("SESSION_SECRET", "sess-secret-value-of-thirty-two-b"),
             ("SETTINGS_ENCRYPTION_KEY", "enc-secret-value"),
         ]);
         assert_eq!(config.acoustid_client_key.as_deref(), Some("abc123XYZ"));
@@ -1276,12 +1291,26 @@ mod tests {
             ("PORT", "3111"),
             ("AETHER_BIND_HOST", "127.0.0.1"),
             ("AETHER_DATA_DIR", "/srv/aether"),
-            ("SESSION_SECRET", "s3cret"),
+            ("SESSION_SECRET", "a-session-secret-of-32-bytes-ok!"),
         ]))
         .unwrap();
         assert_eq!(config.bind_addr, "127.0.0.1:3111".parse().unwrap());
         assert_eq!(config.data_dir, PathBuf::from("/srv/aether"));
-        assert_eq!(config.session_secret.as_deref(), Some("s3cret"));
+        assert_eq!(
+            config.session_secret.as_deref(),
+            Some("a-session-secret-of-32-bytes-ok!")
+        );
+    }
+
+    #[test]
+    fn a_short_session_secret_stops_startup() {
+        let err = Config::from_lookup(lookup(&[
+            ("DATABASE_URL", "postgres://x"),
+            ("SESSION_SECRET", "s3cret"),
+        ]))
+        .unwrap_err();
+        assert!(err.to_string().contains("SESSION_SECRET"), "{err}");
+        assert!(!err.to_string().contains("s3cret"), "{err}");
     }
 
     #[test]

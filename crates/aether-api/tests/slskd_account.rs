@@ -491,13 +491,7 @@ async fn sibling_token(env: &Env, kind: ProfileKind) -> String {
     .await
     .unwrap()
     .unwrap();
-    env.state.jwt.issue_access(
-        env.user.account(),
-        profile.id,
-        &env.user.username,
-        &env.user.role,
-        env.user.token_version,
-    )
+    common::session_token(&env.state, &env.user, profile.id).await
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
