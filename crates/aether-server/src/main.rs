@@ -164,6 +164,17 @@ async fn hub() -> anyhow::Result<()> {
         .with_library_services(
             aether_api::LibraryServices::new(config.watch_mode).with_sync_cron(sync_cron.clone()),
         );
+    // Kids profiles hide explicit music: read the advisory tag of tracks stored before it was.
+    {
+        let (pool, root) = (pool.clone(), library_root.get());
+        tokio::spawn(async move {
+            match aether_library::tags::fill_explicit(&pool, &root).await {
+                Ok(0) => {}
+                Ok(n) => info!(tracks = n, "read the explicit tag of older tracks"),
+                Err(error) => warn!(%error, "reading the explicit tag of older tracks stopped"),
+            }
+        });
+    }
     let library_ctx = aether_library::scan::LibraryCtx {
         pool: pool.clone(),
         root: library_root,

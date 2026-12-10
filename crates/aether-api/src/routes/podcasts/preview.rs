@@ -178,6 +178,8 @@ async fn preview_show(
         "snippet": snippet_json,
         "isSubscribed": is_subscribed,
         "subscribedPodcastId": subscribed_podcast_id,
+        // A kids profile gets 404 for an explicit show (`crate::kids`).
+        "explicit": show.explicit,
     });
     super::ai::put_label(&mut body, label);
     Ok(Json(body))

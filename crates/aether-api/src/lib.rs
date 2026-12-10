@@ -5,6 +5,7 @@ pub mod auth;
 pub mod error;
 pub mod events;
 pub mod extract;
+pub mod kids;
 pub mod login_limit;
 pub mod media;
 pub mod mood_counts;

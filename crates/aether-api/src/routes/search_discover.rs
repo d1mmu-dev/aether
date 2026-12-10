@@ -73,6 +73,8 @@ fn to_item(r: &Value) -> Value {
         "genres": genres,
         "categoryIds": aether_podcast::catalog::category_ids_from(r.get("genreIds")),
         "trackCount": r.get("trackCount").cloned().unwrap_or(Value::Null),
+        // Kids profiles do not see explicit shows (`crate::kids`).
+        "explicit": text("collectionExplicitness").as_deref() == Some("explicit"),
     })
 }
 

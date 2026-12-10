@@ -20,6 +20,7 @@ pub mod exclusions;
 pub mod genres;
 pub mod http_cache;
 pub mod identity;
+pub mod kids;
 pub mod library;
 pub mod lyrics;
 pub mod mixes;

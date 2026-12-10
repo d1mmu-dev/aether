@@ -69,6 +69,9 @@ pub struct LookupShow {
     pub author: String,
     pub cover_url: Option<String>,
     pub episode_count: i32,
+    /// Apple marks the show explicit (`collectionExplicitness`); kids profiles do not see it.
+    #[serde(default)]
+    pub explicit: bool,
 }
 
 /// A show as the discovery endpoints answer it (`DiscoveryItem`, `podcastCatalog.ts:317-347`).
@@ -333,6 +336,7 @@ fn lookup_show(r: &Value) -> LookupShow {
             .and_then(Value::as_i64)
             .and_then(|n| i32::try_from(n).ok())
             .unwrap_or(0),
+        explicit: text("collectionExplicitness").as_deref() == Some("explicit"),
     }
 }
 

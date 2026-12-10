@@ -12,6 +12,7 @@ mod i18n;
 mod icons;
 #[rustfmt::skip]
 mod icons_data;
+mod kids_allow;
 mod library_delete;
 mod library_moods;
 mod lyrics;

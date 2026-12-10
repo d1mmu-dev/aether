@@ -52,6 +52,8 @@ impl LibraryServices {
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
+    /// What kids profiles may not see, cached (`crate::kids`).
+    pub kids: crate::kids::KidsCache,
     pub jwt: Arc<JwtKeys>,
     pub events: EventBus,
     pub sse: Arc<SseRegistry>,
@@ -154,6 +156,7 @@ impl AppState {
         let net = Arc::new(Net::disabled());
         let podcast_catalog = aether_podcast::catalog::Catalog::new(net.clone(), pool.clone());
         Self {
+            kids: Default::default(),
             podcast_catalog,
             preview_feed_timeout: aether_podcast::preview::PREVIEW_RSS_TIMEOUT,
             settings: SettingsCache::new(pool.clone(), cipher.clone()),

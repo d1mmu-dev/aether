@@ -505,6 +505,16 @@ catalogue! {
     ProfileNamePlaceholder => ("Profile name (1–50 characters)", "Nazwa profilu (1–50 znaków)"),
     SaveProfile => ("Save profile", "Zapisz profil"),
     ProfileSaved => ("Profile saved", "Profil zapisany"),
+    KidsAllowedMusic => ("Allowed music", "Dozwolona muzyka"),
+    KidsAllowedNone => (
+        "Nothing approved: the whole library except explicit music. Approve artists, albums or playlists on their pages to allow only them.",
+        "Nic nie zatwierdzono: cała biblioteka bez muzyki explicit. Zatwierdź artystów, albumy lub playlisty na ich stronach, aby dopuścić tylko je."
+    ),
+    KidsAllowedSome => (
+        "Only these, and never explicit music. Approve more on artist, album or playlist pages.",
+        "Tylko to i nigdy muzyka explicit. Kolejne zatwierdzisz na stronach artystów, albumów i playlist."
+    ),
+    KidsWithdraw => ("Withdraw", "Cofnij"),
     ProfileDeleted => ("Profile and personal data deleted", "Usunięto profil i jego dane osobiste"),
     DeleteProfilePermanently => ("Delete profile permanently", "Usuń profil na zawsze"),
     DeleteProfileWarning => (
@@ -2006,6 +2016,16 @@ pub fn pl_plural(n: u64) -> PlPlural {
 }
 
 /// The profile counter, e.g. "2 / 5 profiles" (Polish avoids the plural with a label).
+/// The approval chip on an artist, album or playlist page, for the kids profile `name`.
+pub fn kids_allow_label(locale: Locale, name: &str, allowed: bool) -> String {
+    match (locale, allowed) {
+        (Locale::En, true) => format!("Allowed for {name}"),
+        (Locale::En, false) => format!("Allow for {name}"),
+        (Locale::Pl, true) => format!("Dozwolone dla: {name}"),
+        (Locale::Pl, false) => format!("Zezwól: {name}"),
+    }
+}
+
 pub fn profile_count(locale: Locale, count: usize, max: u32) -> String {
     match locale {
         Locale::En => format!("{count} / {max} profiles"),

@@ -49,8 +49,9 @@ fn id(n: u32) -> Uuid {
 
 /// Everything about a track row except what the merge may change (its album, the year
 /// conflict flag, its search vector and `updated_at`).
+// `explicit`: a later migration (0081) adds the column after the seed.
 const TRACK_FILE_DATA: &str = "SELECT to_jsonb(t) - 'album_id' - 'search' - 'updated_at'
-                                       - 'guessed' AS r, t.guessed - 'yearConflict' AS g
+                                       - 'guessed' - 'explicit' AS r, t.guessed - 'yearConflict' AS g
                                 FROM tracks t";
 
 /// The pre-0068 library: two duplicate groups and their references, plus look-alikes that are

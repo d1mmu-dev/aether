@@ -797,6 +797,7 @@ async fn store(
         None => library::upsert_track(&mut tx, t).await?,
     };
     genres::replace_track_genres(&mut tx, up.track, GenreSource::File, &raw.genres).await?;
+    aether_db::kids::set_explicit(&mut tx, up.track, raw.explicit).await?;
     match &raw.lyrics {
         Some(l) => {
             lyrics::upsert_embedded(&mut tx, up.track, l.plain.as_deref(), l.synced.as_deref())
