@@ -17,9 +17,6 @@ use crate::map;
 use crate::params::{Params, decode_password};
 use crate::response::{Answer, Node};
 
-/// As `POST /api/auth/create-user` and `change-password`.
-const MIN_PASSWORD_CHARS: usize = 6;
-
 pub fn add_routes(router: Router<SubsonicCtx>) -> Router<SubsonicCtx> {
     let router = add(router, "getUser", get_user);
     let router = add(router, "getUsers", get_users);
@@ -64,10 +61,10 @@ fn new_password(params: &Params) -> Result<Option<String>, SubsonicError> {
         None | Some("") => Ok(None),
         Some(raw) => {
             let password = decode_password(raw);
-            if password.chars().count() < MIN_PASSWORD_CHARS {
+            if !aether_api_types::auth::password_length_ok(&password) {
                 return Err(SubsonicError::new(
                     10,
-                    "Password must be at least 6 characters",
+                    "Password must be 8 to 256 characters",
                 ));
             }
             Ok(Some(password))

@@ -5,6 +5,15 @@ use uuid::Uuid;
 
 use crate::profiles::Profile;
 
+/// A new password's length in characters (Unicode scalar values). Every place that sets a
+/// password checks it (web forms, `/api`, Subsonic); existing passwords keep working.
+pub const PASSWORD_CHARS: std::ops::RangeInclusive<usize> = 8..=256;
+
+/// Whether `password` may be set as a new password.
+pub fn password_length_ok(password: &str) -> bool {
+    PASSWORD_CHARS.contains(&password.chars().count())
+}
+
 /// Body of `POST /auth/login` and `POST /onboarding/register`. Absent fields read as empty
 /// strings; the server rejects those itself with its own message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

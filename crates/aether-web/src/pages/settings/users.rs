@@ -22,8 +22,8 @@ pub fn validate(username: &str, password: &str, role: Role) -> Result<NewUser, M
     if !(1..=50).contains(&username.chars().count()) {
         return Err(Msg::UsersNameRule);
     }
-    if password.chars().count() < 6 {
-        return Err(Msg::PasswordTooShort);
+    if !aether_api_types::auth::password_length_ok(password) {
+        return Err(Msg::PasswordLength);
     }
     Ok(NewUser {
         username: username.to_owned(),
@@ -252,10 +252,10 @@ mod tests {
                 .unwrap()["role"],
             "admin"
         );
-        assert!(validate("x", "123456", Role::User).is_ok());
-        assert!(validate(&"ż".repeat(50), "123456", Role::User).is_ok());
-        assert!(validate(&"ż".repeat(51), "123456", Role::User).is_err());
-        assert!(validate("   ", "123456", Role::User).is_err());
-        assert!(validate("name", "12345", Role::User).is_err());
+        assert!(validate("x", "12345678", Role::User).is_ok());
+        assert!(validate(&"ż".repeat(50), "12345678", Role::User).is_ok());
+        assert!(validate(&"ż".repeat(51), "12345678", Role::User).is_err());
+        assert!(validate("   ", "12345678", Role::User).is_err());
+        assert!(validate("name", "1234567", Role::User).is_err());
     }
 }

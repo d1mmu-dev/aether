@@ -303,7 +303,7 @@ catalogue! {
     ),
     CreateAdminAccount => ("Create Your Admin Account", "Utwórz konto administratora"),
     ChooseUsername => ("Choose a username", "Wybierz nazwę użytkownika"),
-    AtLeastSixCharacters => ("At least 6 characters", "Co najmniej 6 znaków"),
+    PasswordLengthHint => ("8 to 256 characters", "Od 8 do 256 znaków"),
     ConfirmPassword => ("Confirm Password", "Potwierdź hasło"),
     ConfirmPasswordPlaceholder => ("Confirm your password", "Wpisz hasło ponownie"),
     Continue => ("Continue", "Dalej"),
@@ -359,7 +359,7 @@ catalogue! {
         "Username must be 3 to 50 characters",
         "Nazwa użytkownika musi mieć od 3 do 50 znaków",
     ),
-    PasswordTooShort => ("Password must be at least 6 characters", "Hasło musi mieć co najmniej 6 znaków"),
+    PasswordLength => ("Password must be 8 to 256 characters", "Hasło musi mieć od 8 do 256 znaków"),
     PasswordsDoNotMatch => ("Passwords do not match", "Hasła nie są zgodne"),
     // player
     NotPlaying => ("Not Playing", "Nic nie gra"),
@@ -415,7 +415,7 @@ catalogue! {
     Cancel => ("Cancel", "Anuluj"),
     CurrentPassword => ("Current password", "Obecne hasło"),
     NewPasswordLabel => ("New password (6+ characters)", "Nowe hasło (co najmniej 6 znaków)"),
-    NewPasswordPlaceholder => ("New password (min 6 characters)", "Nowe hasło (min. 6 znaków)"),
+    NewPasswordPlaceholder => ("New password (8 to 256 characters)", "Nowe hasło (od 8 do 256 znaków)"),
     ConfirmNewPassword => ("Confirm new password", "Potwierdź nowe hasło"),
     ChangePasswordButton => ("Change Password", "Zmień hasło"),
     PasswordChangeWarning => (
@@ -423,9 +423,9 @@ catalogue! {
         "Zmiana hasła wyloguje wszystkie aplikacje, które używają tych tokenów. Trzeba będzie utworzyć nowe.",
     ),
     EnterCurrentPassword => ("Enter your current password", "Wpisz obecne hasło"),
-    NewPasswordTooShort => (
-        "New password must be at least 6 characters",
-        "Nowe hasło musi mieć co najmniej 6 znaków",
+    NewPasswordLength => (
+        "New password must be 8 to 256 characters",
+        "Nowe hasło musi mieć od 8 do 256 znaków",
     ),
     /// The change-password success (200); the server's body is not shown.
     PasswordChanged => ("Password changed successfully", "Hasło zostało zmienione"),

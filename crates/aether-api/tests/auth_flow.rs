@@ -31,7 +31,7 @@ async fn fresh_install_status(pool: PgPool) {
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn first_registration_makes_an_admin_who_can_use_the_api(pool: PgPool) {
     let server = common::server(pool);
-    let res = register(&server, "ana", "secret1").await;
+    let res = register(&server, "ana", "secret12").await;
     res.assert_status_ok();
     let body: Value = res.json();
     assert_eq!(body["user"]["username"], "ana");
@@ -55,8 +55,10 @@ async fn first_registration_makes_an_admin_who_can_use_the_api(pool: PgPool) {
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn second_registration_is_refused_while_closed(pool: PgPool) {
     let server = common::server(pool);
-    register(&server, "ana", "secret1").await.assert_status_ok();
-    let res = register(&server, "ben", "secret1").await;
+    register(&server, "ana", "secret12")
+        .await
+        .assert_status_ok();
+    let res = register(&server, "ben", "secret12").await;
     res.assert_status(StatusCode::FORBIDDEN);
     res.assert_json(&json!({ "error": "Registration is closed" }));
 
@@ -71,10 +73,11 @@ async fn second_registration_is_refused_while_closed(pool: PgPool) {
 async fn registration_validates_input(pool: PgPool) {
     let server = common::server(pool);
     for (username, password) in [
-        ("ab", "secret1"),
-        (&"x".repeat(51)[..], "secret1"),
-        ("ana", "12345"),
-        ("   ab   ", "secret1"),
+        ("ab", "secret12"),
+        (&"x".repeat(51)[..], "secret12"),
+        ("ana", "1234567"),
+        ("ana", &"x".repeat(257)[..]),
+        ("   ab   ", "secret12"),
     ] {
         let res = register(&server, username, password).await;
         res.assert_status(StatusCode::BAD_REQUEST);
@@ -96,22 +99,24 @@ async fn registration_validates_input(pool: PgPool) {
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn registration_trims_the_username(pool: PgPool) {
     let server = common::server(pool);
-    let body: Value = register(&server, "  ana  ", "secret1").await.json();
+    let body: Value = register(&server, "  ana  ", "secret12").await.json();
     assert_eq!(body["user"]["username"], "ana");
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn login_checks_credentials(pool: PgPool) {
     let server = common::server(pool);
-    register(&server, "Ana", "secret1").await.assert_status_ok();
+    register(&server, "Ana", "secret12")
+        .await
+        .assert_status_ok();
 
-    for (u, p) in [("Ana", "wrong"), ("nobody", "secret1")] {
+    for (u, p) in [("Ana", "wrong"), ("nobody", "secret12")] {
         let res = login(&server, u, p).await;
         res.assert_status(StatusCode::UNAUTHORIZED);
         res.assert_json(&json!({ "error": "Invalid credentials" }));
     }
 
-    let res = login(&server, " ana ", "secret1").await;
+    let res = login(&server, " ana ", "secret12").await;
     res.assert_status_ok();
     let body: Value = res.json();
     assert!(body["token"].is_string());
@@ -131,8 +136,8 @@ async fn login_requires_both_fields(pool: PgPool) {
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn refresh_issues_new_tokens(pool: PgPool) {
     let server = common::server(pool);
-    register(&server, "ana", "secret1").await;
-    let body: Value = login(&server, "ana", "secret1").await.json();
+    register(&server, "ana", "secret12").await;
+    let body: Value = login(&server, "ana", "secret12").await.json();
 
     let res = server
         .post("/api/auth/refresh")
@@ -163,8 +168,8 @@ async fn refresh_issues_new_tokens(pool: PgPool) {
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn revoked_tokens_stop_working(pool: PgPool) {
     let server = common::server(pool.clone());
-    register(&server, "ana", "secret1").await;
-    let body: Value = login(&server, "ana", "secret1").await.json();
+    register(&server, "ana", "secret12").await;
+    let body: Value = login(&server, "ana", "secret12").await.json();
     sqlx::query("UPDATE users SET token_version = token_version + 1")
         .execute(&pool)
         .await
@@ -186,7 +191,7 @@ async fn revoked_tokens_stop_working(pool: PgPool) {
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn completing_onboarding_shows_in_status(pool: PgPool) {
     let server = common::server(pool);
-    let body: Value = register(&server, "ana", "secret1").await.json();
+    let body: Value = register(&server, "ana", "secret12").await.json();
     let token = body["token"].as_str().unwrap();
 
     let status: Value = server
@@ -222,7 +227,7 @@ async fn completing_onboarding_shows_in_status(pool: PgPool) {
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn status_with_a_bad_token_falls_back_to_the_basic_answer(pool: PgPool) {
     let server = common::server(pool);
-    register(&server, "ana", "secret1").await;
+    register(&server, "ana", "secret12").await;
     let status: Value = server
         .get("/api/onboarding/status")
         .authorization_bearer("garbage")
@@ -242,7 +247,7 @@ async fn status_with_a_bad_token_falls_back_to_the_basic_answer(pool: PgPool) {
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn every_upstream_podcast_route_is_served(pool: PgPool) {
     let server = common::server(pool);
-    let body: Value = register(&server, "ana", "secret1").await.json();
+    let body: Value = register(&server, "ana", "secret12").await.json();
     let token = body["token"].as_str().unwrap();
     let id = "00000000-0000-7000-8000-000000000001";
     let ep = "00000000-0000-7000-8000-000000000002";
@@ -337,7 +342,7 @@ async fn every_upstream_podcast_route_is_served(pool: PgPool) {
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn features_m1_flags(pool: PgPool) {
     let server = common::server(pool);
-    let body: Value = register(&server, "ana", "secret1").await.json();
+    let body: Value = register(&server, "ana", "secret12").await.json();
     let token = body["token"].as_str().unwrap();
     server.get("/api/system/features").authorization_bearer(token).await.assert_json(&json!({
         "musicCNN": false, "vibeEmbeddings": false, "audiobookshelfEnabled": false, "fpcalc": false,
@@ -413,7 +418,7 @@ async fn logout_and_features(pool: PgPool) {
         .await
         .assert_json(&json!({ "message": "Logged out" }));
 
-    let body: Value = register(&server, "ana", "secret1").await.json();
+    let body: Value = register(&server, "ana", "secret12").await.json();
     let token = body["token"].as_str().unwrap();
     server
         .get("/api/system/features")

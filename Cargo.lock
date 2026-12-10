@@ -603,6 +603,7 @@ name = "aether-subsonic"
 version = "0.3.0"
 dependencies = [
  "aether-api",
+ "aether-api-types",
  "aether-core",
  "aether-db",
  "aether-ident",

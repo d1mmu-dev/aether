@@ -394,9 +394,9 @@ async fn change_password(
             "Current and new password are required".into(),
         ));
     }
-    if body.new_password.chars().count() < 6 {
+    if !aether_api_types::auth::password_length_ok(&body.new_password) {
         return Err(ApiError::BadRequest(
-            "New password must be at least 6 characters".into(),
+            "New password must be 8 to 256 characters".into(),
         ));
     }
     let user = users::find_by_id(&state.pool, auth.account.into_uuid())
@@ -475,9 +475,9 @@ async fn create_user(
         )));
     }
     users::check_new_username(&username).map_err(|e| ApiError::BadRequest(e.into()))?;
-    if body.password.chars().count() < 6 {
+    if !aether_api_types::auth::password_length_ok(&body.password) {
         return Err(ApiError::BadRequest(
-            "Password must be at least 6 characters".into(),
+            "Password must be 8 to 256 characters".into(),
         ));
     }
     let role = match body.role.as_deref() {
