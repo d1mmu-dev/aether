@@ -113,8 +113,8 @@ models stay where they are. Saved secrets (API keys, 2FA) are encrypted with the
 
 Compose publishes port 3030 on loopback only, over plain HTTP. For a trusted LAN publish it on
 every interface (`ports: ["3030:3030"]`). On the internet keep loopback and put a TLS reverse proxy
-(Caddy, nginx, Traefik) in front. Behind HTTPS the sign-in cookie gets `Secure` when the proxy
-sends `X-Forwarded-Proto: https`. The sign-in limiter counts attempts per client address: set
+(Caddy, nginx, Traefik) in front. Behind HTTPS the sign-in cookie gets `Secure`, and answers carry HSTS when a
+trusted proxy sends `X-Forwarded-Proto: https`. The sign-in limiter counts attempts per client address: set
 `AETHER_TRUSTED_PROXIES` to the proxy's address (a proxy on the host or in the compose network
 reaches the container from a Docker bridge address: `172.16.0.0/12`), or every client shares the proxy's address and one person guessing at a username
 blocks its password sign-in for everyone. `X-Forwarded-For` from any other peer is ignored.
@@ -278,7 +278,7 @@ AETHER_MODELS_DIR=/path/to/models docker compose -f docker-compose.ml.yml up -d 
 Then list `http://<that-machine>:3033` in **Settings → Library → Remote machine learning**, one URL per line. The hub
 sends each track's analysis to the first server that answers and tries the next one when it fails; with none
 answering it analyses locally (its GPU, else the CPU), shows the error next to the URL and alerts the administrators
-until the server is back. Protect the server with a key (`docker-compose.ml.yml` requires one): start it with
+until the server is back. Protect the server with a key (required unless it listens on loopback only): start it with
 `AETHER_ML_API_KEY` (16-200 visible ASCII characters, e.g. `openssl rand -hex 32`, in a `.env` file) and enter the same key under the URLs in Settings; it is stored
 encrypted, sent as `Authorization: Bearer`, and a server refusing it shows "the API key is missing or wrong". The
 traffic is plain HTTP unless you put the server behind TLS, so keep its port on a trusted network either way.

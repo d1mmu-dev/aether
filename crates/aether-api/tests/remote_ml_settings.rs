@@ -118,3 +118,40 @@ async fn listed_servers_are_checked_shown_and_alerted(pool: PgPool) {
         "the alert goes with the server: {tray:?}"
     );
 }
+
+/// Security review TM-007: the ML key belongs to the servers it was saved for. Adding a server
+/// without a fresh key drops it; saving both together keeps it; re-saving the same list keeps it.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_new_server_address_drops_the_stored_key(pool: PgPool) {
+    let state = common::state(pool);
+    let state = state.clone().with_ident(state.ident_ctx());
+    let (_, token) = common::user_with_token(&state, "root").await;
+    let server = TestServer::new(aether_api::router(state)).unwrap();
+    let key = "k".repeat(32);
+    let save = |body: Value| {
+        let (server, token) = (&server, token.clone());
+        async move {
+            server
+                .post("/api/system-settings")
+                .authorization_bearer(&token)
+                .json(&body)
+                .await
+                .assert_status_ok();
+        }
+    };
+    let has_key = || async {
+        server
+            .get("/api/system-settings")
+            .authorization_bearer(&token)
+            .await
+            .json::<Value>()["hasMachineLearningApiKey"]
+            .clone()
+    };
+    save(json!({ "machineLearningUrls": ["http://127.0.0.1:9"], "machineLearningApiKey": key }))
+        .await;
+    assert_eq!(has_key().await, true);
+    save(json!({ "machineLearningUrls": ["http://127.0.0.1:9"] })).await;
+    assert_eq!(has_key().await, true);
+    save(json!({ "machineLearningUrls": ["http://127.0.0.1:9", "http://127.0.0.1:10"] })).await;
+    assert_eq!(has_key().await, false);
+}

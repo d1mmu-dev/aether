@@ -262,6 +262,26 @@ async fn update(
     let mut concurrency = None;
     let mut ml_urls = None;
     let mut ml_changed = false;
+    // The ML key belongs to the servers it was saved for, as the slskd key (D-291): a new
+    // server address without a fresh key drops it, so a changed URL cannot carry it away.
+    let known_ml = state.settings.get().await?.machine_learning_urls.clone();
+    let new_ml_server = changes.iter().any(|c| match c {
+        Change::Plain(Key::MachineLearningUrls, value) => value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|url| !known_ml.iter().any(|known| known == url)),
+        _ => false,
+    });
+    let ml_key_given = changes
+        .iter()
+        .any(|c| matches!(c, Change::Secret(Key::MachineLearningApiKey, _)));
+    if new_ml_server && !ml_key_given {
+        settings_kv::set_secret(&state.pool, &state.cipher, Key::MachineLearningApiKey, None)
+            .await?;
+        ml_changed = true;
+    }
     for change in changes {
         match change {
             Change::Secret(key, value) => {
