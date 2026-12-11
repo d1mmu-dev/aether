@@ -195,6 +195,11 @@ Na kodzie `8595557` / `1d3125c` niezależny przegląd nie znalazł Critical ani 
 
 Demo ma tylko trzy stacje bez okładek, więc nie potwierdza przyspieszenia na bibliotece z grafikami. Wynik ~0,11 s zamiast ~3,1 s pochodzi wyłącznie z kontrolowanego opóźnienia odpowiedzi o 3 s. Dla tej poprawki nie powtarzano pełnego workspace ani E2E 102; nowe hosted CI i wdrożenie pozostają otwarte. Znany niski kontrast tekstu kafelków w Daylight pozostaje do osobnej poprawki.
 
+## Do zrobienia (życzenia właściciela)
+
+- Pełna strona artysty jak w Lidarr: cała dyskografia (albumy, EP, single z MusicBrainz), albumy z dysku aktywne, brakujące wyszarzone; dla brakującego albumu „pobierz przez Soulseek” albo „wyślij do kolejki torrentów” (nowa integracja: klient torrent i indekser, np. qBittorrent + Prowlarr), import po pobraniu.
+- Baza Postgres właściciela na NFS: przenieść `/data` na lokalny dysk, kopie zapasowe na NAS (plan w instrukcji instalacji, sekcja 9).
+
 ## Odłożone drobne błędy (do zrobienia później)
 
 - **D-254, pozostałość M2:** artysta, którego niezaufany MBID zostaje ZASTĄPIONY (nie wyczyszczony), a potem źródło zwróci limit zapytań, zachowuje `cover_deferrals` i liczy się jako ukończony — może przestać wstrzymywać mapę vibe za wcześnie (rzadkie, samo się naprawia w następnym przebiegu). Poprawka: zerować `cover_deferrals` przy każdej zmianie niezaufanego MBID + test (`save_artist_outcome_in` w `identity.rs`).

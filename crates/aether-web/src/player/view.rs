@@ -523,9 +523,9 @@ impl Player {
 
         dom! {
             <div class="relative flex-shrink-0 tablet:hidden">
-                <div class="bg-black border-t border-white/[0.08] h-24">
+                <div class="bg-black border-t border-white/[0.08] min-h-24 flex">
                     <div class="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-brand/40 to-transparent"></div>
-                    <div class="flex items-center h-full px-6 gap-6">
+                    <div class="flex items-center flex-1 px-6 py-2 gap-6">
                         <div class="flex items-center gap-4 flex-1 min-w-0">
                             {cover}
                             <div class="flex-1 min-w-0">
@@ -536,7 +536,7 @@ impl Player {
                             </div>
                             {sleep}
                         </div>
-                        <div class="w-[34rem] shrink flex flex-col items-center gap-2">
+                        <div class="w-[28rem] min-w-[18rem] shrink flex flex-col items-center gap-2">
                             <div class="flex items-center gap-5" role="group" aria-label={t(Msg::PlaybackControls)}>
                                 <button class={shuffle_class} aria-label={t(Msg::Shuffle)} title={shuffle_title} aria-pressed={shuffle_pressed}
                                     disabled={shuffle_disabled} on_click={bind!(me, |_| me.toggle_shuffle())}>
@@ -707,26 +707,27 @@ pub(crate) fn artist_album_text(item: &QueueItem) -> String {
 /// line shows on hover.
 fn artist_album_links(item: &QueueItem) -> DomNode {
     use crate::route::Route;
-    let link = "hover:text-[var(--text-primary)] hover:underline underline-offset-2";
-    let mut parts: Vec<DomNode> = Vec::new();
-    if let Some(artist) = &item.artist {
-        let href = Route::Artist {
-            id: artist.id.clone(),
+    let link = "block truncate hover:text-[var(--text-primary)] hover:underline underline-offset-2";
+    let artist = match &item.artist {
+        Some(a) => {
+            let href = Route::Artist { id: a.id.clone() }.to_string();
+            dom! { <a href={href} class={link} title={a.name.clone()} data-testid="player-artist">{a.name.clone()}</a> }
         }
-        .to_string();
-        parts.push(dom! { <a href={href} class={link}>{artist.name.clone()}</a> });
+        None => dom! { <span /> },
+    };
+    let album = match item.album.as_ref().filter(|a| !a.title.is_empty()) {
+        Some(a) => {
+            let href = Route::Album { id: a.id.clone() }.to_string();
+            dom! { <a href={href} class={link} title={a.title.clone()} data-testid="player-album">{a.title.clone()}</a> }
+        }
+        None => dom! { <span /> },
+    };
+    dom! {
+        <div class="text-xs leading-snug min-w-0">
+            <div class="text-[var(--text-secondary)] min-w-0">{artist}</div>
+            <div class="text-[var(--text-muted)] min-w-0">{album}</div>
+        </div>
     }
-    if let Some(album) = item.album.as_ref().filter(|a| !a.title.is_empty()) {
-        if item.artist.is_some() {
-            parts.push(dom! { <span class="text-[var(--text-muted)]">" · "</span> });
-        }
-        let href = Route::Album {
-            id: album.id.clone(),
-        }
-        .to_string();
-        parts.push(dom! { <a href={href} class={link}>{album.title.clone()}</a> });
-    }
-    dom! { <p class="text-xs text-[var(--text-secondary)] truncate" title={artist_album_text(item)} data-testid="player-artist-album">{..parts}</p> }
 }
 
 #[cfg(test)]
