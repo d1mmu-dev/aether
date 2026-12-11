@@ -104,16 +104,15 @@ fn stage_names() {
     assert_eq!(Stage::Analysis.as_str(), "analysis");
 }
 
-/// The analysis stage is eligible as soon as a track exists (unconditional, like
-/// fingerprint/embedding): it is never gated on fingerprint, recording or embedding
-/// settling.
+/// Without the gate the analysis stage is eligible as soon as a track exists, never waiting
+/// on fingerprint, recording or embedding.
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn analysis_is_claimed_unconditionally_like_embedding(pool: PgPool) {
     let al = album(&pool).await;
     let new = track(&pool, al, 10).await;
     let old = track(&pool, al, 300).await;
     put(&pool, new, "embedding", "pending", "NULL").await;
-    let got = stages::claim(&pool, Stage::Analysis, 20, true)
+    let got = stages::claim(&pool, Stage::Analysis, 20, false)
         .await
         .unwrap();
     assert_eq!(ids(&got), vec![new, old]);
@@ -124,18 +123,36 @@ async fn analysis_is_claimed_unconditionally_like_embedding(pool: PgPool) {
     }
 }
 
+/// With the gate (audio embedding runs) analysis waits for the track's embedding to settle:
+/// the embedding stage hands over the DSP readings of the same read of the file.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn gated_analysis_waits_for_the_embedding(pool: PgPool) {
+    let al = album(&pool).await;
+    let waiting = track(&pool, al, 10).await;
+    let embedded = track(&pool, al, 20).await;
+    let gave_up = track(&pool, al, 30).await;
+    track(&pool, al, 40).await; // no embedding row yet: waits too
+    put(&pool, waiting, "embedding", "pending", "NULL").await;
+    put(&pool, embedded, "embedding", "done", "NULL").await;
+    put(&pool, gave_up, "embedding", "failed", "NULL").await;
+    let got = stages::claim(&pool, Stage::Analysis, 20, true)
+        .await
+        .unwrap();
+    assert_eq!(ids(&got), vec![embedded, gave_up]);
+}
+
 /// Analysis shares the exact lease/redelivery policy already used for embedding: a
 /// lapsed working lease is redelivered and counted, same as every other stage.
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn analysis_lease_and_redelivery_match_embedding(pool: PgPool) {
     let al = album(&pool).await;
     let t = track(&pool, al, 10).await;
-    let first = stages::claim(&pool, Stage::Analysis, 20, true)
+    let first = stages::claim(&pool, Stage::Analysis, 20, false)
         .await
         .unwrap();
     assert_eq!(ids(&first), vec![t]);
     lapse(&pool, "analysis").await;
-    let second = stages::claim(&pool, Stage::Analysis, 20, true)
+    let second = stages::claim(&pool, Stage::Analysis, 20, false)
         .await
         .unwrap();
     assert_eq!(ids(&second), vec![t]);
@@ -739,7 +756,7 @@ async fn claim_takes_a_track_another_stage_is_claiming(pool: PgPool) {
     let analysis = tokio::spawn({
         let pool = pool.clone();
         async move {
-            stages::claim(&pool, Stage::Analysis, 20, true)
+            stages::claim(&pool, Stage::Analysis, 20, false)
                 .await
                 .unwrap()
         }
@@ -755,7 +772,7 @@ async fn claim_takes_a_track_another_stage_is_claiming(pool: PgPool) {
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn claim_takes_a_track_another_stage_is_failing(pool: PgPool) {
     let t = track(&pool, album(&pool).await, 0).await;
-    let claim = stages::claim(&pool, Stage::Analysis, 20, true)
+    let claim = stages::claim(&pool, Stage::Analysis, 20, false)
         .await
         .unwrap()
         .remove(0);

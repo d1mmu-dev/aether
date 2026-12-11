@@ -32,7 +32,7 @@ async fn track(pool: &PgPool) -> Uuid {
 }
 
 async fn working(pool: &PgPool, track: Uuid) -> analysis_claim::AnalysisClaim {
-    stages::claim(pool, Stage::Analysis, 1, true)
+    stages::claim(pool, Stage::Analysis, 1, false)
         .await
         .unwrap()
         .remove(0);
@@ -134,7 +134,7 @@ async fn redelivery_invalidates_the_old_workers_token(pool: PgPool) {
     let old = working(&pool, t).await;
     sqlx::query("UPDATE track_stages SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE track_id=$1 AND stage='analysis'")
         .bind(t).execute(&pool).await.unwrap();
-    let current = stages::claim(&pool, Stage::Analysis, 1, true)
+    let current = stages::claim(&pool, Stage::Analysis, 1, false)
         .await
         .unwrap()
         .remove(0);

@@ -276,9 +276,9 @@ AETHER_MODELS_DIR=/path/to/models docker compose -f docker-compose.ml.yml up -d 
 ```
 
 Then list `http://<that-machine>:3033` in **Settings → Library → Remote machine learning**, one URL per line. The hub
-sends each whole track to the first server that answers, which decodes it and computes the CLAP vector and the
-loudness, key and tempo readings, so a small hub (an N100, say) only reads its files; MusiCNN, when configured, still
-runs on the hub. Hub and ML server must run the same version (protocol 2). The hub
+sends each whole track once to the first server that answers, which decodes it and computes the CLAP vector and the
+loudness, key and tempo readings, so a small hub (an N100, say) only reads each file once; MusiCNN, when configured, still
+runs on the hub. Hub and ML server must run the same version (protocol 3). The hub
 sends each track's analysis to the first server that answers and tries the next one when it fails; with none
 answering it analyses locally (its GPU, else the CPU), shows the error next to the URL and alerts the administrators
 until the server is back. Protect the server with a key (required unless it listens on loopback only): start it with

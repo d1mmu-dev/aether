@@ -71,7 +71,13 @@ pub async fn run_batch_until(
     let mut report =
         run_claims(
             ctx,
-            db_stages::claim(&ctx.pool, Stage::Analysis, BATCH, true).await?,
+            db_stages::claim(
+                &ctx.pool,
+                Stage::Analysis,
+                BATCH,
+                super::embedding::audio_runs(ctx),
+            )
+            .await?,
             workers,
             cancel,
             &stopper,
@@ -188,6 +194,21 @@ fn compute_and_publish(
     root: &Path,
     path: &Path,
 ) -> Result<AnalysisPublishReport, StageFailure> {
+    // The embedding stage decoded this file version already and handed its DSP readings over
+    // (`publish_dsp`): nothing to read. MusiCNN still needs the audio here.
+    if !availability.musicnn
+        && tokio::runtime::Handle::current()
+            .block_on(aether_db::analysis::dsp_present(
+                &ctx.pool,
+                claim.track_id,
+                claim.file_generation,
+                PIPELINE_VERSION,
+            ))
+            .unwrap_or(false)
+    {
+        return Ok(AnalysisPublishReport::default());
+    }
+
     // ---- stable input ----------------------------------------------------
     let store = match super::embedding::snapshot_store(ctx) {
         Ok(s) => s,
@@ -214,9 +235,11 @@ fn compute_and_publish(
     // readings, so this machine only reads it.
     let remote = if availability.dsp && !availability.musicnn {
         let ml = &ctx.embedding_runtime.remote_ml;
-        super::embedding::upload_bytes(ml, &src).and_then(|file| {
-            ml.dsp_file_blocking(&file, super::embedding::path_extension(path).as_deref())
-        })
+        super::embedding::upload_bytes(ml, &src)
+            .and_then(|file| {
+                ml.file_blocking(&file, super::embedding::path_extension(path).as_deref())
+            })
+            .map(|(_, dsp)| dsp)
     } else {
         None
     };
@@ -299,6 +322,24 @@ fn compute_and_publish(
             "analysis group write rejected: stale or deleted file generation",
         )))
     }
+}
+
+/// Stores DSP readings another stage computed from the same file version (fenced by
+/// `file_generation`). A failure only means the analysis stage computes them itself.
+pub(crate) async fn publish_dsp(
+    pool: &sqlx::PgPool,
+    track: uuid::Uuid,
+    file_generation: i64,
+    dsp: &aether_ml::remote::DspAnswer,
+) {
+    let inputs = AnalysisGroupInputs {
+        loudness: dsp.loudness.as_ref().map(|l| (PIPELINE_VERSION, l)),
+        key: dsp.key.as_ref().map(|k| (PIPELINE_VERSION, k)),
+        tempo: dsp.tempo.as_ref().map(|t| (PIPELINE_VERSION, t)),
+        musicnn: None,
+    };
+    aether_ml::analysis_publish::publish_track_analysis(pool, track, file_generation, &inputs)
+        .await;
 }
 
 /// Decode an already-open MediaSource into a mono 16 kHz tail, mirroring the

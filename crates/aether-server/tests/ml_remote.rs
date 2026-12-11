@@ -289,28 +289,28 @@ fn wav(seconds: u32) -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_server_decodes_whole_files_and_a_bad_one_leaves_it_in_use() {
+async fn one_upload_gives_clap_and_dsp_and_a_bad_file_leaves_the_server_in_use() {
     let url = serve(our_sha()).await;
     let ml = Arc::new(RemoteMl::default());
     ml.set_urls(vec![url]);
     let (file, hub) = (wav(12), ml.clone());
-    let (clap, dsp, junk) = tokio::task::spawn_blocking(move || {
+    let (answer, junk) = tokio::task::spawn_blocking(move || {
         (
-            hub.clap_file_blocking(&file, Some("wav")),
-            hub.dsp_file_blocking(&file, Some("wav")),
-            hub.clap_file_blocking(b"not audio at all", Some("flac")),
+            hub.file_blocking(&file, Some("wav")),
+            hub.file_blocking(b"not audio at all", Some("flac")),
         )
     })
     .await
     .unwrap();
     // The server prepared the same windows the hub would: one model output each.
-    let local = remote::file_mel_windows(wav(12).into(), Some("wav")).unwrap();
-    let clap = clap.unwrap();
+    let (local, local_dsp) = remote::decode_file(wav(12).into(), Some("wav")).unwrap();
+    let (clap, dsp) = answer.unwrap();
     assert_eq!(clap.len(), local.len());
     assert_eq!(clap[0][0], local[0][0]);
-    assert!(dsp.unwrap().loudness.is_some());
+    assert_eq!(dsp, local_dsp);
+    assert!(dsp.loudness.is_some());
     assert!(junk.is_none());
     let s = ml.statuses();
-    // A file it cannot decode does not mark the server down; only CLAP counts tracks.
+    // A file it cannot decode does not mark the server down.
     assert_eq!((s[0].health, s[0].tracks), (Health::Ok, 1));
 }

@@ -104,12 +104,8 @@ pub fn router(server: MlServer) -> Router {
             post(clap_audio).layer(DefaultBodyLimit::max(remote::MAX_BODY_BYTES)),
         )
         .route(
-            &format!("/{}", remote::CLAP_FILE),
-            post(clap_file).layer(DefaultBodyLimit::max(remote::MAX_FILE_BYTES)),
-        )
-        .route(
-            &format!("/{}", remote::DSP_FILE),
-            post(dsp_file).layer(DefaultBodyLimit::max(remote::MAX_FILE_BYTES)),
+            &format!("/{}", remote::FILE),
+            post(file).layer(DefaultBodyLimit::max(remote::MAX_FILE_BYTES)),
         )
         // Runs before any handler extracts the body: a caller without the key or past the
         // admission limit never gets its body read.
@@ -213,37 +209,25 @@ async fn on_file<T: Send + 'static>(
     }
 }
 
-async fn clap_file(State(server): State<MlServer>, uri: axum::http::Uri, body: Bytes) -> Response {
+async fn file(State(server): State<MlServer>, uri: axum::http::Uri, body: Bytes) -> Response {
     let (model, ext, file) = (
         server.model.clone(),
         ext_of(&uri),
         Arc::<[u8]>::from(&body[..]),
     );
     let work = move || {
-        let windows =
-            remote::file_mel_windows(file, ext.as_deref()).map_err(FileError::Undecodable)?;
+        let (windows, dsp) =
+            remote::decode_file(file, ext.as_deref()).map_err(FileError::Undecodable)?;
         if windows.is_empty() {
             return Err(FileError::Undecodable("no audio".into()));
         }
-        let mut out = Vec::with_capacity(windows.len() * CLAP_EMBEDDING_DIM);
-        for window in &windows {
-            out.extend_from_slice(&model.infer_window(window).map_err(FileError::Failed)?);
-        }
-        Ok(out)
+        let clap = windows
+            .iter()
+            .map(|window| model.infer_window(window).map(|out| out.to_vec()))
+            .collect::<Result<_, _>>()
+            .map_err(FileError::Failed)?;
+        Ok(remote::FileAnswer { clap, dsp })
     };
-    on_file(&server, work, |out: Vec<f32>| {
-        (
-            [(header::CONTENT_TYPE, "application/octet-stream")],
-            remote::encode(&out),
-        )
-            .into_response()
-    })
-    .await
-}
-
-async fn dsp_file(State(server): State<MlServer>, uri: axum::http::Uri, body: Bytes) -> Response {
-    let (ext, file) = (ext_of(&uri), Arc::<[u8]>::from(&body[..]));
-    let work = move || remote::file_dsp(file, ext.as_deref()).map_err(FileError::Undecodable);
     on_file(&server, work, |answer| axum::Json(answer).into_response()).await
 }
 

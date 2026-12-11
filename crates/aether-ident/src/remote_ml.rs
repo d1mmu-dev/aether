@@ -28,8 +28,8 @@ const INFER_TIMEOUT: Duration = Duration::from_secs(120);
 pub const POOL_IDLE: Duration = Duration::from_secs(20);
 /// Upload, decode and analysis of one whole file.
 const FILE_TIMEOUT: Duration = Duration::from_secs(600);
-/// The CLAP outputs of a whole file: 512 windows is far past any track's count.
-const MAX_FILE_ANSWER: usize = 512 * CLAP_EMBEDDING_DIM * 4;
+/// The JSON answer for a whole file: 512 windows of 512 values is far past any track's count.
+const MAX_FILE_ANSWER: usize = 512 * CLAP_EMBEDDING_DIM * 24 + 64 * 1024;
 /// The largest `/ping` answer read (a real one is about 200 bytes).
 const MAX_PING_BYTES: usize = 16 * 1024;
 /// The largest error answer read.
@@ -362,16 +362,9 @@ impl RemoteMl {
         remote::decode_outputs(&bytes, windows).map_err(|e| format!("invalid answer: {e}"))
     }
 
-    /// The answer of the first healthy server that takes the whole `file` on `route`, at most
-    /// `limit` bytes. `None` when none is listed or answered, or when the server could not
+    /// The answer of the first healthy server that takes the whole `file`. `None` when none is listed or answered, or when the server could not
     /// decode this file (422; the server stays in use and the caller analyses the file itself).
-    async fn file_answer(
-        &self,
-        route: &str,
-        file: &[u8],
-        ext: Option<&str>,
-        limit: usize,
-    ) -> Option<Vec<u8>> {
+    async fn file_answer(&self, file: &[u8], ext: Option<&str>) -> Option<Vec<u8>> {
         if file.len() > remote::MAX_FILE_BYTES {
             return None;
         }
@@ -382,15 +375,12 @@ impl RemoteMl {
             .map(|s| s.url)
             .collect();
         for url in candidates {
-            match self.post_file(&url, route, file, ext, limit).await {
+            match self.post_file(&url, file, ext).await {
                 Ok(Ok(answer)) => {
                     self.update(&url, |s| {
                         s.health = Health::Ok;
                         s.error = None;
-                        // One count per track: the CLAP route, not the DSP one.
-                        if route == remote::CLAP_FILE {
-                            s.tracks += 1;
-                        }
+                        s.tracks += 1;
                     });
                     return Some(answer);
                 }
@@ -408,12 +398,10 @@ impl RemoteMl {
     async fn post_file(
         &self,
         url: &str,
-        route: &str,
         file: &[u8],
         ext: Option<&str>,
-        limit: usize,
     ) -> Result<Result<Vec<u8>, String>, String> {
-        let mut at = endpoint(url, route).ok_or("invalid URL")?;
+        let mut at = endpoint(url, remote::FILE).ok_or("invalid URL")?;
         if let Some(ext) = ext.and_then(remote::file_ext) {
             at.query_pairs_mut().append_pair("ext", &ext);
         }
@@ -430,7 +418,8 @@ impl RemoteMl {
             return Err(WRONG_KEY.into());
         }
         let ok = status.is_success();
-        let bytes = read_at_most(response, if ok { limit } else { MAX_ERROR_BYTES }).await?;
+        let limit = if ok { MAX_FILE_ANSWER } else { MAX_ERROR_BYTES };
+        let bytes = read_at_most(response, limit).await?;
         if ok {
             return Ok(Ok(bytes));
         }
@@ -441,26 +430,21 @@ impl RemoteMl {
         Err(format!("analysis failed: HTTP {} {text}", status.as_u16()))
     }
 
-    /// The raw CLAP outputs of the windows of an encoded `file`, from a blocking thread.
-    pub fn clap_file_blocking(
+    /// The CLAP outputs and DSP readings of an encoded `file`, from a blocking thread.
+    pub fn file_blocking(
         &self,
         file: &[u8],
         ext: Option<&str>,
-    ) -> Option<Vec<[f32; CLAP_EMBEDDING_DIM]>> {
-        let answer =
-            self.blocking(self.file_answer(remote::CLAP_FILE, file, ext, MAX_FILE_ANSWER))?;
-        let windows = answer.len() / (CLAP_EMBEDDING_DIM * 4);
-        if windows == 0 {
-            return None;
-        }
-        remote::decode_outputs(&answer, windows).ok()
-    }
-
-    /// The DSP readings of an encoded `file`, from a blocking thread.
-    pub fn dsp_file_blocking(&self, file: &[u8], ext: Option<&str>) -> Option<remote::DspAnswer> {
-        let answer =
-            self.blocking(self.file_answer(remote::DSP_FILE, file, ext, MAX_PING_BYTES))?;
-        serde_json::from_slice(&answer).ok()
+    ) -> Option<(Vec<[f32; CLAP_EMBEDDING_DIM]>, remote::DspAnswer)> {
+        let answer = self.blocking(self.file_answer(file, ext))?;
+        let answer: remote::FileAnswer = serde_json::from_slice(&answer).ok()?;
+        let clap: Vec<[f32; CLAP_EMBEDDING_DIM]> = answer
+            .clap
+            .into_iter()
+            .map(|out| <[f32; CLAP_EMBEDDING_DIM]>::try_from(out).ok())
+            .collect::<Option<_>>()?;
+        (!clap.is_empty() && clap.iter().flatten().all(|v| v.is_finite()))
+            .then_some((clap, answer.dsp))
     }
 
     fn blocking<T>(&self, work: impl std::future::Future<Output = Option<T>>) -> Option<T> {

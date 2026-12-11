@@ -9,11 +9,11 @@
 //! on its own, exactly as the hub does locally, so a remote vector equals a local one on the same
 //! provider.
 //!
-//! Protocol 2 adds whole-file routes, so a small hub only reads the file and the server decodes it:
-//! `POST /clap/file?ext=<ext>` takes the encoded file (at most [`MAX_FILE_BYTES`]), decodes it into
-//! CLAP windows and answers one raw output per window as `/clap/audio` does; `POST /dsp/file?ext=<ext>`
-//! decodes it to mono 16 kHz and answers the DSP readings as JSON ([`DspAnswer`]). A file the server
-//! cannot decode gets 422: the hub then handles that file itself, and the server stays in use.
+//! Protocol 3 adds one whole-file route, so a small hub only reads each file once and the server
+//! decodes it: `POST /file?ext=<ext>` takes the encoded file (at most [`MAX_FILE_BYTES`]), decodes
+//! it once and answers JSON ([`FileAnswer`]): one raw CLAP output per window, as `/clap/audio`
+//! gives, and the DSP readings. A file the server cannot decode gets 422: the hub then handles that
+//! file itself, and the server stays in use.
 //!
 //! With `AETHER_ML_API_KEY` set, every route but `/health` requires `Authorization: Bearer <key>` and answer 401
 //! otherwise; the hub sends the key from its settings.
@@ -27,16 +27,14 @@ use crate::onnx::CLAP_MEL_FRAMES;
 pub const PING: &str = "ping";
 /// CLAP audio inference.
 pub const CLAP_AUDIO: &str = "clap/audio";
-/// CLAP audio of a whole encoded file.
-pub const CLAP_FILE: &str = "clap/file";
-/// DSP readings (loudness, key, tempo) of a whole encoded file.
-pub const DSP_FILE: &str = "dsp/file";
+/// CLAP outputs and DSP readings of a whole encoded file.
+pub const FILE: &str = "file";
 /// The largest file the whole-file routes take; a larger one is analysed by the hub.
 pub const MAX_FILE_BYTES: usize = 512 * 1024 * 1024;
 /// What [`Info::service`] must say.
 pub const SERVICE: &str = "aether-ml";
 /// Bumped when the wire format changes; the hub uses only servers speaking its version.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// The shortest API key `aether ml` accepts (`AETHER_ML_API_KEY`).
 pub const MIN_API_KEY_CHARS: usize = 16;
@@ -109,7 +107,7 @@ pub fn hex(digest: &[u8; 32]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// `POST /dsp/file`: each reading, or `None` when it is undefined for this audio (silence, ...).
+/// The DSP readings: each one, or `None` when it is undefined for this audio (silence, ...).
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct DspAnswer {
     pub loudness: Option<crate::dsp::LoudnessAnalysis>,
@@ -128,36 +126,34 @@ impl DspAnswer {
     }
 }
 
-/// The CLAP mel windows of an encoded file (`ext` is a decoder hint), each `1001 x 64` values,
-/// prepared exactly as the hub prepares its own.
-pub fn file_mel_windows(
+/// `POST /file`: one raw CLAP output per window (512 values each) and the DSP readings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileAnswer {
+    pub clap: Vec<Vec<f32>>,
+    pub dsp: DspAnswer,
+}
+
+/// One decode of an encoded file (`ext` is a decoder hint): its CLAP mel windows, each
+/// `1001 x 64` values prepared exactly as the hub prepares its own, and its DSP readings.
+pub fn decode_file(
     file: std::sync::Arc<[u8]>,
     ext: Option<&str>,
-) -> Result<Vec<Vec<f32>>, String> {
+) -> Result<(Vec<Vec<f32>>, DspAnswer), String> {
     let hint = hint(ext);
     let open = || -> Result<Box<dyn symphonia::core::io::MediaSource>, crate::audio::AudioError> {
         Ok(Box::new(std::io::Cursor::new(file.clone())))
     };
-    let (_, windows, rate) =
+    let (audio, windows, rate) =
         crate::audio::decode_clap_auto(open, &hint, None).map_err(|e| e.to_string())?;
     let mel = crate::clap::MusicClapMel::new();
-    windows
+    let mels = windows
         .iter()
         .map(|window| {
             let prepared = crate::clap::prepare_window(window, rate).map_err(|e| e.to_string())?;
             Ok(mel.compute(&prepared)?.concat())
         })
-        .collect()
-}
-
-/// The DSP readings of an encoded file (`ext` is a decoder hint).
-pub fn file_dsp(file: std::sync::Arc<[u8]>, ext: Option<&str>) -> Result<DspAnswer, String> {
-    let audio = crate::audio::decode_and_resample_media_source(
-        Box::new(std::io::Cursor::new(file)),
-        &hint(ext),
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(DspAnswer::of(&audio.mono_16k))
+        .collect::<Result<_, String>>()?;
+    Ok((mels, DspAnswer::of(&audio.mono_16k)))
 }
 
 fn hint(ext: Option<&str>) -> symphonia::core::formats::probe::Hint {

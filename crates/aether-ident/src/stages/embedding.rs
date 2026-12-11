@@ -676,7 +676,7 @@ async fn run_claim_stopping(
         move || run_embedding_blocking(&ctx_blocking, &root, &path),
         |outcome| async move {
             match outcome {
-                EmbedOutcome::Computed(embedding, provenance) => {
+                EmbedOutcome::Computed(embedding, provenance, dsp) => {
                     match aether_ml::publish::publish_clap_embedding(
                         pool,
                         &embed_claim,
@@ -685,7 +685,19 @@ async fn run_claim_stopping(
                     )
                     .await
                     {
-                        Ok(()) => Ok(ClaimResult::Done),
+                        Ok(()) => {
+                            // Hand the readings to the analysis stage: it then skips this file.
+                            if let Some(dsp) = dsp {
+                                super::analysis::publish_dsp(
+                                    pool,
+                                    embed_claim.track_id,
+                                    embed_claim.file_generation,
+                                    &dsp,
+                                )
+                                .await;
+                            }
+                            Ok(ClaimResult::Done)
+                        }
                         Err(aether_ml::publish::PublishError::Rejected) => Ok(ClaimResult::Stale),
                         Err(aether_ml::publish::PublishError::Storage(e)) => Err(e),
                     }
@@ -761,7 +773,12 @@ where
 /// What the blocking embedding attempt produced, translated out of `aether_ml`'s types so
 /// the async half above never has to touch ONNX/decode types directly.
 enum EmbedOutcome {
-    Computed(Box<aether_ml::clap::ClapEmbedding>, Provenance),
+    /// The vector, and the DSP readings of the same decode for the analysis stage.
+    Computed(
+        Box<aether_ml::clap::ClapEmbedding>,
+        Provenance,
+        Option<aether_ml::remote::DspAnswer>,
+    ),
     Blocked(Vec<(Capability, CapabilityStatus)>),
     DecodeError(aether_ml::audio::AudioError),
     /// Snapshot creation or reopen, or CUDA inference failed; already classified for
@@ -1065,17 +1082,18 @@ fn run_embedding_blocking(ctx: &IdentCtx, root: &Path, path: &Path) -> EmbedOutc
         }
         Err(error) => return latching_outcome(ctx, snapshot_failure(&error)),
     };
-    // A listed ML server decodes and embeds the whole file: this machine only reads it.
-    if let Some(outputs) =
-        upload_bytes(&ctx.embedding_runtime.remote_ml, &snapshot).and_then(|file| {
+    // A listed ML server decodes the whole file and answers the CLAP outputs and the DSP
+    // readings: this machine only reads it, once for both stages.
+    if let Some((outputs, dsp)) = upload_bytes(&ctx.embedding_runtime.remote_ml, &snapshot)
+        .and_then(|file| {
             ctx.embedding_runtime
                 .remote_ml
-                .clap_file_blocking(&file, path_extension(path).as_deref())
+                .file_blocking(&file, path_extension(path).as_deref())
         })
     {
         return match finish_audio_vector(&outputs) {
             Ok(embedding) => {
-                EmbedOutcome::Computed(Box::new(embedding), runtime.provenance.clone())
+                EmbedOutcome::Computed(Box::new(embedding), runtime.provenance.clone(), Some(dsp))
             }
             Err(error) => latching_outcome(
                 ctx,
@@ -1103,12 +1121,16 @@ fn run_embedding_blocking(ctx: &IdentCtx, root: &Path, path: &Path) -> EmbedOutc
     if let Some(outcome) = reopen_error.into_inner() {
         return outcome;
     }
-    let (_, windows, rate) = match decoded {
+    let (audio, windows, rate) = match decoded {
         Ok(decoded) => decoded,
         Err(error) => return EmbedOutcome::DecodeError(error),
     };
     match compute_embedding(&runtime, &ctx.embedding_runtime.remote_ml, &windows, rate) {
-        Ok(embedding) => EmbedOutcome::Computed(Box::new(embedding), runtime.provenance.clone()),
+        Ok(embedding) => EmbedOutcome::Computed(
+            Box::new(embedding),
+            runtime.provenance.clone(),
+            Some(aether_ml::remote::DspAnswer::of(&audio.mono_16k)),
+        ),
         Err(error) => latching_outcome(ctx, compute_failure(&runtime.provider, error)),
     }
 }
@@ -1152,6 +1174,25 @@ fn finish_audio_vector(
     window_outputs: &[[f32; aether_ml::clap::CLAP_EMBEDDING_DIM]],
 ) -> Result<aether_ml::clap::ClapEmbedding, String> {
     postprocess_clap_model_outputs(window_outputs).map_err(|e| e.to_string())
+}
+
+/// Whether audio embedding can run now (capability available, no setup block or latch): the
+/// analysis stage then waits for it, since it hands over the DSP readings of the same decode.
+/// Reads the cached status only; before the first embedding batch it answers `false`.
+pub(crate) fn audio_runs(ctx: &IdentCtx) -> bool {
+    let available = cached_status(ctx).is_some_and(|report| {
+        matches!(
+            report.capabilities.get(&Capability::ClapAudioEmbedding),
+            Some(CapabilityStatus::Available)
+        )
+    });
+    available
+        && fresh_block(
+            &ctx.embedding_runtime,
+            &ctx.config.embedding,
+            &ctx.library.root.get(),
+        )
+        .is_none()
 }
 
 /// The whole snapshot for an ML server's file routes, or `None` (no server to try, too large,
