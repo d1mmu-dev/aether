@@ -663,7 +663,8 @@ mod linux {
         }
 
         /// Fail-fast startup check: the library root (absolute, no `..`, no symlinks) is on
-        /// the same mount as the snapshot directory. `create` repeats the check on every call.
+        /// the same mount as the snapshot directory (a copying store needs only the root).
+        /// `create` repeats the check on every call.
         pub fn check_mount(&self, root: &Path) -> io::Result<()> {
             self.check_mount_with(root, Seams::real())
         }
@@ -673,6 +674,9 @@ mod linux {
                 return Err(invalid("library root must be absolute without '..'"));
             }
             let root_fd = open_dir_pinned(root)?;
+            if self.copy {
+                return Ok(());
+            }
             require_same(
                 seams.mount_id_of(root_fd.as_raw_fd())?,
                 seams.mount_id_of(self.dir.as_raw_fd())?,
@@ -936,6 +940,7 @@ mod tests {
             max_concurrent: 2,
         };
         let store = SnapshotStore::open(snap.path(), limits).unwrap().copying();
+        store.check_mount(Path::new("/")).unwrap();
         let snapshot = store.create(lib.path(), Path::new("a.flac")).unwrap();
         let mut read = String::new();
         snapshot.open().unwrap().read_to_string(&mut read).unwrap();
