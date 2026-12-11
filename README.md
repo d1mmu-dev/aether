@@ -31,7 +31,7 @@ Then open <http://localhost:3030> and register. The first account becomes the ad
 bundles Postgres, `ffmpeg` and the `aether` binary; state lives in the `aether_data` volume (`/data`).
 The bundled Postgres gets a random password on first start (`/data/postgres-password`, readable by
 root only) and aether connects as an unprivileged `aether` role. Put your
-music in `./music` or set `MUSIC_DIR` to its location (mounted read-write at `/music`; embeddings keep a private snapshot directory `/music/.aether-snapshots` on the same mount, see [docs/m4-input-snapshots.md](docs/m4-input-snapshots.md)); the `.aether-snapshots` directory is visible in the library on the host. A library on NFS, SMB or another filesystem without reflinks (or mounted read-only) works too: set `AETHER_SNAPSHOT_DIR` to a directory on a local disk, and each track is copied there while it is analysed.
+music in `./music` or set `MUSIC_DIR` to its location (mounted read-write at `/music`; embeddings keep a private snapshot directory `/music/.aether-snapshots` on the same mount, see [docs/m4-input-snapshots.md](docs/m4-input-snapshots.md)); the `.aether-snapshots` directory is visible in the library on the host. A library on NFS, SMB or another filesystem without reflinks (or mounted read-only) works too: see [Library on a NAS](#library-on-a-nas).
 
 ### Docker Compose example
 
@@ -51,6 +51,7 @@ services:
       - "127.0.0.1:3030:3030"
     volumes:
       # Your music, read-write: embeddings keep a private snapshot directory on the same mount.
+      # Music on NFS/SMB: mount it read-only and see "Library on a NAS".
       - /path/to/music:/music
       - aether_data:/data
       # Optional: the CLAP model (clap/) and vibe assets (vibe/), see "Vibe engine".
@@ -118,6 +119,32 @@ trusted proxy sends `X-Forwarded-Proto: https`. The sign-in limiter counts attem
 `AETHER_TRUSTED_PROXIES` to the proxy's address (a proxy on the host or in the compose network
 reaches the container from a Docker bridge address: `172.16.0.0/12`), or every client shares the proxy's address and one person guessing at a username
 blocks its password sign-in for everyone. `X-Forwarded-For` from any other peer is ignored.
+
+### Library on a NAS
+
+A library on NFS or SMB (a Synology, say) works; the hub copies each track while it analyses it, because a network
+mount cannot make the free copy-on-write snapshots a local Btrfs/XFS library uses:
+
+```yaml
+    volumes:
+      - /mnt/music:/music:ro          # the NAS share; read-only is enough
+      - aether_data:/data             # keep on a LOCAL disk: Postgres lives here
+      - ./snapshots:/snapshots        # LOCAL disk: one temporary copy per track being analysed
+      - ./models:/models:ro
+    environment:
+      - AETHER_SNAPSHOT_DIR=/snapshots
+      - AETHER_CLAP_MODEL_DIR=/models/clap
+      - AETHER_VIBE_ASSET_DIR=/models/vibe
+```
+
+- The snapshot directory must be on a local disk (ext4, Btrfs, XFS). NFS and SMB cannot hold its unnamed temporary
+  files; startup logs `snapshot directory validated ... copy=true` when it is right and blocks audio analysis with the
+  reason when it is not. Only the tracks being analysed are there at once (a few files).
+- Keep `/data` on a local disk as well: the bundled Postgres does not belong on NFS (a dropped mount or a NAS reboot can
+  corrupt it, and every write waits for the network). Back the database up to the NAS instead (see "Backups and
+  upgrades").
+- Read-only music turns off writing tags into files and the organizer's move mode; everything else works.
+- With a remote ML server (see "Remote machine learning") the hub reads each file once and sends it to that server.
 
 ## Library
 
@@ -276,12 +303,18 @@ AETHER_MODELS_DIR=/path/to/models docker compose -f docker-compose.ml.yml up -d 
 ```
 
 Then list `http://<that-machine>:3033` in **Settings → Library → Remote machine learning**, one URL per line. The hub
-sends each whole track once to the first server that answers, which decodes it and computes the CLAP vector and the
-loudness, key and tempo readings, so a small hub (an N100, say) only reads each file once; MusiCNN, when configured, still
-runs on the hub. Hub and ML server must run the same version (protocol 3). The hub
-sends each track's analysis to the first server that answers and tries the next one when it fails; with none
-answering it analyses locally (its GPU, else the CPU), shows the error next to the URL and alerts the administrators
-until the server is back. Protect the server with a key (required unless it listens on loopback only): start it with
+sends each whole track once to the first server that answers (protocol 3, `POST /file`); the server decodes it and
+answers the CLAP vector and the loudness, key and tempo readings together, so a small hub (an N100, say) reads each file
+once and only stores results. The analysis stage then finds the readings stored and does not touch the file again
+(MusiCNN, when configured, still runs on the hub). Hub and ML server must run the same version: an older server answers
+"protocol N is not supported". A server that cannot decode a file answers 422 and the hub analyses that file itself;
+a server that fails is skipped for the next one; with none answering the hub analyses locally (its GPU, else the CPU),
+shows the error next to the URL and alerts the administrators until the server is back. The library progress shows
+how many tracks the ML servers computed since the hub started.
+
+The hub still needs the CLAP model files (`AETHER_CLAP_MODEL_DIR`) and the vibe assets: it checks that the ML server
+runs the same model (SHA-256), runs text search itself and falls back to local analysis. Without them audio analysis
+stays off and nothing is sent. Protect the server with a key (required unless it listens on loopback only): start it with
 `AETHER_ML_API_KEY` (16-200 visible ASCII characters, e.g. `openssl rand -hex 32`, in a `.env` file) and enter the same key under the URLs in Settings; it is stored
 encrypted, sent as `Authorization: Bearer`, and a server refusing it shows "the API key is missing or wrong". The
 traffic is plain HTTP unless you put the server behind TLS, so keep its port on a trusted network either way.
