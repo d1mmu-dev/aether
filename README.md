@@ -31,7 +31,7 @@ Then open <http://localhost:3030> and register. The first account becomes the ad
 bundles Postgres, `ffmpeg` and the `aether` binary; state lives in the `aether_data` volume (`/data`).
 The bundled Postgres gets a random password on first start (`/data/postgres-password`, readable by
 root only) and aether connects as an unprivileged `aether` role. Put your
-music in `./music` or set `MUSIC_DIR` to its location (mounted read-write at `/music`; embeddings keep a private snapshot directory `/music/.aether-snapshots` on the same mount, see [docs/m4-input-snapshots.md](docs/m4-input-snapshots.md)); the `.aether-snapshots` directory is visible in the library on the host. A read-only library cannot hold the snapshots: either disable embeddings (`DISABLE_CLAP=true`) or use a separate read-write mount with reflink support (Btrfs, XFS `reflink=1`) for the library and the snapshot directory.
+music in `./music` or set `MUSIC_DIR` to its location (mounted read-write at `/music`; embeddings keep a private snapshot directory `/music/.aether-snapshots` on the same mount, see [docs/m4-input-snapshots.md](docs/m4-input-snapshots.md)); the `.aether-snapshots` directory is visible in the library on the host. A library on NFS, SMB or another filesystem without reflinks (or mounted read-only) works too: set `AETHER_SNAPSHOT_DIR=/data/snapshots`, and each track is copied there while it is analysed.
 
 ### Docker Compose example
 
@@ -452,7 +452,7 @@ New in aether:
 | `AETHER_SLSKD_COMPLETED_DIR` | unset | Absolute directory where slskd completes downloads (`<dir>/<batch id>/<file>`). Unset: no download worker is registered. Must exist and not overlap the music root. |
 | `AETHER_VIBE_ASSET_DIR` | unset | Directory with the private vibe assets `feel_probe.json` and `mood_heads.json` (see [Vibe engine](#vibe-engine-m5)). Unset, missing or unpinned files turn off only the vibe capabilities. |
 | `TZ` | unset (UTC) | Server time zone (standard C library variable). The day of the daily mixes follows it; set `TZ=Europe/Warsaw` so mixes roll over at local midnight (M5b, owner Q11 = A). |
-| `AETHER_SNAPSHOT_DIR` | unset (`/music/.aether-snapshots` in compose) | Private directory for audio-embedding input snapshots, on the same mount as the library (see [docs/m4-input-snapshots.md](docs/m4-input-snapshots.md)). Unset: embeddings stop with `SNAPSHOT_UNAVAILABLE`. |
+| `AETHER_SNAPSHOT_DIR` | unset (`/music/.aether-snapshots` in compose) | Private directory for analysis input snapshots (see [docs/m4-input-snapshots.md](docs/m4-input-snapshots.md)). On the library's mount with reflinks (Btrfs, XFS) a snapshot costs no space; anywhere else, for example `/data/snapshots` with the library on NFS or SMB, each track is copied there while it is analysed. Unset: embeddings stop with `SNAPSHOT_UNAVAILABLE`. |
 | `AETHER_SNAPSHOT_MAX_BYTES` | `aether-ml` default | Largest file that is snapshotted, in bytes. Larger files are not embedded. |
 | `AETHER_MUSICNN_MODEL_DIR` | unset | Directory with the pinned MusiCNN analysis models (core and 10 heads). Unset: analysis runs DSP only. |
 | `DISABLE_MUSICNN` | `false` | `true` (any case) skips the MusiCNN models: analysis runs DSP only. |

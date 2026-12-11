@@ -221,6 +221,9 @@ pub struct EmbeddingConfig {
     pub audio_blocked_reason: Option<String>,
     /// Input-size and concurrent-snapshot limits (safe `aether-ml` defaults).
     pub snapshot_limits: aether_ml::input_snapshot::SnapshotLimits,
+    /// Set by the startup check when reflinks are impossible (the directory is on another
+    /// mount than the library, or its filesystem has none): snapshots are copied.
+    pub snapshot_copy: bool,
 }
 
 impl Default for EmbeddingConfig {
@@ -236,6 +239,7 @@ impl Default for EmbeddingConfig {
             snapshot_dir: None,
             audio_blocked_reason: None,
             snapshot_limits: aether_ml::input_snapshot::SnapshotLimits::default(),
+            snapshot_copy: false,
         }
     }
 }

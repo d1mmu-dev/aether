@@ -55,8 +55,9 @@ pub struct Config {
     /// clamped to the machine's cores (`aether_ident::AnalysisConfig::resolve_workers`).
     pub analysis_workers: Option<usize>,
     /// `AETHER_SNAPSHOT_DIR`: absolute, private (0700, server-owned) directory for unnamed input
-    /// snapshots. It must be on the SAME mount as the library, which therefore must be mounted
-    /// read-write for the server. Unset: embeddings fail closed with `SNAPSHOT_UNAVAILABLE`.
+    /// snapshots. On the library's mount with reflinks the snapshots are reflinks; elsewhere
+    /// (another mount, NFS, ext4) they are copies. Unset: embeddings fail closed with
+    /// `SNAPSHOT_UNAVAILABLE`.
     pub snapshot_dir: Option<PathBuf>,
     /// `AETHER_SNAPSHOT_MAX_BYTES`: largest input snapshotted; `None` is the `aether-ml` default.
     pub snapshot_max_bytes: Option<u64>,

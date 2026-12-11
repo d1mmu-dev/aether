@@ -870,10 +870,12 @@ fn open_store(
             "AETHER_SNAPSHOT_DIR is not configured",
         )
     })?;
-    Ok(aether_ml::input_snapshot::SnapshotStore::open(
-        dir,
-        embedding.snapshot_limits,
-    )?)
+    let store = aether_ml::input_snapshot::SnapshotStore::open(dir, embedding.snapshot_limits)?;
+    Ok(if embedding.snapshot_copy {
+        store.copying()
+    } else {
+        store
+    })
 }
 
 /// The pinned private snapshot directory; opened once on first success, never guessed.
@@ -994,8 +996,10 @@ fn apply_audio_block(capabilities: &mut BTreeMap<Capability, CapabilityStatus>, 
 }
 
 /// Fail-fast startup check of the snapshot setup against the library root: the directory
-/// opens (absolute, no `..`, no symlink, private and owned), sits on the same mount as
-/// `root` (absolute, no `..`) and its filesystem supports reflinks (ext4/overlayfs do not).
+/// opens (absolute, no `..`, no symlink, private and owned) and `root` is absolute without
+/// `..`. When the directory sits on the library's mount and that filesystem supports reflinks,
+/// snapshots are reflinks; otherwise (a library on NFS, ext4, ...) `snapshot_copy` is set and
+/// they are copies.
 /// On failure `config.audio_blocked_reason` is set: no audio embedding work is claimed and
 /// the capability status says why, while CLAP text and `DISABLE_CLAP` are untouched; the
 /// server keeps running and the reason is returned for logging. Nothing to check when no
@@ -1007,32 +1011,32 @@ pub fn check_snapshot_setup(
     let Some(dir) = config.snapshot_dir.clone() else {
         return Ok(());
     };
-    let checked = open_store(config)
+    let reflink = open_store(config)
         .map_err(|e| std::io::Error::new(e.kind(), e.to_string()))
-        .and_then(|store| store.check_mount(root))
-        .and_then(
-            |()| match aether_ml::input_snapshot::reflink_supported_in(&dir) {
-                Ok(true) => Ok(()),
-                Ok(false) => Err(std::io::Error::new(
-                    std::io::ErrorKind::Unsupported,
-                    format!(
-                        "snapshot directory {} is on a filesystem without reflink (FICLONE) \
-                         support (use btrfs or XFS with reflink=1)",
-                        dir.display()
-                    ),
-                )),
-                Err(e) => Err(std::io::Error::new(
+        .and_then(|store| store.same_mount(root))
+        .and_then(|same| {
+            if !same {
+                return Ok(false);
+            }
+            aether_ml::input_snapshot::reflink_supported_in(&dir).map_err(|e| {
+                std::io::Error::new(
                     e.kind(),
                     format!("cannot probe reflink support in {}: {e}", dir.display()),
-                )),
-            },
-        );
-    if let Err(error) = &checked {
-        config.audio_blocked_reason = Some(format!(
-            "snapshot setup is invalid, audio embedding is blocked: {error}"
-        ));
+                )
+            })
+        });
+    match reflink {
+        Ok(reflink) => {
+            config.snapshot_copy = !reflink;
+            Ok(())
+        }
+        Err(error) => {
+            config.audio_blocked_reason = Some(format!(
+                "snapshot setup is invalid, audio embedding is blocked: {error}"
+            ));
+            Err(error)
+        }
     }
-    checked
 }
 
 /// Runs decode and inference only on a blocking thread; it cannot publish.
@@ -1672,7 +1676,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn startup_check_refuses_a_filesystem_without_reflink() {
+    fn a_filesystem_without_reflink_copies_snapshots() {
         use std::os::unix::fs::PermissionsExt;
         let shm = std::path::Path::new("/dev/shm");
         if !shm.is_dir() {
@@ -1685,15 +1689,16 @@ mod tests {
             snapshot_dir: Some(dir.path().to_path_buf()),
             ..Default::default()
         };
-        let error = super::check_snapshot_setup(&mut cfg, dir.path()).unwrap_err();
-        assert!(error.to_string().contains("reflink"), "{error}");
-        assert!(
-            cfg.audio_blocked_reason
-                .as_deref()
-                .unwrap()
-                .contains("reflink")
-        );
-        assert!(!cfg.disabled);
+        super::check_snapshot_setup(&mut cfg, dir.path()).unwrap();
+        assert!(cfg.snapshot_copy);
+        assert!(cfg.audio_blocked_reason.is_none());
+        // A library on another mount (NFS in production): copies as well.
+        let mut other = crate::EmbeddingConfig {
+            snapshot_dir: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        super::check_snapshot_setup(&mut other, std::path::Path::new("/")).unwrap();
+        assert!(other.snapshot_copy);
     }
 
     #[cfg(target_os = "linux")]

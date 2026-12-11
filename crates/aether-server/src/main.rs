@@ -304,7 +304,11 @@ async fn hub() -> anyhow::Result<()> {
                     "invalid snapshot setup; audio embedding blocked (CLAP text unaffected)"
                 );
             } else {
-                info!(snapshot_dir = %dir.display(), "snapshot directory validated");
+                info!(
+                    snapshot_dir = %dir.display(),
+                    copy = embedding.snapshot_copy,
+                    "snapshot directory validated"
+                );
             }
         }
         None => {

@@ -1,4 +1,6 @@
-//! Private, unnamed Linux reflink snapshots of encoded input. No copying fallback.
+//! Private, unnamed Linux snapshots of encoded input: reflinks, or plain copies in a store
+//! opened with [`SnapshotStore::copying`] (a library on NFS/SMB or another filesystem
+//! without reflinks, with the snapshot directory on a local disk).
 //!
 //! Design (see `docs/m4-input-snapshots.md`):
 //! * the library root and the private snapshot directory are each opened once as a directory
@@ -11,7 +13,10 @@
 //! * mount IDs of root, source, snapshot directory and snapshot are compared on the open
 //!   descriptors (`statx(AT_EMPTY_PATH)`); missing mount-ID data is an error, and so is any
 //!   `statx` field that was requested but not reported (`stx_mask`);
-//! * every failure is final: there is no copy fallback;
+//! * every failure is final: a reflink store never falls back to copying. A copying store
+//!   skips the same-mount checks and copies the source (bounded by the size limit) instead of
+//!   cloning; a file rewritten while it is copied can give a torn copy, which a changed file
+//!   then replaces (it bumps the file generation and is analysed again);
 //! * failures are classified ([`SnapshotClass`]): properties of the input file (missing,
 //!   too large, not regular, bad path, unreadable: `EACCES`/`EPERM`/source on another mount)
 //!   are told apart from infrastructure problems
@@ -257,6 +262,8 @@ pub struct SnapshotStore {
     dir: OwnedFd,
     limits: SnapshotLimits,
     slots: Arc<Slots>,
+    /// Copy instead of cloning; the snapshot directory may sit on another mount.
+    copy: bool,
 }
 
 fn invalid(msg: &'static str) -> io::Error {
@@ -630,7 +637,29 @@ mod linux {
                 dir: fd,
                 limits,
                 slots: Arc::default(),
+                copy: false,
             })
+        }
+
+        /// This store copies sources instead of cloning them (see the module docs).
+        pub fn copying(mut self) -> Self {
+            self.copy = true;
+            self
+        }
+
+        /// Whether the library root (absolute, no `..`, no symlinks) shares this snapshot
+        /// directory's mount, which a reflink needs.
+        pub fn same_mount(&self, root: &Path) -> io::Result<bool> {
+            if !root.is_absolute() || has_parent_dir(root) {
+                return Err(invalid("library root must be absolute without '..'"));
+            }
+            let root_fd = open_dir_pinned(root)?;
+            Ok(require_same(
+                mount_id(root_fd.as_raw_fd())?,
+                mount_id(self.dir.as_raw_fd())?,
+                "",
+            )
+            .is_ok())
         }
 
         /// Fail-fast startup check: the library root (absolute, no `..`, no symlinks) is on
@@ -710,11 +739,13 @@ mod linux {
             let root_fd = open_dir_pinned(root)?;
             seams.step(Step::RootOpened);
             let root_mount = seams.mount_id_of(root_fd.as_raw_fd())?;
-            require_same(
-                root_mount,
-                seams.mount_id_of(self.dir.as_raw_fd())?,
-                "snapshot directory is on another mount",
-            )?;
+            if !self.copy {
+                require_same(
+                    root_mount,
+                    seams.mount_id_of(self.dir.as_raw_fd())?,
+                    "snapshot directory is on another mount",
+                )?;
+            }
             seams.step(Step::SnapshotDirChecked);
 
             // One resolution of the whole path: no parent opened separately to swap.
@@ -766,19 +797,25 @@ mod linux {
 
             // Unnamed inode in the private directory: gone when the last descriptor closes.
             let tmp = open_tmpfile(self.dir.as_raw_fd())?;
-            require_same(
-                root_mount,
-                seams.mount_id_of(tmp.as_raw_fd())?,
-                "snapshot is on another mount",
-            )?;
-            seams.step(Step::SnapshotCreated);
-            clone_with_retry(&seams, tmp.as_raw_fd(), source.as_raw_fd())?;
+            if self.copy {
+                seams.step(Step::SnapshotCreated);
+                // One byte past the limit is enough to tell that the source grew.
+                io::copy(&mut (&source).take(self.limits.max_bytes + 1), &mut &tmp)?;
+            } else {
+                require_same(
+                    root_mount,
+                    seams.mount_id_of(tmp.as_raw_fd())?,
+                    "snapshot is on another mount",
+                )?;
+                seams.step(Step::SnapshotCreated);
+                clone_with_retry(&seams, tmp.as_raw_fd(), source.as_raw_fd())?;
+            }
             if statx(tmp.as_raw_fd(), libc::STATX_SIZE)?.stx_size > self.limits.max_bytes {
                 return Err(SnapshotError::new(
                     SnapshotClass::TooLarge,
                     io::Error::new(
                         io::ErrorKind::FileTooLarge,
-                        "source grew beyond the snapshot size limit while cloning",
+                        "source grew beyond the snapshot size limit while it was snapshotted",
                     ),
                 ));
             }
@@ -817,6 +854,12 @@ pub fn reflink_supported_in(_dir: &Path) -> io::Result<bool> {
 #[cfg(not(target_os = "linux"))]
 impl SnapshotStore {
     pub fn open(_dir: &Path, _limits: SnapshotLimits) -> io::Result<Self> {
+        Err(unsupported())
+    }
+    pub fn copying(self) -> Self {
+        self
+    }
+    pub fn same_mount(&self, _root: &Path) -> io::Result<bool> {
         Err(unsupported())
     }
     pub fn check_mount(&self, _root: &Path) -> io::Result<()> {
@@ -876,6 +919,36 @@ mod tests {
         let store = SnapshotStore::open(snap.path(), limits).unwrap();
         Fixture { lib, snap, store }
     }
+    /// A copying store works where reflinks cannot: tmpfs here, NFS in production.
+    #[test]
+    fn a_copying_store_snapshots_without_reflink() {
+        let shm = Path::new("/dev/shm");
+        if !shm.is_dir() {
+            return;
+        }
+        let lib = tempfile::tempdir_in(shm).unwrap();
+        let snap = tempfile::tempdir_in(shm).unwrap();
+        std::fs::set_permissions(snap.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(lib.path().join("a.flac"), b"audio").unwrap();
+        std::fs::write(lib.path().join("big.flac"), [0u8; 9]).unwrap();
+        let limits = SnapshotLimits {
+            max_bytes: 8,
+            max_concurrent: 2,
+        };
+        let store = SnapshotStore::open(snap.path(), limits).unwrap().copying();
+        let snapshot = store.create(lib.path(), Path::new("a.flac")).unwrap();
+        let mut read = String::new();
+        snapshot.open().unwrap().read_to_string(&mut read).unwrap();
+        assert_eq!(read, "audio");
+        let big = store
+            .create(lib.path(), Path::new("big.flac"))
+            .err()
+            .unwrap();
+        assert_eq!(big.class(), SnapshotClass::TooLarge);
+        // Nothing is left behind: the copy is an unnamed inode.
+        assert_eq!(std::fs::read_dir(snap.path()).unwrap().count(), 0);
+    }
+
     /// For tests that fail before any clone (no reflink needed).
     fn fixture() -> Fixture {
         fixture_with(SnapshotLimits::default())
