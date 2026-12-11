@@ -333,10 +333,15 @@ async fn progress_shape_exact(pool: PgPool) {
             "moods",
             "similarity",
             "coreComplete",
-            "isFullyComplete"
+            "isFullyComplete",
+            "remoteMl"
         ])
     );
     assert_eq!(p["source"], "TrackStage");
+    assert_eq!(
+        p["remoteMl"],
+        json!({"servers": 0, "working": 0, "tracks": 0})
+    );
     assert_eq!(
         keys(&p["artists"]),
         sorted(&[

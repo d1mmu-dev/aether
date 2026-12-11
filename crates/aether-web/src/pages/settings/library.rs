@@ -80,6 +80,15 @@ struct Progress {
     fingerprints: Counter,
     moods: Counter,
     similarity: Counter,
+    #[serde(default)]
+    remote_ml: RemoteMl,
+}
+/// Tracks the listed ML servers computed since the hub started.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+struct RemoteMl {
+    servers: u32,
+    working: u32,
+    tracks: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -379,6 +388,19 @@ fn view(page: &Page, data: &Snapshot) -> DomNode {
             <p class="t-meta">{ctx.prefs.text(Msg::LibraryPending)}<span>" "</span>{pending}</p>
         </div>}
     }).collect();
+    let mut stages = stages;
+    let ml = &p.remote_ml;
+    if ml.servers > 0 {
+        let (tracks, up) = (
+            ml.tracks.to_string(),
+            format!("{} / {}", ml.working, ml.servers),
+        );
+        stages.push(dom! {<div data-stage="remoteMl" data-completed={tracks.clone()} class="rounded-lg border border-white/10 p-3 space-y-1">
+            <h3 class="font-semibold text-sm">{ctx.prefs.text(Msg::LibraryRemoteMl)}</h3>
+            <p class="text-sm tabular-nums">{tracks}</p>
+            <p class="t-meta">{ctx.prefs.text(Msg::LibraryRemoteMlUp)}<span>" "</span>{up}</p>
+        </div>});
+    }
     let failures:Vec<DomNode>=data.failures.failures.iter().map(|f|{
         let name=f.entity_name.clone().unwrap_or_else(||f.id.clone());let error=f.error_message.clone().unwrap_or_default();let code=f.error_code.clone().unwrap_or_default();
         dom!{<div data-testid="library-failure" class="rounded-lg border border-white/10 p-3 min-w-0"><p class="font-semibold break-words">{name}</p><p class="text-sm break-all">{error}</p><p class="t-meta break-all">{code}</p></div>}

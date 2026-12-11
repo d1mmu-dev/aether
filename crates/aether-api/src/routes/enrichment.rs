@@ -110,12 +110,31 @@ async fn progress(State(state): State<AppState>, _user: AuthUser) -> Result<Json
         "similarity": p.similarity,
         "coreComplete": p.core_complete,
         "isFullyComplete": p.is_fully_complete,
+        "remoteMl": remote_ml(&state),
     });
     *state
         .progress_memo
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), answer.clone()));
     Ok(Json(answer))
+}
+
+/// What the listed ML servers did (aether, not upstream): tracks computed since this hub started,
+/// and how many servers are listed and answering.
+fn remote_ml(state: &AppState) -> Value {
+    let servers = state
+        .ident
+        .as_ref()
+        .map(|ctx| ctx.embedding_runtime.remote_ml.statuses())
+        .unwrap_or_default();
+    json!({
+        "servers": servers.len(),
+        "working": servers
+            .iter()
+            .filter(|s| s.health == aether_ident::remote_ml::Health::Ok)
+            .count(),
+        "tracks": servers.iter().map(|s| s.tracks).sum::<u64>(),
+    })
 }
 
 async fn status(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>, ApiError> {
