@@ -166,7 +166,11 @@ pub fn playlist_picker(ctx: &Ctx, button: PickerButton, on_pick: OnPick) -> DomN
                     .iter()
                     .filter(|p| p.summary.is_owner && !p.summary.is_hidden)
                     .map(|p| {
-                        let name = p.summary.playlist.name.clone();
+                        let name = crate::favorites::playlist_name(
+                            p.summary.playlist.is_favorites,
+                            &p.summary.playlist.name,
+                            vertigo::transaction(|c| ctx.prefs.locale.get(c)),
+                        );
                         let id = p.summary.playlist.id.to_string();
                         let pick = bind!(open, on_pick, name, id, |_| {
                             let close: Rc<dyn Fn()> = Rc::new(bind!(open, || open.set(false)));
@@ -351,6 +355,11 @@ pub fn library_rows_with(
             };
             let len = format_time(t.duration as f64);
             let queue = queue_button(ctx, t, ROW_ACTION);
+            let heart = crate::favorites::heart(
+                ctx,
+                vertigo::Value::new(Some(t.id.to_string())).to_computed(),
+                "row",
+            );
             let add = add_to_playlist(ctx, t.id.to_string(), ROW_ACTION);
             let trash = if let Some(admin) = &admin {
                 crate::library_delete::trigger(
@@ -393,6 +402,7 @@ pub fn library_rows_with(
                     </div>
                     {album_cell}
                     <div class="flex items-center gap-1" on_click={stop_row_tap}>
+                        {heart}
                         {queue}
                         {add}
                         {trash}

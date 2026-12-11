@@ -192,7 +192,11 @@ pub fn render(ctx: &Ctx) -> DomNode {
                         Card {
                             href: Route::Playlist { id }.to_string(),
                             covers: covers_of(p, token.as_deref()),
-                            title: p.summary.playlist.name.clone(),
+                            title: crate::favorites::playlist_name(
+                                p.summary.playlist.is_favorites,
+                                &p.summary.playlist.name,
+                                vertigo::transaction(|c| ctx.prefs.locale.get(c)),
+                            ),
                             subtitle: {
                                 let songs = p.summary.track_count;
                                 ctx.prefs.format(move |l| song_count(l, songs))

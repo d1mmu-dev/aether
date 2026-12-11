@@ -110,7 +110,7 @@ async fn progress(State(state): State<AppState>, _user: AuthUser) -> Result<Json
         "similarity": p.similarity,
         "coreComplete": p.core_complete,
         "isFullyComplete": p.is_fully_complete,
-        "remoteMl": remote_ml(&state),
+        "remoteMl": remote_ml(&state, aether_db::ml::embedding_sources(&state.pool).await?),
     });
     *state
         .progress_memo
@@ -120,8 +120,9 @@ async fn progress(State(state): State<AppState>, _user: AuthUser) -> Result<Json
 }
 
 /// What the listed ML servers did (aether, not upstream): tracks computed since this hub started,
-/// and how many servers are listed and answering.
-fn remote_ml(state: &AppState) -> Value {
+/// how many servers are listed and answering, and the stored vectors by where they were
+/// computed (`remoteTotal` on ML servers, `localTotal` on this hub).
+fn remote_ml(state: &AppState, (remote_total, local_total): (i64, i64)) -> Value {
     let servers = state
         .ident
         .as_ref()
@@ -134,6 +135,8 @@ fn remote_ml(state: &AppState) -> Value {
             .filter(|s| s.health == aether_ident::remote_ml::Health::Ok)
             .count(),
         "tracks": servers.iter().map(|s| s.tracks).sum::<u64>(),
+        "remoteTotal": remote_total,
+        "localTotal": local_total,
     })
 }
 

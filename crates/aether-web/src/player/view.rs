@@ -366,6 +366,7 @@ impl Player {
         vibe: DomNode,
         expand: DomNode,
         play_count: DomNode,
+        heart: DomNode,
         locale: Computed<Locale>,
     ) -> DomNode {
         let me = self.clone();
@@ -519,13 +520,15 @@ impl Player {
             }
         });
         let sleep = self.sleep_timer(locale.clone());
+        crate::ui::bridge("visualizer", Vec::new());
         let shortcuts_help = self.shortcuts_help(locale.clone());
 
         dom! {
             <div class="relative flex-shrink-0 tablet:hidden">
-                <div class="bg-black border-t border-white/[0.08] min-h-24 flex">
+                <div class="relative bg-black border-t border-white/[0.08] min-h-24 flex">
+                    <canvas data-visualizer="true" aria-hidden="true" class="absolute inset-0 w-full h-full pointer-events-none text-brand opacity-20"></canvas>
                     <div class="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-brand/40 to-transparent"></div>
-                    <div class="flex items-center flex-1 px-6 py-2 gap-6">
+                    <div class="relative flex items-center flex-1 px-6 py-2 gap-6">
                         <div class="flex items-center gap-4 flex-1 min-w-0">
                             {cover}
                             <div class="flex-1 min-w-0">
@@ -534,6 +537,7 @@ impl Player {
                                 {stream_quality}
                                 {play_count}
                             </div>
+                            {heart}
                             {sleep}
                         </div>
                         <div class="w-[28rem] min-w-[18rem] shrink flex flex-col items-center gap-2">

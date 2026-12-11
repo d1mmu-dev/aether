@@ -204,7 +204,7 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
                 </main>
                 {side_panel(ctx, panel_open, clearing.clone())}
             </div>
-            {ctx.player.desktop_bar(vibe_button(ctx), crate::pages::full_player::entry(ctx, full_open.clone()), crate::play_count::play_count_line(ctx, "player-play-count", "mt-0.5"), ctx.prefs.locale.to_computed())}
+            {ctx.player.desktop_bar(vibe_button(ctx), crate::pages::full_player::entry(ctx, full_open.clone()), crate::play_count::play_count_line(ctx, "player-play-count", "mt-0.5"), crate::favorites::heart(ctx, ctx.player.current().map(|i| i.map(|i| i.id)), "md"), ctx.prefs.locale.to_computed())}
             {ctx.player.mobile_mini(ctx.prefs.locale.to_computed(), queue_button(ctx, sheet_open.clone()), { let (ctx, full_open) = (ctx.clone(), full_open.clone()); Rc::new(move || crate::pages::full_player::entry(&ctx, full_open.clone())) })}
             {bottom_nav(&ctx.prefs, route)}
             {queue_sheet(ctx, sheet_open, clearing.clone())}
@@ -609,6 +609,7 @@ fn playlist_stack(ctx: &Ctx, route: Computed<Route>) -> DomNode {
         .playlists_rev
         .to_computed()
         .render_value(bind!(ctx, route, |_rev: u32| {
+            ctx.favorites.reload(&ctx);
             let resource = load(bind!(ctx, async move {
                 ctx.client
                     .get::<Vec<PlaylistListEntry>>("/api/playlists?limit=100")
@@ -669,7 +670,12 @@ fn playlist_link(
         .to_owned()
     });
     let number = format!("{:02}", index + 1);
-    let name = p.summary.playlist.name.clone();
+    let favorites = p.summary.playlist.is_favorites;
+    let name = {
+        let own = p.summary.playlist.name.clone();
+        locale.map(move |l| crate::favorites::playlist_name(favorites, &own, l))
+    };
+    let heart = favorites.then(|| icon("heart", "w-3.5 h-3.5 shrink-0 text-brand fill-current"));
     let tracks = p.summary.track_count;
     let count = locale.map(move |l| track_count(l, tracks));
     dom! {
@@ -677,6 +683,7 @@ fn playlist_link(
             <span class="w-5 t-meta font-semibold text-center shrink-0 transition-colors duration-200 text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]">{number}</span>
             <div class="flex-1 min-w-0">
                 <div class="flex items-center gap-1.5">
+                    {..heart}
                     <div class="text-xs font-semibold tracking-tight truncate transition-colors duration-200 group-hover:text-white">{name}</div>
                 </div>
                 <div class="t-meta truncate mt-0.5 transition-colors duration-200 group-hover:text-[var(--text-secondary)]">{count}</div>
@@ -1200,6 +1207,7 @@ mod side_panel_tests {
             alerts: Default::default(),
             me: Default::default(),
             prefs: Prefs::new(Rc::new(MemoryStorage::default()), None),
+            favorites: Default::default(),
         }
     }
 

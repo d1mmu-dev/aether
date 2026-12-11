@@ -76,6 +76,7 @@ pub fn render() -> DomNode {
         alerts: Default::default(),
         me: Default::default(),
         prefs: Prefs::new(Rc::new(BrowserStorage), Prefs::browser_tag()),
+        favorites: Default::default(),
     };
 
     // Upstream `ServiceWorkerRegistration`: the worker caches cover art and shows the offline page. Browsers

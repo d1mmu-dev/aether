@@ -21,6 +21,9 @@ pub struct Playlist {
     /// Shown newest first. Absent in answers of a server older than the 1.12 base.
     #[serde(default)]
     pub reverse_order: bool,
+    /// The profile's fixed favourites playlist (aether); absent on other servers.
+    #[serde(default)]
+    pub is_favorites: bool,
     pub created_at: String,
     pub updated_at: String,
     pub spotify_playlist_id: Option<String>,

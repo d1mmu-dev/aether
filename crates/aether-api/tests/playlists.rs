@@ -115,9 +115,11 @@ async fn create_add_list_remove(pool: PgPool) {
         .authorization_bearer(&e.ana)
         .await
         .json();
-    assert_eq!(list[0]["trackCount"], 2);
-    assert_eq!(list[0]["items"].as_array().unwrap().len(), 2);
-    assert!(list[0]["items"][0]["track"]["album"]["coverUrl"].is_string());
+    // The favourites head the list; the new playlist follows.
+    assert_eq!(list[0]["isFavorites"], true);
+    assert_eq!(list[1]["trackCount"], 2);
+    assert_eq!(list[1]["items"].as_array().unwrap().len(), 2);
+    assert!(list[1]["items"][0]["track"]["album"]["coverUrl"].is_string());
 
     // Rename and publish.
     let res = e
@@ -451,7 +453,9 @@ async fn private_playlist_404_for_others(pool: PgPool) {
         .authorization_bearer(&e.ben)
         .await
         .json();
-    assert_eq!(list, json!([]));
+    // Only Ben's own favourites.
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["isFavorites"], true);
     e.server
         .get("/api/playlists/not-an-id")
         .authorization_bearer(&e.ben)
@@ -483,8 +487,9 @@ async fn public_playlist_readable_not_writable(pool: PgPool) {
         .authorization_bearer(&e.ben)
         .await
         .json();
-    assert_eq!(list[0]["id"], json!(id));
-    assert_eq!(list[0]["isOwner"], false);
+    // After Ben's own favourites.
+    assert_eq!(list[1]["id"], json!(id));
+    assert_eq!(list[1]["isOwner"], false);
 
     e.server
         .put(&url)
@@ -552,7 +557,7 @@ async fn hide_unhide(pool: PgPool) {
         .authorization_bearer(&e.ben)
         .await
         .json();
-    assert_eq!(list[0]["isHidden"], true);
+    assert_eq!(list[1]["isHidden"], true);
 
     let res = e
         .server
@@ -970,4 +975,50 @@ async fn every_change_announces_to_the_actor_only(pool: PgPool) {
         .assert_status_ok();
     one(drain(&mut ana_rx, e.ana_id), &id, true, "delete");
     assert!(drain(&mut ben_rx, e.ben_id).is_empty());
+}
+
+/// The heart's playlist: one per profile, first in the list, filled by the item routes, and
+/// neither deletable, renamable nor public.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn favorites_are_one_fixed_playlist_per_profile(pool: PgPool) {
+    let t = tracks(&pool, 1).await;
+    let e = env(pool).await;
+    create(&e, &e.ana, "Newer", false).await;
+    let fav = |token: String| {
+        let server = &e.server;
+        async move {
+            server
+                .get("/api/favorites")
+                .authorization_bearer(&token)
+                .await
+                .json::<Value>()
+        }
+    };
+    let f = fav(e.ana.clone()).await;
+    let id = f["id"].as_str().unwrap().to_owned();
+    assert_eq!(f["trackIds"], json!([]));
+    assert_eq!(fav(e.ana.clone()).await["id"], f["id"], "created once");
+    assert_ne!(fav(e.ben.clone()).await["id"], f["id"], "one per profile");
+
+    add(&e, &e.ana, &id, json!({ "trackId": t[0] }))
+        .await
+        .assert_status_ok();
+    assert_eq!(fav(e.ana.clone()).await["trackIds"], json!([t[0]]));
+    let list: Value = e
+        .server
+        .get("/api/playlists")
+        .authorization_bearer(&e.ana)
+        .await
+        .json();
+    assert_eq!(list[0]["id"], f["id"]);
+
+    e.server
+        .delete(&format!("/api/playlists/{id}"))
+        .authorization_bearer(&e.ana)
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    let res = patch_playlist(&e, &e.ana, &id, json!({ "name": "Mine", "isPublic": true })).await;
+    res.assert_status_ok();
+    assert_eq!(res.json::<Value>()["name"], "Favourites");
+    assert_eq!(res.json::<Value>()["isPublic"], false);
 }

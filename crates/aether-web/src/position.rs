@@ -33,14 +33,24 @@ pub const WRITE_EVERY_SECS: f64 = 1.0;
 struct Saved {
     id: String,
     t: f64,
+    /// It was playing when saved: a reload tries to go on (older saves: no).
+    #[serde(default)]
+    p: bool,
 }
 
-pub fn encode(track_id: &str, secs: f64) -> String {
+pub fn encode(track_id: &str, secs: f64, playing: bool) -> String {
     serde_json::to_string(&Saved {
         id: track_id.to_owned(),
         t: secs,
+        p: playing,
     })
     .unwrap_or_default()
+}
+
+/// Whether `track_id` was playing when `raw` was saved: the restore then tries to play on.
+pub fn was_playing(raw: Option<&str>, track_id: &str) -> bool {
+    raw.and_then(|raw| serde_json::from_str::<Saved>(raw).ok())
+        .is_some_and(|saved| saved.p && saved.id == track_id)
 }
 
 /// Where to resume `track_id` (whose length is `duration` seconds, 0 when unknown), if `raw` (the stored
@@ -88,25 +98,41 @@ mod tests {
 
     #[test]
     fn a_point_of_the_same_track_comes_back() {
-        let raw = encode("abc", 12.5);
+        let raw = encode("abc", 12.5, false);
         assert_eq!(restore_point(Some(&raw), "abc", 20.0), Some(12.5));
     }
 
     #[test]
     fn a_point_of_another_track_is_ignored() {
-        let raw = encode("abc", 12.5);
+        let raw = encode("abc", 12.5, false);
         assert_eq!(restore_point(Some(&raw), "other", 20.0), None);
     }
 
     #[test]
     fn the_very_start_and_the_very_end_are_not_worth_resuming() {
-        assert_eq!(restore_point(Some(&encode("a", 0.4)), "a", 20.0), None);
-        assert_eq!(restore_point(Some(&encode("a", 19.5)), "a", 20.0), None);
+        assert_eq!(
+            restore_point(Some(&encode("a", 0.4, false)), "a", 20.0),
+            None
+        );
+        assert_eq!(
+            restore_point(Some(&encode("a", 19.5, false)), "a", 20.0),
+            None
+        );
         // Unknown duration: only the lower bound applies.
         assert_eq!(
-            restore_point(Some(&encode("a", 19.5)), "a", 0.0),
+            restore_point(Some(&encode("a", 19.5, false)), "a", 0.0),
             Some(19.5)
         );
+    }
+
+    #[test]
+    fn a_reload_plays_on_only_what_was_playing() {
+        let raw = encode("abc", 12.5, true);
+        assert!(was_playing(Some(&raw), "abc"));
+        assert!(!was_playing(Some(&raw), "other"));
+        assert!(!was_playing(Some(&encode("abc", 12.5, false)), "abc"));
+        assert!(!was_playing(Some(r#"{"id":"abc","t":12.5}"#), "abc"));
+        assert_eq!(restore_point(Some(&raw), "abc", 20.0), Some(12.5));
     }
 
     #[test]

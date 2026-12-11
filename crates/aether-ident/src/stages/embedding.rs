@@ -695,7 +695,7 @@ async fn run_claim_stopping(
         move || run_embedding_blocking(&ctx_blocking, &root, &path),
         |outcome| async move {
             match outcome {
-                EmbedOutcome::Computed(embedding, provenance, dsp) => {
+                EmbedOutcome::Computed(embedding, provenance, dsp, remote) => {
                     match aether_ml::publish::publish_clap_embedding(
                         pool,
                         &embed_claim,
@@ -705,6 +705,16 @@ async fn run_claim_stopping(
                     .await
                     {
                         Ok(()) => {
+                            if let Err(e) = aether_db::ml::set_embedding_source(
+                                pool,
+                                embed_claim.track_id,
+                                embed_claim.file_generation,
+                                remote,
+                            )
+                            .await
+                            {
+                                tracing::debug!(error = %e, "embedding source not recorded");
+                            }
                             // Hand the readings to the analysis stage: it then skips this file.
                             if let Some(dsp) = dsp {
                                 super::analysis::publish_dsp(
@@ -797,6 +807,8 @@ enum EmbedOutcome {
         Box<aether_ml::clap::ClapEmbedding>,
         Provenance,
         Option<aether_ml::remote::DspAnswer>,
+        /// Computed by a remote ML server (the whole file, or every window).
+        bool,
     ),
     Blocked(Vec<(Capability, CapabilityStatus)>),
     DecodeError(aether_ml::audio::AudioError),
@@ -1128,9 +1140,12 @@ fn run_embedding_blocking(ctx: &IdentCtx, root: &Path, path: &Path) -> EmbedOutc
         })
     {
         return match finish_audio_vector(&outputs) {
-            Ok(embedding) => {
-                EmbedOutcome::Computed(Box::new(embedding), runtime.provenance.clone(), Some(dsp))
-            }
+            Ok(embedding) => EmbedOutcome::Computed(
+                Box::new(embedding),
+                runtime.provenance.clone(),
+                Some(dsp),
+                true,
+            ),
             Err(error) => latching_outcome(
                 ctx,
                 compute_failure(&runtime.provider, ComputeError::Preprocess(error)),
@@ -1164,10 +1179,11 @@ fn run_embedding_blocking(ctx: &IdentCtx, root: &Path, path: &Path) -> EmbedOutc
         Err(error) => return EmbedOutcome::DecodeError(error),
     };
     match compute_embedding(&runtime, &ctx.embedding_runtime.remote_ml, &windows, rate) {
-        Ok(embedding) => EmbedOutcome::Computed(
+        Ok((embedding, remote)) => EmbedOutcome::Computed(
             Box::new(embedding),
             runtime.provenance.clone(),
             Some(aether_ml::remote::DspAnswer::of(&audio.mono_16k)),
+            remote,
         ),
         Err(error) => latching_outcome(ctx, compute_failure(&runtime.provider, error)),
     }
@@ -1192,7 +1208,7 @@ fn compute_embedding(
     remote: &crate::remote_ml::RemoteMl,
     windows: &[Vec<f32>],
     rate: u32,
-) -> Result<aether_ml::clap::ClapEmbedding, ComputeError> {
+) -> Result<(aether_ml::clap::ClapEmbedding, bool), ComputeError> {
     let preprocess = |e: &dyn std::fmt::Display| ComputeError::Preprocess(e.to_string());
     let mut mels = Vec::with_capacity(windows.len());
     for window in windows {
@@ -1201,11 +1217,13 @@ fn compute_embedding(
         mels.push(frames.concat());
     }
     let mut window_embeddings = Vec::with_capacity(mels.len());
+    let mut remote_only = true;
     for group in mels.chunks(aether_ml::clap::MAX_CLAP_WINDOWS) {
         if let Some(outputs) = remote.infer_blocking(&group.concat(), group.len()) {
             window_embeddings.extend(outputs);
             continue;
         }
+        remote_only = false;
         for mel in group {
             let outputs = runtime
                 .session
@@ -1214,7 +1232,9 @@ fn compute_embedding(
             window_embeddings.push(outputs[0]);
         }
     }
-    finish_audio_vector(&window_embeddings).map_err(ComputeError::Preprocess)
+    finish_audio_vector(&window_embeddings)
+        .map(|embedding| (embedding, remote_only))
+        .map_err(ComputeError::Preprocess)
 }
 
 /// The track vector from the per-window model outputs, exactly as the pipeline label says: L2 per window

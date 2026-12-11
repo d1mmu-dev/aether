@@ -22,6 +22,8 @@ pub struct Playlist {
     pub is_public: bool,
     /// Shown newest first (display only; `sort` is unchanged).
     pub reverse_order: bool,
+    /// The profile's favourites: listed first, never deleted, renamed or made public.
+    pub is_favorites: bool,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -52,12 +54,12 @@ pub struct ItemRow {
 
 const PLAYLIST_COLS: &str = "p.id, p.profile_id,
     (SELECT pr.user_id FROM profiles pr WHERE pr.id = p.profile_id) AS account_id,
-    p.name, p.is_public, p.reverse_order, p.created_at, p.updated_at";
+    p.name, p.is_public, p.reverse_order, p.is_favorites, p.created_at, p.updated_at";
 
 /// `RETURNING` columns of a write to `playlists` (no alias there).
 const RETURNING: &str = "RETURNING id, profile_id,
     (SELECT pr.user_id FROM profiles pr WHERE pr.id = playlists.profile_id) AS account_id,
-    name, is_public, reverse_order, created_at, updated_at";
+    name, is_public, reverse_order, is_favorites, created_at, updated_at";
 
 const ITEM_COLS: &str = "pi.playlist_id, pi.id AS item_id, pi.sort,
         t.id, t.title, t.display_title, t.artist_name, t.duration_secs, t.disc, t.track_no,
@@ -105,7 +107,9 @@ pub async fn update(
     reverse_order: Option<bool>,
 ) -> sqlx::Result<Option<Playlist>> {
     sqlx::query_as(&format!(
-        "UPDATE playlists SET name = COALESCE($2, name), is_public = COALESCE($3, is_public),
+        "UPDATE playlists SET
+                name = CASE WHEN is_favorites THEN name ELSE COALESCE($2, name) END,
+                is_public = CASE WHEN is_favorites THEN false ELSE COALESCE($3, is_public) END,
                 reverse_order = COALESCE($4, reverse_order), updated_at = now()
          WHERE id = $1 {RETURNING}"
     ))
@@ -117,8 +121,9 @@ pub async fn update(
     .await
 }
 
+/// Deletes a playlist; the favourites are never deleted (`false`, as for a missing one).
 pub async fn delete(pool: &PgPool, id: Uuid) -> sqlx::Result<bool> {
-    let done = sqlx::query("DELETE FROM playlists WHERE id = $1")
+    let done = sqlx::query("DELETE FROM playlists WHERE id = $1 AND NOT is_favorites")
         .bind(id)
         .execute(pool)
         .await?;
@@ -164,13 +169,41 @@ async fn summaries(
          JOIN profiles pr ON pr.id = p.profile_id
          JOIN users u ON u.id = pr.user_id
          WHERE ($2::uuid IS NULL OR p.id = $2) AND (p.profile_id = $1 OR p.is_public)
-         ORDER BY p.created_at DESC, p.id DESC
+         ORDER BY (p.is_favorites AND p.profile_id = $1) DESC, p.created_at DESC, p.id DESC
          LIMIT $3 OFFSET $4"
     ))
     .bind(viewer)
     .bind(only)
     .bind(limit)
     .bind(offset)
+    .fetch_all(pool)
+    .await
+}
+
+/// The profile's favourites playlist, created on first use.
+pub async fn favorites(pool: &PgPool, profile: ProfileId) -> sqlx::Result<Uuid> {
+    sqlx::query(
+        "INSERT INTO playlists (id, profile_id, name, is_favorites) VALUES ($1, $2, 'Favourites', true)
+         ON CONFLICT (profile_id) WHERE is_favorites DO NOTHING",
+    )
+    .bind(Uuid::now_v7())
+    .bind(profile)
+    .execute(pool)
+    .await?;
+    sqlx::query_scalar("SELECT id FROM playlists WHERE profile_id = $1 AND is_favorites")
+        .bind(profile)
+        .fetch_one(pool)
+        .await
+}
+
+/// The track ids in the profile's favourites (present tracks only).
+pub async fn favorite_track_ids(pool: &PgPool, playlist: Uuid) -> sqlx::Result<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT pi.track_id FROM playlist_items pi
+           JOIN tracks t ON t.id = pi.track_id AND t.missing_since IS NULL
+          WHERE pi.playlist_id = $1 ORDER BY pi.sort, pi.id",
+    )
+    .bind(playlist)
     .fetch_all(pool)
     .await
 }

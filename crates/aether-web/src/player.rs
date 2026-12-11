@@ -326,6 +326,8 @@ struct Inner {
     pending_seek: Cell<Option<f64>>,
     /// The last position written to storage.
     last_saved: Cell<f64>,
+    /// Whether the last write said "playing" (a pause or play is written at once).
+    saved_playing: Cell<bool>,
     /// The last position an episode's progress was saved at on the server.
     last_progress: Cell<f64>,
     /// The current episode's end was reported (it is not reported twice).
@@ -425,6 +427,7 @@ impl Player {
             library_listen: RefCell::new(LibraryListen::default()),
             pending_seek: Cell::new(None),
             last_saved: Cell::new(NOT_SAVED),
+            saved_playing: Cell::new(false),
             last_progress: Cell::new(0.0),
             finished_sent: Cell::new(false),
             episode_marks: RefCell::new(HashMap::new()),
@@ -951,6 +954,16 @@ impl Player {
             {
                 let index = (state.current_index.max(0) as usize).min(queue.len() - 1);
                 let current = &queue[index];
+                // A library track that was playing goes on (if the browser lets it start
+                // without a click; otherwise it stays paused at its place).
+                let play_on = episode_ids(&current.id).is_none()
+                    && position::was_playing(
+                        me.0.session
+                            .position_key()
+                            .and_then(|key| me.0.session.storage().get(&key))
+                            .as_deref(),
+                        &current.id,
+                    );
                 let resume = if let Some((_, episode)) = episode_ids(&current.id) {
                     // An episode's place is its server-side progress (D-215).
                     let listening = crate::api::podcasts::listening(&me.0.client, true).await;
@@ -975,6 +988,10 @@ impl Player {
                     return;
                 }
                 me.apply_saved_state(queue, index, state.is_shuffle, resume);
+                if play_on {
+                    me.request_play();
+                    me.play_initialized();
+                }
             }
         });
     }
@@ -1064,7 +1081,7 @@ impl Player {
                 self.0.playing.set(!paused && !ended);
             }
         });
-        self.save_position(position);
+        self.save_position(position, !paused && !ended);
         self.save_progress(position, duration, paused || ended, ended);
         self.push_media_position(position, duration, !paused && !ended);
         let index = Self::read(&self.0.index);
@@ -1124,7 +1141,7 @@ impl Player {
     }
 
     /// Writes the position of the current `<audio>` to storage once it moved by a second.
-    fn save_position(&self, position: f64) {
+    fn save_position(&self, position: f64, playing: bool) {
         let Some(id) = self.0.audio_track.borrow().clone() else {
             return;
         };
@@ -1132,14 +1149,16 @@ impl Player {
         if episode_ids(&id).is_some() {
             return;
         }
-        if position::should_write(self.0.last_saved.get(), position)
+        let switched = playing != self.0.saved_playing.get() && position >= position::EDGE_SECS;
+        if (position::should_write(self.0.last_saved.get(), position) || switched)
             && let Some(key) = self.0.session.position_key()
         {
             self.0.last_saved.set(position);
+            self.0.saved_playing.set(playing);
             self.0
                 .session
                 .storage()
-                .set(&key, &position::encode(&id, position));
+                .set(&key, &position::encode(&id, position, playing));
         }
     }
 

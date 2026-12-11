@@ -38,8 +38,9 @@ const UNTOUCHED: [(&str, &str); 3] = [("playlist_items", "id"), ("jobs", "id"), 
 /// because no profile has chosen yet, and `users.username_key` (0073, D-390), which the server
 /// fills at start, not the migration, and the 2FA columns (0074, D-391), empty until someone turns
 /// it on.
-const LATER_COLUMNS: [(&str, &str); 11] = [
+const LATER_COLUMNS: [(&str, &str); 12] = [
     ("playlists", "mix_id"),
+    ("playlists", "is_favorites"),
     ("user_settings", "ui_locale"),
     ("user_settings", "ui_theme"),
     ("user_settings", "podcast_chart_country"),
@@ -67,8 +68,8 @@ async fn assert_later_columns_null(pool: &PgPool) {
         .unwrap();
         assert!(exists, "{table}.{column} missing");
         let (rows, set): (i64, i64) =
-            // Empty is null, or 0 for `two_factor_last_step`.
-            sqlx::query_as(&format!("SELECT count(*), count(NULLIF({column}::text, '0')) FROM {table}"))
+            // Empty is null, 0 for `two_factor_last_step`, false for `is_favorites`.
+            sqlx::query_as(&format!("SELECT count(*), count(NULLIF(NULLIF({column}::text, '0'), 'false')) FROM {table}"))
                 .fetch_one(pool)
                 .await
                 .unwrap();
@@ -133,8 +134,11 @@ async fn snapshot(pool: &PgPool, owner: &str) -> Vec<(String, Value)> {
                                 if t == *table
                                     && let Some(v) = map.remove(column)
                                 {
-                                    // Empty: null, or 0 for `two_factor_last_step`.
-                                    assert!(v.is_null() || v == 0, "{table}.{column} = {v}");
+                                    // Empty: null, 0 for `two_factor_last_step`, false for `is_favorites`.
+                                    assert!(
+                                        v.is_null() || v == 0 || v == false,
+                                        "{table}.{column} = {v}"
+                                    );
                                 }
                             }
                         }

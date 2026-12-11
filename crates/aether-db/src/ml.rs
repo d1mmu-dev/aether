@@ -229,3 +229,33 @@ pub async fn embedding(
     .fetch_optional(pool)
     .await
 }
+
+/// Records where the vector of `track` at `file_generation` was computed (best effort: the
+/// vector stays valid without it).
+pub async fn set_embedding_source(
+    pool: &PgPool,
+    track: Uuid,
+    file_generation: i64,
+    remote: bool,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE track_embeddings SET computed_remotely = $3 WHERE track_id = $1 AND file_generation = $2",
+    )
+    .bind(track)
+    .bind(file_generation)
+    .bind(remote)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Stored vectors by where they were computed: (remote ML servers, this hub). Older vectors
+/// without a recorded source count in neither.
+pub async fn embedding_sources(pool: &PgPool) -> sqlx::Result<(i64, i64)> {
+    sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE computed_remotely), count(*) FILTER (WHERE NOT computed_remotely)
+         FROM track_embeddings",
+    )
+    .fetch_one(pool)
+    .await
+}
