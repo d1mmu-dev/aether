@@ -28,7 +28,7 @@ use aether_library::jobs::OnChange;
 use aether_net::Source;
 use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::IdentCtx;
@@ -616,8 +616,9 @@ async fn vibe_phases(
     }
     out.moods = mood_phase(ctx, cancel, stop, ann).await;
     if go_on(cancel, stop) {
-        // The one-time layout also waits for the artist genres the formula reads.
-        out.similarity = similarity_phase(ctx, cancel, ann, inputs.artists_owed == 0).await;
+        // The one-time layout also waits for the artist genres the formula reads (the genres
+        // pass asks for them ahead of the rest of the artists' enrichment).
+        out.similarity = similarity_phase(ctx, cancel, ann, inputs.genres_owed == 0).await;
     }
     out
 }
@@ -725,6 +726,9 @@ async fn network_phases(
 /// tracks phase always runs and an artist that just ended (a paused source leaves it
 /// `pending`) is not claimed again in the same cycle.
 pub const ARTIST_BATCHES_PER_CYCLE: usize = 1;
+/// Batches of the artist genres pass per cycle ([`artist::GENRE_BATCH`] artists each), before
+/// the enrichment batches.
+pub const GENRE_BATCHES_PER_CYCLE: usize = 3;
 
 async fn artists_phase(
     ctx: &IdentCtx,
@@ -756,6 +760,27 @@ async fn artists_phase(
         Err(e) => {
             out.errors += 1;
             batch_failed(ctx, Phase::Artists, e).await;
+        }
+    }
+    // Genres first: the vibe map waits for them, not for bios, images or covers.
+    for _ in 0..GENRE_BATCHES_PER_CYCLE {
+        if !network_may_run(ctx, cancel, stop) {
+            break;
+        }
+        match artist::run_genres_batch(ctx, cancel).await {
+            Ok(b) => {
+                if b.claimed > 0 {
+                    debug!(done = b.done, unanswered = b.failed, "artist genres asked");
+                }
+                if b.claimed == 0 {
+                    break;
+                }
+            }
+            Err(e) => {
+                out.errors += 1;
+                batch_failed(ctx, Phase::Artists, e).await;
+                break;
+            }
         }
     }
     for _ in 0..ARTIST_BATCHES_PER_CYCLE {

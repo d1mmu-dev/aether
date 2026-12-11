@@ -522,6 +522,13 @@ async fn reset_artists_in(conn: &mut sqlx::PgConnection) -> sqlx::Result<u64> {
     .execute(&mut *conn)
     .await?
     .rows_affected();
+    // Their genres are asked again too (the genres pass, ahead of the enrichment).
+    sqlx::query(
+        "UPDATE artists SET genres_checked_at = NULL, genres_retry_at = NULL
+         WHERE name_key <> 'various artists'",
+    )
+    .execute(&mut *conn)
+    .await?;
     sqlx::query!(
         "DELETE FROM artist_genres
          WHERE source = 'musicbrainz'
@@ -786,8 +793,11 @@ pub struct VibeInputs {
     /// Nothing that feeds the moods is still being answered: no analysis open, working or retrying, and no sound
     /// vector open, working or retrying (`moodInputsSettled`).
     pub settled: bool,
-    /// Artists still to answer: the first map layout waits for the genres the formula reads.
+    /// Artists still to answer (their whole enrichment).
     pub artists_owed: i64,
+    /// Artists whose MusicBrainz genres are still owed (`genres_checked_at IS NULL`): the first
+    /// map layout waits for the genres the formula reads, not for the rest of the enrichment.
+    pub genres_owed: i64,
 }
 
 /// `inputs_settled` of spec 9.1. `analysis`: whether the analysis step is part of the pipeline.
@@ -802,7 +812,20 @@ pub async fn vibe_inputs(pool: &PgPool, analysis: bool) -> sqlx::Result<VibeInpu
     Ok(VibeInputs {
         settled: calm(&emb) && calm(&an),
         artists_owed: artist_progress(pool).await?.owed,
+        genres_owed: genres_owed(pool).await?,
     })
+}
+
+/// Artists with a present track, Various Artists aside, whose genres are still owed.
+async fn genres_owed(pool: &PgPool) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM artists a
+         WHERE a.name_key <> 'various artists' AND a.genres_checked_at IS NULL
+           AND EXISTS (SELECT 1 FROM albums al JOIN tracks t ON t.album_id = al.id
+                       WHERE al.artist_id = a.id AND t.missing_since IS NULL)",
+    )
+    .fetch_one(pool)
+    .await
 }
 
 // ---- progress (spec §10.8) ----

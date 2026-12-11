@@ -256,7 +256,7 @@ async fn the_first_layout_waits_for_the_artists(pool: PgPool) {
     let ids = library(&pool, 3).await;
     // An artist still to answer: feel and state are built, the permanent layout waits for its genres.
     sqlx::query(
-        "UPDATE artists SET enrichment_status = 'pending'
+        "UPDATE artists SET enrichment_status = 'pending', genres_checked_at = NULL
          WHERE id = (SELECT al.artist_id FROM tracks t JOIN albums al ON al.id = t.album_id WHERE t.id = $1)",
     )
     .bind(ids[0])
@@ -405,7 +405,8 @@ async fn rerun_from_each_step_through_control(pool: PgPool) {
             // `unresolvable`). Simulate its completion so the genre-settled gate this test
             // actually cares about (the similarity layout) can be exercised.
             sqlx::query(
-                "UPDATE artists SET enrichment_status = 'completed' WHERE name_key <> 'various artists'",
+                "UPDATE artists SET enrichment_status = 'completed', genres_checked_at = now() \
+                 WHERE name_key <> 'various artists'",
             )
             .execute(&pool)
             .await

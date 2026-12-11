@@ -196,6 +196,9 @@ Na kodzie `8595557` / `1d3125c` niezależny przegląd nie znalazł Critical ani 
 Demo ma tylko trzy stacje bez okładek, więc nie potwierdza przyspieszenia na bibliotece z grafikami. Wynik ~0,11 s zamiast ~3,1 s pochodzi wyłącznie z kontrolowanego opóźnienia odpowiedzi o 3 s. Dla tej poprawki nie powtarzano pełnego workspace ani E2E 102; nowe hosted CI i wdrożenie pozostają otwarte. Znany niski kontrast tekstu kafelków w Daylight pozostaje do osobnej poprawki.
 
 ## Do zrobienia (życzenia właściciela)
+- Wzbogacanie artystów, dalsze przyspieszenia (po D-396, etap gatunków):
+  - D. Identyfikator artysty z tagów plików (MusicBrainz Picard: `MUSICBRAINZ_ARTISTID`) zamiast wyszukiwania po nazwie. Najpierw sprawdzić, ile plików biblioteki ma takie tagi.
+  - E. Kolejka według liczby utworów: najpierw artyści z największym udziałem w bibliotece (etap gatunków i pełne wzbogacanie).
 - Szybsza pierwsza mapa klimatu (podobieństwo). Teraz pierwszy, stały układ czeka na gatunki wszystkich artystów, także tych z błędem (TIMEOUT, HTTP 5xx), którzy mogą się nigdy nie udać. Na bibliotece właściciela (17 111 utworów) nastroje i „feel” były gotowe około 2 h przed mapą. Pomysły:
   1. Artyści z błędem nie wstrzymują mapy (czeka tylko kolejka i `enriching`). Ryzyko: gatunek artysty, który uda się później, nie trafi do pierwszego, stałego układu.
   2. Limit czekania, np. 30 min po ostatnim utworze: potem mapa startuje z tym, co jest.

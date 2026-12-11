@@ -125,13 +125,14 @@ pub fn dead_bases() -> Bases {
 pub async fn track(pool: &PgPool, path: &str, duration_secs: i32) -> Uuid {
     let artist = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO artists (id, name, name_key, enrichment_status) VALUES ($1, 'a', $2, 'completed')",
+        "INSERT INTO artists (id, name, name_key, enrichment_status, genres_checked_at) \
+         VALUES ($1, 'a', $2, 'completed', now())",
     )
-        .bind(artist)
-        .bind(artist.to_string())
-        .execute(pool)
-        .await
-        .unwrap();
+    .bind(artist)
+    .bind(artist.to_string())
+    .execute(pool)
+    .await
+    .unwrap();
     let album = Uuid::new_v4();
     sqlx::query("INSERT INTO albums (id, artist_id, title, title_key) VALUES ($1, $2, 't', $3)")
         .bind(album)

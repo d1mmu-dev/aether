@@ -612,6 +612,17 @@ pub async fn save_artist_outcome_in(
     let Some(image_source) = updated else {
         return Ok(None);
     };
+    if matches!(
+        out.status,
+        ArtistStatus::Completed | ArtistStatus::Unresolvable
+    ) {
+        sqlx::query(
+            "UPDATE artists SET genres_checked_at = now(), genres_retry_at = NULL WHERE id = $1",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
     let source = crate::genres::GenreSource::MusicBrainz;
     match &out.mb_genres {
         Change::Keep => {}
@@ -1171,4 +1182,93 @@ pub async fn set_acoustid_group(
     .execute(&mut *conn)
     .await?;
     Ok(done.rows_affected() == 1)
+}
+
+// ---- the genres pass ----
+
+/// An artist whose MusicBrainz genres are owed (`genres_checked_at IS NULL`), claimed by the
+/// genres pass. Its full enrichment is not touched.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct GenreArtist {
+    pub id: Uuid,
+    pub name: String,
+    pub mbid: Option<Uuid>,
+    /// `tag`, `search`, `user` or `autotag`.
+    pub mbid_source: Option<String>,
+    /// Titles of the artist's albums with a present track, at most [`MAX_CLAIM_ALBUMS`].
+    pub album_titles: Vec<String>,
+}
+
+/// How long a claim of the genres pass holds an artist: a crashed pass's artists are asked
+/// again after it.
+const GENRES_CLAIM: &str = "10 minutes";
+/// How long an artist waits after MusicBrainz did not answer its genres.
+const GENRES_RETRY: &str = "2 minutes";
+
+/// Claims up to `n` artists whose genres are owed: a present track, Various Artists aside, not
+/// being enriched now, not waiting (`genres_retry_at` unset or passed). The claim is a lease
+/// (`genres_retry_at` moves [`GENRES_CLAIM`] ahead); [`save_artist_genres`] or
+/// [`genres_unanswered`] ends it.
+pub async fn claim_genre_artists(pool: &PgPool, n: i64) -> sqlx::Result<Vec<GenreArtist>> {
+    sqlx::query_as(&format!(
+        "WITH due AS (
+             SELECT a.id FROM artists a
+             WHERE a.name_key <> $2 AND a.genres_checked_at IS NULL
+               AND a.enrichment_status <> 'enriching'
+               AND (a.genres_retry_at IS NULL OR a.genres_retry_at <= now())
+               AND EXISTS (SELECT 1 FROM albums al JOIN tracks t ON t.album_id = al.id
+                           WHERE al.artist_id = a.id AND t.missing_since IS NULL)
+             ORDER BY a.id
+             LIMIT $1
+             FOR NO KEY UPDATE OF a SKIP LOCKED)
+         UPDATE artists a SET genres_retry_at = now() + interval '{GENRES_CLAIM}'
+         FROM due WHERE a.id = due.id
+         RETURNING a.id, a.name, a.mbid, a.mbid_source,
+                   ARRAY(SELECT al.title FROM albums al
+                         WHERE al.artist_id = a.id
+                           AND EXISTS (SELECT 1 FROM tracks t
+                                       WHERE t.album_id = al.id AND t.missing_since IS NULL)
+                         ORDER BY al.title, al.id LIMIT $3) AS album_titles"
+    ))
+    .bind(n)
+    .bind(VARIOUS_ARTISTS_KEY)
+    .bind(MAX_CLAIM_ALBUMS)
+    .fetch_all(pool)
+    .await
+}
+
+/// Records MusicBrainz's answer for a claimed artist: `genres` replace its MusicBrainz genres
+/// when there are some (none keeps what is stored, as enrichment does). Nothing is written
+/// when the artist's genres were answered meanwhile or its enrichment holds it. Returns
+/// whether it was written.
+pub async fn save_artist_genres(pool: &PgPool, id: Uuid, genres: &[String]) -> sqlx::Result<bool> {
+    let mut tx = pool.begin().await?;
+    let saved = sqlx::query(
+        "UPDATE artists SET genres_checked_at = now(), genres_retry_at = NULL
+         WHERE id = $1 AND genres_checked_at IS NULL AND enrichment_status <> 'enriching'",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    if saved && !genres.is_empty() {
+        let source = crate::genres::GenreSource::MusicBrainz;
+        crate::genres::replace_artist_genres(&mut tx, id, source, genres).await?;
+    }
+    tx.commit().await?;
+    Ok(saved)
+}
+
+/// MusicBrainz did not answer a claimed artist's genres: it is asked again after
+/// [`GENRES_RETRY`].
+pub async fn genres_unanswered(pool: &PgPool, id: Uuid) -> sqlx::Result<()> {
+    sqlx::query(&format!(
+        "UPDATE artists SET genres_retry_at = now() + interval '{GENRES_RETRY}'
+         WHERE id = $1 AND genres_checked_at IS NULL"
+    ))
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
