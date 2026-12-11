@@ -12,6 +12,7 @@ use tower_http::trace::TraceLayer;
 use tracing::Span;
 
 pub mod jobs;
+mod ml_ffmpeg;
 pub mod ml_server;
 mod pwa;
 pub mod serve;

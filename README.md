@@ -307,7 +307,7 @@ sends each whole track once to the first server that answers (protocol 3, `POST 
 answers the CLAP vector and the loudness, key and tempo readings together, so a small hub (an N100, say) reads each file
 once and only stores results. The analysis stage then finds the readings stored and does not touch the file again
 (MusiCNN, when configured, still runs on the hub). Hub and ML server must run the same version: an older server answers
-"protocol N is not supported". A server that cannot decode a file answers 422 and the hub analyses that file itself;
+"protocol N is not supported". The server decodes a file with ffmpeg when its own decoder cannot (HE-AAC and the like); a file neither decodes gets 422 and the hub analyses it itself;
 a server that fails is skipped for the next one; with none answering the hub analyses locally (its GPU, else the CPU),
 shows the error next to the URL and alerts the administrators until the server is back. The library progress shows
 how many tracks the ML servers computed since the hub started.

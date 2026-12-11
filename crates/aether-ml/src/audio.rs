@@ -198,6 +198,11 @@ pub fn decode_clap_auto(
     decode_verified_clap_windows(open()?, hint, &fingerprint)
 }
 
+/// The stream ended early after some audio decoded: an end, not an error.
+fn cut_short(err: &std::io::Error, decoded_frames: usize) -> bool {
+    err.kind() == std::io::ErrorKind::UnexpectedEof && decoded_frames > 0
+}
+
 type DecodePassOutput = (DecodedAudio, Option<Vec<Vec<f32>>>, u32, DecodedFingerprint);
 
 fn decode_pass(
@@ -290,6 +295,9 @@ fn decode_pass(
         let packet_opt = match next_packet {
             Ok(Some(pkg)) => Some(pkg),
             Ok(None) => None,
+            // A file cut short after its audio (a download that stopped, a header promising
+            // more frames than written): keep what decoded, as ffmpeg does.
+            Err(SymphoniaError::IoError(err)) if cut_short(&err, actual) => None,
             Err(SymphoniaError::IoError(err)) => return Err(AudioError::Io(err)),
             Err(SymphoniaError::ResetRequired) => {
                 // The demuxer may have changed tracks and codec parameters;
@@ -393,6 +401,7 @@ fn decode_pass(
                     ring_buffer.push_back(mono);
                 }
             }
+            Err(SymphoniaError::IoError(err)) if cut_short(&err, actual) => break,
             Err(SymphoniaError::DecodeError(msg)) => {
                 return Err(AudioError::CorruptAudio(msg.to_string()));
             }

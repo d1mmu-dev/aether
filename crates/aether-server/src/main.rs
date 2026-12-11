@@ -43,9 +43,6 @@ async fn hub() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::new(format!("{level},tower_http=info")))
         .init();
-    if ml_mode {
-        return aether_server::ml_server::run(&config, shutdown_signal()).await;
-    }
     // ffmpeg runs confined to its own files (security review TM-002).
     match std::env::current_exe() {
         Ok(exe) => {
@@ -57,6 +54,9 @@ async fn hub() -> anyhow::Result<()> {
             }
         }
         Err(error) => warn!(%error, "ffmpeg sandbox off: cannot find the aether binary"),
+    }
+    if ml_mode {
+        return aether_server::ml_server::run(&config, shutdown_signal()).await;
     }
 
     // Before anything starts: a bad expression must fail startup, not the first fire.

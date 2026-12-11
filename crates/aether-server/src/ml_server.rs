@@ -203,9 +203,16 @@ async fn file(State(server): State<MlServer>, uri: axum::http::Uri, body: Bytes)
         Arc::<[u8]>::from(&body[..]),
     );
     // Decode on a CPU slot, then infer on a model slot: many files decode while the model runs.
+    // What our decoder cannot read (HE-AAC, odd containers) ffmpeg decodes to a WAV first.
     let decode = move || {
-        let (windows, dsp) =
-            remote::decode_file(file, ext.as_deref()).map_err(FileError::Undecodable)?;
+        let (windows, dsp) = remote::decode_file(file.clone(), ext.as_deref())
+            .or_else(|ours| {
+                let wav = crate::ml_ffmpeg::to_wav(&file)
+                    .map_err(|ffmpeg| format!("{ours}; ffmpeg: {ffmpeg}"))?;
+                tracing::debug!(error = %ours, "decoded with ffmpeg");
+                remote::decode_file(wav.into(), Some("wav"))
+            })
+            .map_err(FileError::Undecodable)?;
         if windows.is_empty() {
             return Err(FileError::Undecodable("no audio".into()));
         }
