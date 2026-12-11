@@ -518,17 +518,17 @@ impl Player {
                 <div class="bg-black border-t border-white/[0.08] h-24">
                     <div class="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-brand/40 to-transparent"></div>
                     <div class="flex items-center h-full px-6 gap-6">
-                        <div class="flex items-center gap-4 w-80">
+                        <div class="flex items-center gap-4 flex-1 min-w-0">
                             {cover}
                             <div class="flex-1 min-w-0">
-                                <h4 class="text-white font-semibold truncate text-sm" data-testid="player-title">{title}</h4>
-                                <p class="text-xs text-[var(--text-secondary)] truncate">{artist}</p>
+                                <h4 class="text-white font-semibold line-clamp-2 break-words leading-snug text-sm" data-testid="player-title" title={title.clone()}>{title}</h4>
+                                <p class="text-xs text-[var(--text-secondary)] truncate" title={artist.clone()}>{artist}</p>
                                 {stream_quality}
                                 {play_count}
                             </div>
                             {sleep}
                         </div>
-                        <div class="flex-1 flex flex-col items-center gap-2">
+                        <div class="w-[34rem] shrink flex flex-col items-center gap-2">
                             <div class="flex items-center gap-5" role="group" aria-label={t(Msg::PlaybackControls)}>
                                 <button class={shuffle_class} aria-label={t(Msg::Shuffle)} title={shuffle_title} aria-pressed={shuffle_pressed}
                                     disabled={shuffle_disabled} on_click={bind!(me, |_| me.toggle_shuffle())}>
@@ -587,7 +587,7 @@ impl Player {
                                 <span class={total_class}>{duration_text}</span>
                             </div>
                         </div>
-                        <div class="flex items-center gap-3 w-60 justify-end">
+                        <div class="flex items-center gap-3 w-60 shrink-0 justify-end">
                             {shortcuts_help}
                             <button class="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110" aria-label={t(Msg::Mute)}
                                 on_click={bind!(me, |_| me.toggle_mute())}>
@@ -652,7 +652,7 @@ impl Player {
                                 <div class="relative flex items-center gap-3 px-3 py-3 landscape-short:py-1">
                                     <div class="relative w-12 h-12 flex-shrink-0 rounded-lg overflow-hidden bg-black/30 landscape-short:w-10 landscape-short:h-10 flex items-center justify-center">{cover}</div>
                                     <div class="flex-1 min-w-0">
-                                        <p class="text-white text-sm font-medium truncate leading-tight">{title}</p>
+                                        <p class="text-white text-sm font-medium truncate leading-tight" title={title.clone()}>{title}</p>
                                         <div>
                                             <p class="text-gray-300/70 text-xs truncate leading-tight mt-0.5">{artist}</p>
                                             {stream_quality}
