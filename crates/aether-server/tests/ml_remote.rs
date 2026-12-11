@@ -314,3 +314,36 @@ async fn one_upload_gives_clap_and_dsp_and_a_bad_file_leaves_the_server_in_use()
     // A file it cannot decode does not mark the server down.
     assert_eq!((s[0].health, s[0].tracks), (Health::Ok, 1));
 }
+
+/// Whole files decode beside the model slots: one model slot with four decoders admits eight
+/// uploads (two per decoder) and answers each; the rest are refused at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn decoders_widen_the_file_queue_beyond_the_model_slots() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let app = router(MlServer::new(Arc::new(Slow), info(our_sha()), 1).with_decoders(4));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::new();
+    let body = wav(3);
+    let calls = (0..12).map(|_| {
+        client
+            .post(format!("{url}/{}?ext=wav", remote::FILE))
+            .body(body.clone())
+            .send()
+    });
+    let statuses: Vec<u16> = futures::future::join_all(calls)
+        .await
+        .into_iter()
+        .map(|r| r.unwrap().status().as_u16())
+        .collect();
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 200).count(),
+        8,
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 503).count(),
+        4,
+        "{statuses:?}"
+    );
+}

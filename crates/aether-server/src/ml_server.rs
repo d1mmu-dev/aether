@@ -44,6 +44,9 @@ pub struct MlServer {
     info: Arc<Info>,
     /// Requests inferring at once (the session pool's size).
     permits: Arc<Semaphore>,
+    /// Whole files decoding at once (CPU: decode + loudness/key/tempo), apart from the
+    /// inference slots so the model never waits for a decode.
+    decoders: Arc<Semaphore>,
     /// Requests admitted at all, inferring or waiting: past it the server answers 503 at once,
     /// before reading a body, so a flood cannot queue unbounded memory (audit B-3).
     admitted: Arc<Semaphore>,
@@ -57,9 +60,20 @@ impl MlServer {
             model,
             info: Arc::new(info),
             permits: Arc::new(Semaphore::new(concurrent.max(1))),
+            decoders: Arc::new(Semaphore::new(concurrent.max(1))),
             admitted: Arc::new(Semaphore::new(concurrent.max(1) * QUEUE_PER_WORKER)),
             api_key: None,
         }
+    }
+
+    /// Decodes up to `decoders` files at once (at least one per inference slot). Admits two
+    /// requests per decoder when that is more than the inference queue.
+    pub fn with_decoders(mut self, decoders: usize) -> Self {
+        let decoders = decoders.max(self.permits.available_permits());
+        self.decoders = Arc::new(Semaphore::new(decoders));
+        let admitted = (self.permits.available_permits() * QUEUE_PER_WORKER).max(decoders * 2);
+        self.admitted = Arc::new(Semaphore::new(admitted));
+        self
     }
 
     /// Serves only requests carrying `key` (checked with [`remote::check_api_key`] by the caller).
@@ -182,16 +196,50 @@ fn ext_of(uri: &axum::http::Uri) -> Option<String> {
         .and_then(remote::file_ext)
 }
 
-/// Runs `work` on a blocking thread holding an inference slot; `respond` answers its result.
-async fn on_file<T: Send + 'static>(
-    server: &MlServer,
+async fn file(State(server): State<MlServer>, uri: axum::http::Uri, body: Bytes) -> Response {
+    let (model, ext, file) = (
+        server.model.clone(),
+        ext_of(&uri),
+        Arc::<[u8]>::from(&body[..]),
+    );
+    // Decode on a CPU slot, then infer on a model slot: many files decode while the model runs.
+    let decode = move || {
+        let (windows, dsp) =
+            remote::decode_file(file, ext.as_deref()).map_err(FileError::Undecodable)?;
+        if windows.is_empty() {
+            return Err(FileError::Undecodable("no audio".into()));
+        }
+        Ok((windows, dsp))
+    };
+    let (windows, dsp) = match blocking_in(&server.decoders, decode).await {
+        Ok(decoded) => decoded,
+        Err(refused) => return *refused,
+    };
+    let infer = move || {
+        windows
+            .iter()
+            .map(|window| model.infer_window(window).map(|out| out.to_vec()))
+            .collect::<Result<_, _>>()
+            .map_err(FileError::Failed)
+    };
+    match blocking_in(&server.permits, infer).await {
+        Ok(clap) => axum::Json(remote::FileAnswer { clap, dsp }).into_response(),
+        Err(refused) => *refused,
+    }
+}
+
+/// Runs `work` on a blocking thread holding one of `slots`; the error is the answer to send.
+async fn blocking_in<T: Send + 'static>(
+    slots: &Arc<Semaphore>,
     work: impl FnOnce() -> Result<T, FileError> + Send + 'static,
-    respond: impl FnOnce(T) -> Response,
-) -> Response {
-    let permit = match tokio::time::timeout(SLOT_WAIT, server.permits.clone().acquire_owned()).await
-    {
+) -> Result<T, Box<Response>> {
+    let permit = match tokio::time::timeout(SLOT_WAIT, slots.clone().acquire_owned()).await {
         Ok(Ok(permit)) => permit,
-        _ => return (StatusCode::SERVICE_UNAVAILABLE, "busy").into_response(),
+        _ => {
+            return Err(Box::new(
+                (StatusCode::SERVICE_UNAVAILABLE, "busy").into_response(),
+            ));
+        }
     };
     match tokio::task::spawn_blocking(move || {
         let _permit = permit;
@@ -199,36 +247,18 @@ async fn on_file<T: Send + 'static>(
     })
     .await
     {
-        Ok(Ok(out)) => respond(out),
-        Ok(Err(FileError::Undecodable(e))) => (StatusCode::UNPROCESSABLE_ENTITY, e).into_response(),
+        Ok(Ok(out)) => Ok(out),
+        Ok(Err(FileError::Undecodable(e))) => Err(Box::new(
+            (StatusCode::UNPROCESSABLE_ENTITY, e).into_response(),
+        )),
         Ok(Err(FileError::Failed(e))) => {
             tracing::warn!(error = %e, "analysis of a whole file failed");
-            (StatusCode::INTERNAL_SERVER_ERROR, e).into_response()
+            Err(Box::new(
+                (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+            ))
         }
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(_) => Err(Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response())),
     }
-}
-
-async fn file(State(server): State<MlServer>, uri: axum::http::Uri, body: Bytes) -> Response {
-    let (model, ext, file) = (
-        server.model.clone(),
-        ext_of(&uri),
-        Arc::<[u8]>::from(&body[..]),
-    );
-    let work = move || {
-        let (windows, dsp) =
-            remote::decode_file(file, ext.as_deref()).map_err(FileError::Undecodable)?;
-        if windows.is_empty() {
-            return Err(FileError::Undecodable("no audio".into()));
-        }
-        let clap = windows
-            .iter()
-            .map(|window| model.infer_window(window).map(|out| out.to_vec()))
-            .collect::<Result<_, _>>()
-            .map_err(FileError::Failed)?;
-        Ok(remote::FileAnswer { clap, dsp })
-    };
-    on_file(&server, work, |answer| axum::Json(answer).into_response()).await
 }
 
 /// Loads the pinned CLAP audio model as the configuration says and serves until `shutdown`.
@@ -249,6 +279,8 @@ pub async fn run(
         aether_core::config::OnnxProvider::Cuda => ExecutionProvider::Cuda,
     };
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // Files decoding at once: a quarter of the cores, at most the hub's tracks in flight.
+    let decoders = (cores / 4).clamp(1, aether_ident::stages::embedding::REMOTE_IN_FLIGHT);
     let shape = aether_ident::EmbeddingParallelism::resolve(
         provider,
         cores,
@@ -333,10 +365,15 @@ pub async fn run(
         %addr,
         provider = provider_name,
         concurrent,
+        decoders,
         api_key = api_key.is_some(),
         "aether ML server listening"
     );
-    let app = router(MlServer::new(Arc::new(session), info, concurrent).with_api_key(api_key));
+    let app = router(
+        MlServer::new(Arc::new(session), info, concurrent)
+            .with_decoders(decoders)
+            .with_api_key(api_key),
+    );
     crate::serve::serve(listener, app, shutdown).await?;
     Ok(())
 }

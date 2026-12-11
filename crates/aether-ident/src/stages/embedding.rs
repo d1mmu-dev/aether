@@ -38,9 +38,10 @@ use crate::IdentCtx;
 /// Claims taken per batch.
 pub const BATCH: i64 = 20;
 
-/// Tracks in flight while an ML server takes the work: two compute on its GPU while two more
-/// upload, so neither the network nor the GPU waits (the server admits four per slot).
-pub const REMOTE_IN_FLIGHT: usize = 4;
+/// Tracks in flight while an ML server takes the work: the server decodes several at once on
+/// its CPU while its GPU infers, and more upload meanwhile (it decodes up to this many and
+/// admits two per decoder). Each in-flight track holds one snapshot and its bytes in memory.
+pub const REMOTE_IN_FLIGHT: usize = 8;
 
 /// Claims run at once in this batch: [`REMOTE_IN_FLIGHT`] while a listed ML server may be
 /// tried, else the local workers.
