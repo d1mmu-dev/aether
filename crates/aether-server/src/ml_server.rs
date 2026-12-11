@@ -1,7 +1,7 @@
-//! `aether ml`: the remote machine-learning server (M12, D-395), Immich-style. It runs only the CLAP
+//! `aether ml`: the remote machine-learning server (M12, D-395), Immich-style. It runs the CLAP
 //! audio model, usually on a GPU machine, for hubs that list its URL in Settings. No database, no
-//! library: it receives mel windows the hub computed and answers model outputs
-//! ([`aether_ml::remote`]). With `AETHER_ML_API_KEY` set, only callers sending that key are served;
+//! library: it receives mel windows the hub computed, or whole files it decodes itself (CLAP and
+//! the DSP readings), and answers ([`aether_ml::remote`]). With `AETHER_ML_API_KEY` set, only callers sending that key are served;
 //! either way, bind it to a trusted network.
 
 use std::net::SocketAddr;
@@ -103,6 +103,14 @@ pub fn router(server: MlServer) -> Router {
             &format!("/{}", remote::CLAP_AUDIO),
             post(clap_audio).layer(DefaultBodyLimit::max(remote::MAX_BODY_BYTES)),
         )
+        .route(
+            &format!("/{}", remote::CLAP_FILE),
+            post(clap_file).layer(DefaultBodyLimit::max(remote::MAX_FILE_BYTES)),
+        )
+        .route(
+            &format!("/{}", remote::DSP_FILE),
+            post(dsp_file).layer(DefaultBodyLimit::max(remote::MAX_FILE_BYTES)),
+        )
         // Runs before any handler extracts the body: a caller without the key or past the
         // admission limit never gets its body read.
         .route_layer(middleware::from_fn_with_state(server.clone(), gate))
@@ -160,6 +168,83 @@ async fn clap_audio(State(server): State<MlServer>, body: Bytes) -> Response {
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+/// Why a whole file got no answer.
+enum FileError {
+    /// The file does not decode: 422, the hub analyses it itself.
+    Undecodable(String),
+    /// The model failed: 500.
+    Failed(String),
+}
+
+/// `?ext=` of a whole-file request.
+fn ext_of(uri: &axum::http::Uri) -> Option<String> {
+    uri.query()?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("ext="))
+        .and_then(remote::file_ext)
+}
+
+/// Runs `work` on a blocking thread holding an inference slot; `respond` answers its result.
+async fn on_file<T: Send + 'static>(
+    server: &MlServer,
+    work: impl FnOnce() -> Result<T, FileError> + Send + 'static,
+    respond: impl FnOnce(T) -> Response,
+) -> Response {
+    let permit = match tokio::time::timeout(SLOT_WAIT, server.permits.clone().acquire_owned()).await
+    {
+        Ok(Ok(permit)) => permit,
+        _ => return (StatusCode::SERVICE_UNAVAILABLE, "busy").into_response(),
+    };
+    match tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    {
+        Ok(Ok(out)) => respond(out),
+        Ok(Err(FileError::Undecodable(e))) => (StatusCode::UNPROCESSABLE_ENTITY, e).into_response(),
+        Ok(Err(FileError::Failed(e))) => {
+            tracing::warn!(error = %e, "analysis of a whole file failed");
+            (StatusCode::INTERNAL_SERVER_ERROR, e).into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn clap_file(State(server): State<MlServer>, uri: axum::http::Uri, body: Bytes) -> Response {
+    let (model, ext, file) = (
+        server.model.clone(),
+        ext_of(&uri),
+        Arc::<[u8]>::from(&body[..]),
+    );
+    let work = move || {
+        let windows =
+            remote::file_mel_windows(file, ext.as_deref()).map_err(FileError::Undecodable)?;
+        if windows.is_empty() {
+            return Err(FileError::Undecodable("no audio".into()));
+        }
+        let mut out = Vec::with_capacity(windows.len() * CLAP_EMBEDDING_DIM);
+        for window in &windows {
+            out.extend_from_slice(&model.infer_window(window).map_err(FileError::Failed)?);
+        }
+        Ok(out)
+    };
+    on_file(&server, work, |out: Vec<f32>| {
+        (
+            [(header::CONTENT_TYPE, "application/octet-stream")],
+            remote::encode(&out),
+        )
+            .into_response()
+    })
+    .await
+}
+
+async fn dsp_file(State(server): State<MlServer>, uri: axum::http::Uri, body: Bytes) -> Response {
+    let (ext, file) = (ext_of(&uri), Arc::<[u8]>::from(&body[..]));
+    let work = move || remote::file_dsp(file, ext.as_deref()).map_err(FileError::Undecodable);
+    on_file(&server, work, |answer| axum::Json(answer).into_response()).await
 }
 
 /// Loads the pinned CLAP audio model as the configuration says and serves until `shutdown`.

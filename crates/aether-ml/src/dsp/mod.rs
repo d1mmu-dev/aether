@@ -81,7 +81,7 @@ use ebur128::{EbuR128, Error as EbuR128Error, Mode};
 /// computed per the EBU R128 recommendation (EBU Tech 3341/3342), matching
 /// the algorithm pinned upstream's `essentia.standard.LoudnessEBUR128` also
 /// implements.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LoudnessAnalysis {
     /// Integrated program loudness, in LUFS (an absolute unit; EBU R128's
     /// recommended target level of -23 LUFS is a separate normalization

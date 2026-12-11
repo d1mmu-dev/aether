@@ -1065,6 +1065,24 @@ fn run_embedding_blocking(ctx: &IdentCtx, root: &Path, path: &Path) -> EmbedOutc
         }
         Err(error) => return latching_outcome(ctx, snapshot_failure(&error)),
     };
+    // A listed ML server decodes and embeds the whole file: this machine only reads it.
+    if let Some(outputs) =
+        upload_bytes(&ctx.embedding_runtime.remote_ml, &snapshot).and_then(|file| {
+            ctx.embedding_runtime
+                .remote_ml
+                .clap_file_blocking(&file, path_extension(path).as_deref())
+        })
+    {
+        return match finish_audio_vector(&outputs) {
+            Ok(embedding) => {
+                EmbedOutcome::Computed(Box::new(embedding), runtime.provenance.clone())
+            }
+            Err(error) => latching_outcome(
+                ctx,
+                compute_failure(&runtime.provider, ComputeError::Preprocess(error)),
+            ),
+        };
+    }
     let reopen_error = std::cell::RefCell::new(None);
     let open = || -> Result<Box<dyn MediaSource>, aether_ml::audio::AudioError> {
         match snapshot.open() {
@@ -1134,6 +1152,26 @@ fn finish_audio_vector(
     window_outputs: &[[f32; aether_ml::clap::CLAP_EMBEDDING_DIM]],
 ) -> Result<aether_ml::clap::ClapEmbedding, String> {
     postprocess_clap_model_outputs(window_outputs).map_err(|e| e.to_string())
+}
+
+/// The whole snapshot for an ML server's file routes, or `None` (no server to try, too large,
+/// unreadable): the caller then analyses the file here.
+pub(crate) fn upload_bytes(
+    remote: &crate::remote_ml::RemoteMl,
+    snapshot: &aether_ml::input_snapshot::InputSnapshot,
+) -> Option<Vec<u8>> {
+    use std::io::Read;
+    if !remote.has_candidate() {
+        return None;
+    }
+    let mut file = snapshot.open().ok()?;
+    let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+    if len > aether_ml::remote::MAX_FILE_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(len);
+    file.read_to_end(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 pub(crate) fn path_extension(path: &Path) -> Option<String> {

@@ -72,7 +72,7 @@ pub const MIN_TEMPO_BPM: f64 = 40.0;
 pub const MAX_TEMPO_BPM: f64 = 208.0;
 
 /// Result of onset-strength + autocorrelation tempo estimation.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TempoAnalysis {
     pub bpm: f64,
     /// Normalized autocorrelation peak height (peak / mean onset power),

@@ -257,3 +257,60 @@ async fn the_hub_refuses_oversized_answers() {
         status.error
     );
 }
+
+/// A 16-bit mono WAV of `seconds` of a 440 Hz tone at 48 kHz.
+fn wav(seconds: u32) -> Vec<u8> {
+    let rate = 48_000u32;
+    let samples: Vec<i16> = (0..rate * seconds)
+        .map(|n| ((n as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 8000.0) as i16)
+        .collect();
+    let data = (samples.len() * 2) as u32;
+    let mut out = Vec::new();
+    for part in [
+        &b"RIFF"[..],
+        &(36 + data).to_le_bytes(),
+        b"WAVEfmt ",
+        &16u32.to_le_bytes(),
+    ] {
+        out.extend_from_slice(part);
+    }
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data.to_le_bytes());
+    for s in samples {
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_decodes_whole_files_and_a_bad_one_leaves_it_in_use() {
+    let url = serve(our_sha()).await;
+    let ml = Arc::new(RemoteMl::default());
+    ml.set_urls(vec![url]);
+    let (file, hub) = (wav(12), ml.clone());
+    let (clap, dsp, junk) = tokio::task::spawn_blocking(move || {
+        (
+            hub.clap_file_blocking(&file, Some("wav")),
+            hub.dsp_file_blocking(&file, Some("wav")),
+            hub.clap_file_blocking(b"not audio at all", Some("flac")),
+        )
+    })
+    .await
+    .unwrap();
+    // The server prepared the same windows the hub would: one model output each.
+    let local = remote::file_mel_windows(wav(12).into(), Some("wav")).unwrap();
+    let clap = clap.unwrap();
+    assert_eq!(clap.len(), local.len());
+    assert_eq!(clap[0][0], local[0][0]);
+    assert!(dsp.unwrap().loudness.is_some());
+    assert!(junk.is_none());
+    let s = ml.statuses();
+    // A file it cannot decode does not mark the server down; only CLAP counts tracks.
+    assert_eq!((s[0].health, s[0].tracks), (Health::Ok, 1));
+}

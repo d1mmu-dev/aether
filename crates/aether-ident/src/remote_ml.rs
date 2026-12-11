@@ -26,6 +26,10 @@ const INFER_TIMEOUT: Duration = Duration::from_secs(120);
 /// (`aether_server::serve::HEADER_READ_TIMEOUT`, 30 s), which closes idle connections: reusing
 /// one at that moment failed the 30 s health check with "error sending request".
 pub const POOL_IDLE: Duration = Duration::from_secs(20);
+/// Upload, decode and analysis of one whole file.
+const FILE_TIMEOUT: Duration = Duration::from_secs(600);
+/// The CLAP outputs of a whole file: 512 windows is far past any track's count.
+const MAX_FILE_ANSWER: usize = 512 * CLAP_EMBEDDING_DIM * 4;
 /// The largest `/ping` answer read (a real one is about 200 bytes).
 const MAX_PING_BYTES: usize = 16 * 1024;
 /// The largest error answer read.
@@ -204,6 +208,11 @@ impl RemoteMl {
             .is_empty()
     }
 
+    /// Whether a listed server may be tried now (not marked down).
+    pub fn has_candidate(&self) -> bool {
+        self.statuses().iter().any(|s| s.health != Health::Error)
+    }
+
     fn update(&self, url: &str, f: impl FnOnce(&mut ServerStatus)) {
         let mut servers = self.servers.write().unwrap_or_else(|p| p.into_inner());
         if let Some(server) = servers.iter_mut().find(|s| s.url == url) {
@@ -351,6 +360,114 @@ impl RemoteMl {
             return Err(format!("inference failed: HTTP {} {text}", status.as_u16()));
         }
         remote::decode_outputs(&bytes, windows).map_err(|e| format!("invalid answer: {e}"))
+    }
+
+    /// The answer of the first healthy server that takes the whole `file` on `route`, at most
+    /// `limit` bytes. `None` when none is listed or answered, or when the server could not
+    /// decode this file (422; the server stays in use and the caller analyses the file itself).
+    async fn file_answer(
+        &self,
+        route: &str,
+        file: &[u8],
+        ext: Option<&str>,
+        limit: usize,
+    ) -> Option<Vec<u8>> {
+        if file.len() > remote::MAX_FILE_BYTES {
+            return None;
+        }
+        let candidates: Vec<String> = self
+            .statuses()
+            .into_iter()
+            .filter(|s| s.health != Health::Error)
+            .map(|s| s.url)
+            .collect();
+        for url in candidates {
+            match self.post_file(&url, route, file, ext, limit).await {
+                Ok(Ok(answer)) => {
+                    self.update(&url, |s| {
+                        s.health = Health::Ok;
+                        s.error = None;
+                        // One count per track: the CLAP route, not the DSP one.
+                        if route == remote::CLAP_FILE {
+                            s.tracks += 1;
+                        }
+                    });
+                    return Some(answer);
+                }
+                Ok(Err(why)) => {
+                    tracing::debug!(url, why, "the ML server could not decode this file");
+                    return None;
+                }
+                Err(e) => self.fail(&url, e),
+            }
+        }
+        None
+    }
+
+    /// `Ok(Err(..))`: the server refused this file (422). `Err`: the server failed.
+    async fn post_file(
+        &self,
+        url: &str,
+        route: &str,
+        file: &[u8],
+        ext: Option<&str>,
+        limit: usize,
+    ) -> Result<Result<Vec<u8>, String>, String> {
+        let mut at = endpoint(url, route).ok_or("invalid URL")?;
+        if let Some(ext) = ext.and_then(remote::file_ext) {
+            at.query_pairs_mut().append_pair("ext", &ext);
+        }
+        let response = self
+            .authorize(self.client.post(at))
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(file.to_vec())
+            .timeout(FILE_TIMEOUT)
+            .send()
+            .await
+            .map_err(describe)?;
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(WRONG_KEY.into());
+        }
+        let ok = status.is_success();
+        let bytes = read_at_most(response, if ok { limit } else { MAX_ERROR_BYTES }).await?;
+        if ok {
+            return Ok(Ok(bytes));
+        }
+        let text: String = String::from_utf8_lossy(&bytes).chars().take(200).collect();
+        if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
+            return Ok(Err(text));
+        }
+        Err(format!("analysis failed: HTTP {} {text}", status.as_u16()))
+    }
+
+    /// The raw CLAP outputs of the windows of an encoded `file`, from a blocking thread.
+    pub fn clap_file_blocking(
+        &self,
+        file: &[u8],
+        ext: Option<&str>,
+    ) -> Option<Vec<[f32; CLAP_EMBEDDING_DIM]>> {
+        let answer =
+            self.blocking(self.file_answer(remote::CLAP_FILE, file, ext, MAX_FILE_ANSWER))?;
+        let windows = answer.len() / (CLAP_EMBEDDING_DIM * 4);
+        if windows == 0 {
+            return None;
+        }
+        remote::decode_outputs(&answer, windows).ok()
+    }
+
+    /// The DSP readings of an encoded `file`, from a blocking thread.
+    pub fn dsp_file_blocking(&self, file: &[u8], ext: Option<&str>) -> Option<remote::DspAnswer> {
+        let answer =
+            self.blocking(self.file_answer(remote::DSP_FILE, file, ext, MAX_PING_BYTES))?;
+        serde_json::from_slice(&answer).ok()
+    }
+
+    fn blocking<T>(&self, work: impl std::future::Future<Output = Option<T>>) -> Option<T> {
+        if !self.is_configured() {
+            return None;
+        }
+        tokio::runtime::Handle::try_current().ok()?.block_on(work)
     }
 
     /// [`Self::infer`] from a blocking thread inside the runtime; `None` outside one.
