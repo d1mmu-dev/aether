@@ -76,10 +76,22 @@ pub fn retry_delay(attempt: u32, retry_after: Option<&str>, jitter: Duration) ->
 }
 
 /// The pause after the `consecutive`-th rate-limited outcome in a row: 30 s, doubling for each
-/// one after the fifth, capped at 60 s (`rateLimiter.ts:231-246`).
-pub fn pause_window(consecutive: i32) -> Duration {
+/// one after the fifth, capped at 60 s (`rateLimiter.ts:231-246`). A source that said how long
+/// to wait (a positive `Retry-After`, e.g. MusicBrainz's 1 s) is paused that long, doubling for
+/// each outcome in a row, never longer than the default window.
+pub fn pause_window(consecutive: i32, retry_after: Option<&str>) -> Duration {
     let over = (consecutive - PAUSE_DOUBLING_AFTER).clamp(0, 8) as u32;
-    (PAUSE_BASE * (1 << over)).min(PAUSE_CAP)
+    let window = (PAUSE_BASE * (1 << over)).min(PAUSE_CAP);
+    match retry_after
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&n| n > 0)
+    {
+        Some(secs) => {
+            let doublings = (consecutive - 1).clamp(0, 16) as u32;
+            Duration::from_secs(secs.saturating_mul(1 << doublings)).min(window)
+        }
+        None => window,
+    }
 }
 
 /// Whether a redirect from `from` to `to` may be followed: same scheme, or http to https.
@@ -582,7 +594,9 @@ impl Net {
                             continue;
                         }
                     }
-                    let until = live.pause(source, &limited.reason).await;
+                    let until = live
+                        .pause(source, &limited.reason, limited.retry_after.as_deref())
+                        .await;
                     return Outcome::RateLimited { until };
                 }
             }
@@ -813,19 +827,24 @@ impl Live {
     }
 
     /// Pauses `source` after its retries are spent, here and in `source_pauses`.
-    pub(crate) async fn pause(&self, source: Source, reason: &str) -> OffsetDateTime {
+    pub(crate) async fn pause(
+        &self,
+        source: Source,
+        reason: &str,
+        retry_after: Option<&str>,
+    ) -> OffsetDateTime {
         let now = OffsetDateTime::now_utc();
         let predicted = lock(&self.pauses)
             .get(&source)
             .map_or(1, |p| p.consecutive + 1);
-        let mut until = to_micros(now + pause_window(predicted));
+        let mut until = to_micros(now + pause_window(predicted, retry_after));
         let mut consecutive = predicted;
         match aether_db::http_cache::record_pause(&self.pool, source.as_str(), until, reason).await
         {
             Ok(stored) if stored != predicted => {
                 // Another process (or no `load_pauses`) counted differently: the row wins.
                 consecutive = stored;
-                until = to_micros(now + pause_window(stored));
+                until = to_micros(now + pause_window(stored, retry_after));
                 if let Err(e) =
                     aether_db::http_cache::set_pause_until(&self.pool, source.as_str(), until).await
                 {
@@ -985,9 +1004,28 @@ mod tests {
     #[test]
     fn pause_window_doubles_after_five() {
         let s = Duration::from_secs;
-        assert_eq!(pause_window(1), s(30));
-        assert_eq!(pause_window(5), s(30));
-        assert_eq!(pause_window(6), s(60));
-        assert_eq!(pause_window(40), s(60));
+        assert_eq!(pause_window(1, None), s(30));
+        assert_eq!(pause_window(5, None), s(30));
+        assert_eq!(pause_window(6, None), s(60));
+        assert_eq!(pause_window(40, None), s(60));
+    }
+
+    /// MusicBrainz's `Retry-After: 1` pauses 1 s, then 2, 4, … up to the default window; a
+    /// zero or a date falls back to the window.
+    #[test]
+    fn pause_window_follows_a_given_retry_after() {
+        let s = Duration::from_secs;
+        assert_eq!(pause_window(1, Some("1")), s(1));
+        assert_eq!(pause_window(2, Some("1")), s(2));
+        assert_eq!(pause_window(4, Some("1")), s(8));
+        assert_eq!(pause_window(5, Some("1")), s(16));
+        assert_eq!(pause_window(6, Some("1")), s(32));
+        assert_eq!(pause_window(9, Some("1")), s(60));
+        assert_eq!(pause_window(1, Some("120")), s(30));
+        assert_eq!(pause_window(1, Some("0")), s(30));
+        assert_eq!(
+            pause_window(1, Some("Wed, 21 Oct 2026 07:28:00 GMT")),
+            s(30)
+        );
     }
 }

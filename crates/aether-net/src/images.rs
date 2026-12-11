@@ -90,7 +90,9 @@ impl Net {
                         until: time::OffsetDateTime::now_utc() + time::Duration::seconds(seconds),
                     }
                 } else {
-                    let until = live.pause(source, &limited.reason).await;
+                    let until = live
+                        .pause(source, &limited.reason, limited.retry_after.as_deref())
+                        .await;
                     Outcome::RateLimited { until }
                 }
             }
