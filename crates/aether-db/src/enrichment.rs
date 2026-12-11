@@ -863,7 +863,7 @@ pub struct TrackTagProgress {
     pub progress: i64,
 }
 
-/// M4's analysis: all zero in M3.
+/// The analysis stage (DSP and MusiCNN), read like the embedding stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioAnalysisProgress {
@@ -1118,6 +1118,7 @@ pub async fn progress_with(
     let rec = stage_counts(pool, "recording", fingerprinting).await?;
     let fp = stage_counts(pool, "fingerprint", false).await?;
     let emb = stage_counts(pool, "embedding", false).await?;
+    let an = stage_counts(pool, "analysis", false).await?;
 
     let track_tags = TrackTagProgress {
         total: rec.total,
@@ -1150,7 +1151,18 @@ pub async fn progress_with(
         source: "TrackStage",
         artists,
         track_tags,
-        audio_analysis: AudioAnalysisProgress::default(),
+        audio_analysis: AudioAnalysisProgress {
+            total: an.total,
+            completed: an.done,
+            pending: an.open,
+            queued: 0,
+            processing: an.working,
+            failed: an.retrying + an.terminal,
+            permanently_failed: an.terminal,
+            waiting_missing: an.waiting_missing,
+            progress: percent(an.done, an.total),
+            is_background: true,
+        },
         clap_embeddings: {
             let c = emb;
             ClapProgress {
