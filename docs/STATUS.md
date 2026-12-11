@@ -196,6 +196,12 @@ Na kodzie `8595557` / `1d3125c` niezależny przegląd nie znalazł Critical ani 
 Demo ma tylko trzy stacje bez okładek, więc nie potwierdza przyspieszenia na bibliotece z grafikami. Wynik ~0,11 s zamiast ~3,1 s pochodzi wyłącznie z kontrolowanego opóźnienia odpowiedzi o 3 s. Dla tej poprawki nie powtarzano pełnego workspace ani E2E 102; nowe hosted CI i wdrożenie pozostają otwarte. Znany niski kontrast tekstu kafelków w Daylight pozostaje do osobnej poprawki.
 
 ## Do zrobienia (życzenia właściciela)
+- Szybsza pierwsza mapa klimatu (podobieństwo). Teraz pierwszy, stały układ czeka na gatunki wszystkich artystów, także tych z błędem (TIMEOUT, HTTP 5xx), którzy mogą się nigdy nie udać. Na bibliotece właściciela (17 111 utworów) nastroje i „feel” były gotowe około 2 h przed mapą. Pomysły:
+  1. Artyści z błędem nie wstrzymują mapy (czeka tylko kolejka i `enriching`). Ryzyko: gatunek artysty, który uda się później, nie trafi do pierwszego, stałego układu.
+  2. Limit czekania, np. 30 min po ostatnim utworze: potem mapa startuje z tym, co jest.
+  3. Kolejność: najpierw artyści z największą liczbą utworów, żeby najważniejsze gatunki były szybciej.
+  4. Tymczasowy układ od razu, a stały po opisaniu artystów. UI pokazuje „wstępna”.
+  5. Licznik „Podobieństwo” rozbity na dwie części (feel X/Y i mapa czeka na N artystów), żeby było widać, na co czeka.
 
 - Pełna strona artysty jak w Lidarr: cała dyskografia (albumy, EP, single z MusicBrainz), albumy z dysku aktywne, brakujące wyszarzone; dla brakującego albumu „pobierz przez Soulseek” albo „wyślij do kolejki torrentów” (nowa integracja: klient torrent i indekser, np. qBittorrent + Prowlarr), import po pobraniu.
 - Wizualizacja klimatu w 3D (Vertigo 3D) i fizyka (rapier) w odtwarzaczu: później; teraz jest płaski spektrogram 2D w dolnym pasku.
