@@ -236,7 +236,8 @@ async fn hub() -> anyhow::Result<()> {
     // Every embedding and analysis worker holds one input snapshot while it decodes.
     let max_workers = parallelism
         .workers
-        .max(cpu_fallback.map_or(0, |p| p.workers));
+        .max(cpu_fallback.map_or(0, |p| p.workers))
+        .max(aether_ident::stages::embedding::REMOTE_IN_FLIGHT);
     let snapshot_concurrent = aether_ident::snapshot_concurrency(
         config.snapshot_max_concurrent,
         max_workers,

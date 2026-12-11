@@ -37,6 +37,21 @@ use crate::IdentCtx;
 
 /// Claims taken per batch.
 pub const BATCH: i64 = 20;
+
+/// Tracks in flight while an ML server takes the work: two compute on its GPU while two more
+/// upload, so neither the network nor the GPU waits (the server admits four per slot).
+pub const REMOTE_IN_FLIGHT: usize = 4;
+
+/// Claims run at once in this batch: [`REMOTE_IN_FLIGHT`] while a listed ML server may be
+/// tried, else the local workers.
+fn batch_workers(ctx: &IdentCtx) -> usize {
+    let local = effective_workers(ctx);
+    if ctx.embedding_runtime.remote_ml.has_candidate() {
+        local.max(REMOTE_IN_FLIGHT)
+    } else {
+        local
+    }
+}
 /// `track_stages.source` of an embedding `done`.
 pub const SOURCE: &str = "clap";
 /// A fixed pipeline identity: bumped whenever the preprocessing/aggregation here changes
@@ -620,7 +635,7 @@ pub async fn run_batch_until(
     if claims.is_empty() {
         return Ok(BatchReport::default());
     }
-    let workers = effective_workers(ctx);
+    let workers = batch_workers(ctx);
     // The first global snapshot failure fires `stopper`: no further claim starts, the ones
     // not started go back to `pending`, and the phase stops (`BatchReport::halted`).
     let stopper = stop.child_token();
@@ -668,7 +683,11 @@ async fn run_claim_stopping(
     let permits = ctx
         .embedding_runtime
         .workers
-        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(effective_workers(ctx))))
+        .get_or_init(|| {
+            Arc::new(tokio::sync::Semaphore::new(
+                effective_workers(ctx).max(REMOTE_IN_FLIGHT),
+            ))
+        })
         .clone();
     let outcome = compute_then_finish(
         cancel,
@@ -1118,6 +1137,8 @@ fn run_embedding_blocking(ctx: &IdentCtx, root: &Path, path: &Path) -> EmbedOutc
             ),
         };
     }
+    // Not taken remotely: decode and infer here, within the local workers.
+    let _local = local_slot(ctx);
     let reopen_error = std::cell::RefCell::new(None);
     let open = || -> Result<Box<dyn MediaSource>, aether_ml::audio::AudioError> {
         match snapshot.open() {
@@ -1150,6 +1171,18 @@ fn run_embedding_blocking(ctx: &IdentCtx, root: &Path, path: &Path) -> EmbedOutc
         ),
         Err(error) => latching_outcome(ctx, compute_failure(&runtime.provider, error)),
     }
+}
+
+/// One of the local workers' slots, waited for on this blocking thread; `None` outside a
+/// runtime (tests calling the blocking path directly run unbounded, as before).
+fn local_slot(ctx: &IdentCtx) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    let slots = ctx
+        .embedding_runtime
+        .local
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(effective_workers(ctx))))
+        .clone();
+    let handle = tokio::runtime::Handle::try_current().ok()?;
+    handle.block_on(slots.acquire_owned()).ok()
 }
 
 /// Native-rate windows -> mel -> CLAP inference -> [`finish_audio_vector`]. The model runs on the
@@ -1957,6 +1990,22 @@ mod tests {
         assert!(
             matches!(report.status(aether_ml::Capability::ClapAudioEmbedding), aether_ml::CapabilityStatus::Disabled { reason } if reason.contains("DISABLE_CLAP"))
         );
+    }
+
+    /// A small hub keeps one local worker but sends several tracks at once to a listed ML
+    /// server; once the server is down, only the local workers run.
+    #[tokio::test]
+    async fn a_listed_ml_server_gets_several_tracks_at_once() {
+        let ctx = ctx_with(crate::EmbeddingConfig {
+            workers: 1,
+            ..Default::default()
+        });
+        assert_eq!(super::batch_workers(&ctx), 1);
+        let remote = &ctx.embedding_runtime.remote_ml;
+        remote.set_urls(vec!["http://127.0.0.1:9".into()]);
+        assert_eq!(super::batch_workers(&ctx), super::REMOTE_IN_FLIGHT);
+        let _ = remote.infer(&[0.0], 1).await; // nothing listens: marked down
+        assert_eq!(super::batch_workers(&ctx), 1);
     }
 
     fn ctx_with(embedding: crate::EmbeddingConfig) -> crate::IdentCtx {
