@@ -87,11 +87,7 @@ fn list_rows(
 /// The playing track: a press pauses or resumes it.
 fn now_row(player: &Player, item: &QueueItem, locale: Locale) -> DomNode {
     let title = item.title.clone();
-    let artist = item
-        .artist
-        .as_ref()
-        .map(|a| a.name.clone())
-        .unwrap_or_default();
+    let artist = crate::player::artist_album_text(item);
     let playing = player.playing();
     let label = {
         let title = title.clone();
@@ -117,8 +113,8 @@ fn now_row(player: &Player, item: &QueueItem, locale: Locale) -> DomNode {
             class="flex items-center gap-3 px-3 py-2.5 bg-white/5 border-b border-white/5 shrink-0 w-full text-left hover:bg-white/[0.08] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/60">
             {cover(player, item)}
             <div class="flex-1 min-w-0">
-                <p class="text-sm text-white truncate">{title}</p>
-                <p class="text-xs text-[var(--text-muted)] truncate">{artist}</p>
+                <p class="text-sm text-white truncate" title={title.clone()}>{title}</p>
+                <p class="text-xs text-[var(--text-muted)] truncate" title={artist.clone()}>{artist}</p>
             </div>
             <div class="flex items-center gap-2 shrink-0">
                 <div class="w-2 h-2 rounded-full bg-brand animate-pulse"></div>
@@ -151,11 +147,7 @@ fn row(
 ) -> DomNode {
     let upcoming = index > current;
     let title = item.title.clone();
-    let artist = item
-        .artist
-        .as_ref()
-        .map(|a| a.name.clone())
-        .unwrap_or_default();
+    let artist = crate::player::artist_album_text(item);
     let is_current = index == current;
     let play = bind!(player, |_| {
         if is_current {
@@ -214,8 +206,8 @@ fn row(
                 class="flex min-w-0 flex-1 items-center gap-3 py-2 pl-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/60">
                 {cover(player, item)}
                 <div class="flex-1 min-w-0">
-                    <p class={title_class}>{title}</p>
-                    <p class="text-xs text-[var(--text-muted)] truncate">{artist}</p>
+                    <p class={title_class} title={title.clone()}>{title}</p>
+                    <p class="text-xs text-[var(--text-muted)] truncate" title={artist.clone()}>{artist}</p>
                 </div>
                 <span class={duration_class}>{format_time(item.duration)}</span>
             </button>

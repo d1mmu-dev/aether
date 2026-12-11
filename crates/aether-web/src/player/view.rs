@@ -415,6 +415,14 @@ impl Player {
             })
         };
 
+        // "Artist · Album", each a link; the empty state keeps its hint.
+        let artist_album_line = {
+            let artist = artist.clone();
+            current.render_value(move |item| match item {
+                Some(item) => artist_album_links(&item),
+                None => dom! { <p class="text-xs text-[var(--text-secondary)] truncate">{artist.clone()}</p> },
+            })
+        };
         let times_class = class_if(
             has_track.clone(),
             "text-xs text-right tabular-nums font-medium text-[var(--text-secondary)] w-10",
@@ -522,7 +530,7 @@ impl Player {
                             {cover}
                             <div class="flex-1 min-w-0">
                                 <h4 class="text-white font-semibold line-clamp-2 break-words leading-snug text-sm" data-testid="player-title" title={title.clone()}>{title}</h4>
-                                <p class="text-xs text-[var(--text-secondary)] truncate" title={artist.clone()}>{artist}</p>
+                                {artist_album_line}
                                 {stream_quality}
                                 {play_count}
                             </div>
@@ -637,7 +645,7 @@ impl Player {
                 None => icon("music", "w-5 h-5 text-[var(--text-muted)] m-auto"),
             };
             let title = item.title.clone();
-            let artist = item.artist.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+            let artist = artist_album_text(&item);
             let stream_quality = me.quality_view(locale.clone(), "mini-player-quality");
             dom! {
                 <div class="fixed left-2 right-2 z-(--z-player) min-[1025px]:hidden" style="bottom: calc(var(--nav-h) + 8px);">
@@ -654,7 +662,7 @@ impl Player {
                                     <div class="flex-1 min-w-0">
                                         <p class="text-white text-sm font-medium truncate leading-tight" title={title.clone()}>{title}</p>
                                         <div>
-                                            <p class="text-gray-300/70 text-xs truncate leading-tight mt-0.5">{artist}</p>
+                                            <p class="text-gray-300/70 text-xs truncate leading-tight mt-0.5" title={artist.clone()}>{artist}</p>
                                             {stream_quality}
                                         </div>
                                     </div>
@@ -673,5 +681,78 @@ impl Player {
                 </div>
             }
         }))
+    }
+}
+
+/// "Artist · Album" of a queue entry as plain text, for rows that are buttons themselves.
+pub(crate) fn artist_album_text(item: &QueueItem) -> String {
+    let artist = item
+        .artist
+        .as_ref()
+        .map(|a| a.name.as_str())
+        .unwrap_or_default();
+    match item
+        .album
+        .as_ref()
+        .map(|a| a.title.as_str())
+        .filter(|t| !t.is_empty())
+    {
+        Some(album) if !artist.is_empty() => format!("{artist} · {album}"),
+        Some(album) => album.to_owned(),
+        None => artist.to_owned(),
+    }
+}
+
+/// The player bar's second line: the artist and the album, each linking to its page; the full
+/// line shows on hover.
+fn artist_album_links(item: &QueueItem) -> DomNode {
+    use crate::route::Route;
+    let link = "hover:text-[var(--text-primary)] hover:underline underline-offset-2";
+    let mut parts: Vec<DomNode> = Vec::new();
+    if let Some(artist) = &item.artist {
+        let href = Route::Artist {
+            id: artist.id.clone(),
+        }
+        .to_string();
+        parts.push(dom! { <a href={href} class={link}>{artist.name.clone()}</a> });
+    }
+    if let Some(album) = item.album.as_ref().filter(|a| !a.title.is_empty()) {
+        if item.artist.is_some() {
+            parts.push(dom! { <span class="text-[var(--text-muted)]">" · "</span> });
+        }
+        let href = Route::Album {
+            id: album.id.clone(),
+        }
+        .to_string();
+        parts.push(dom! { <a href={href} class={link}>{album.title.clone()}</a> });
+    }
+    dom! { <p class="text-xs text-[var(--text-secondary)] truncate" title={artist_album_text(item)} data-testid="player-artist-album">{..parts}</p> }
+}
+
+#[cfg(test)]
+mod tests {
+    use aether_api_types::playback_state::{QueueAlbum, QueueArtist, QueueItem};
+
+    #[test]
+    fn the_second_line_names_the_artist_and_the_album() {
+        let mut item = QueueItem {
+            id: "t".into(),
+            title: "Song".into(),
+            duration: 1.0,
+            artist: Some(QueueArtist {
+                id: "a".into(),
+                name: "Band".into(),
+            }),
+            album: Some(QueueAlbum {
+                id: "b".into(),
+                title: "Record".into(),
+                cover_art: None,
+            }),
+        };
+        assert_eq!(super::artist_album_text(&item), "Band · Record");
+        item.album = None;
+        assert_eq!(super::artist_album_text(&item), "Band");
+        item.artist = None;
+        assert_eq!(super::artist_album_text(&item), "");
     }
 }

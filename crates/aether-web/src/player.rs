@@ -396,6 +396,7 @@ pub enum QueueSource {
 pub struct Player(Rc<Inner>);
 
 mod view;
+pub(crate) use view::artist_album_text;
 
 impl Player {
     pub fn new(client: ApiClient, session: Session) -> Self {
