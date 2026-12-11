@@ -236,7 +236,7 @@ fn compute_and_publish(
     let remote = if availability.dsp && !availability.musicnn {
         let ml = &ctx.embedding_runtime.remote_ml;
         super::embedding::upload_bytes(ml, &src)
-            .and_then(|file| {
+            .and_then(|(file, _lease)| {
                 ml.file_blocking(&file, super::embedding::path_extension(path).as_deref())
             })
             .map(|(_, dsp)| dsp)

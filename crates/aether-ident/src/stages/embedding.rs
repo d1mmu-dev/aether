@@ -1134,7 +1134,7 @@ fn run_embedding_blocking(ctx: &IdentCtx, root: &Path, path: &Path) -> EmbedOutc
     // A listed ML server decodes the whole file and answers the CLAP outputs and the DSP
     // readings: this machine only reads it, once for both stages.
     if let Some((outputs, dsp)) = upload_bytes(&ctx.embedding_runtime.remote_ml, &snapshot)
-        .and_then(|file| {
+        .and_then(|(file, _lease)| {
             ctx.embedding_runtime
                 .remote_ml
                 .file_blocking(&file, path_extension(path).as_deref())
@@ -1266,12 +1266,13 @@ pub(crate) fn audio_runs(ctx: &IdentCtx) -> bool {
         .is_none()
 }
 
-/// The whole snapshot for an ML server's file routes, or `None` (no server to try, too large,
-/// unreadable): the caller then analyses the file here.
+/// The whole snapshot for an ML server's file routes, with its share of [`UPLOADS`] (keep it
+/// until the answer is in), or `None` (no server to try, too large, unreadable): the caller
+/// then analyses the file here.
 pub(crate) fn upload_bytes(
     remote: &crate::remote_ml::RemoteMl,
     snapshot: &aether_ml::input_snapshot::InputSnapshot,
-) -> Option<Vec<u8>> {
+) -> Option<(Vec<u8>, Lease)> {
     use std::io::Read;
     if !remote.has_candidate() {
         return None;
@@ -1281,9 +1282,62 @@ pub(crate) fn upload_bytes(
     if len > aether_ml::remote::MAX_FILE_BYTES {
         return None;
     }
+    let lease = UPLOADS.take(len);
     let mut bytes = Vec::with_capacity(len);
     file.read_to_end(&mut bytes).ok()?;
-    Some(bytes)
+    Some((bytes, lease))
+}
+
+/// Bytes of whole files held in memory for ML-server uploads at once (an upload holds about
+/// twice its file while sending). Many small files still go [`REMOTE_IN_FLIGHT`] at a time;
+/// large ones wait, so a run of hi-res files cannot push the hub past its memory limit.
+const REMOTE_BYTES_IN_FLIGHT: usize = 512 << 20;
+
+static UPLOADS: ByteBudget = ByteBudget::new(REMOTE_BYTES_IN_FLIGHT);
+
+/// A blocking budget of bytes: [`ByteBudget::take`] waits until its share fits.
+pub(crate) struct ByteBudget {
+    used: std::sync::Mutex<usize>,
+    freed: std::sync::Condvar,
+    cap: usize,
+}
+
+/// A share of a [`ByteBudget`], given back on drop.
+pub(crate) struct Lease {
+    budget: &'static ByteBudget,
+    bytes: usize,
+}
+
+impl ByteBudget {
+    const fn new(cap: usize) -> Self {
+        Self {
+            used: std::sync::Mutex::new(0),
+            freed: std::sync::Condvar::new(),
+            cap,
+        }
+    }
+
+    /// Waits until `bytes` fit (a file larger than the whole budget waits to be alone).
+    fn take(&'static self, bytes: usize) -> Lease {
+        let bytes = bytes.min(self.cap);
+        let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        while *used + bytes > self.cap {
+            used = self.freed.wait(used).unwrap_or_else(|e| e.into_inner());
+        }
+        *used += bytes;
+        Lease {
+            budget: self,
+            bytes,
+        }
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let mut used = self.budget.used.lock().unwrap_or_else(|e| e.into_inner());
+        *used -= self.bytes;
+        self.budget.freed.notify_all();
+    }
 }
 
 pub(crate) fn path_extension(path: &Path) -> Option<String> {
@@ -1305,6 +1359,25 @@ pub(crate) fn closed(accepted: bool) -> sqlx::Result<ClaimResult> {
     } else {
         ClaimResult::Stale
     })
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::ByteBudget;
+
+    /// A share that does not fit waits until an earlier one is given back.
+    #[test]
+    fn a_share_waits_until_it_fits() {
+        static BUDGET: ByteBudget = ByteBudget::new(10);
+        let first = BUDGET.take(6);
+        let waiter = std::thread::spawn(|| drop(BUDGET.take(6)));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!waiter.is_finished());
+        drop(first);
+        waiter.join().unwrap();
+        // Larger than the budget: taken alone.
+        drop(BUDGET.take(50));
+    }
 }
 
 #[cfg(test)]
