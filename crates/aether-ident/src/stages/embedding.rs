@@ -1042,6 +1042,23 @@ pub fn check_snapshot_setup(
                 )
             })
         });
+    // Copies are unnamed O_TMPFILEs too: a directory on NFS or SMB cannot hold them.
+    let reflink = reflink.and_then(|reflink| {
+        if reflink {
+            return Ok(true);
+        }
+        aether_ml::input_snapshot::tmpfile_supported_in(&dir).map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                format!(
+                    "snapshot directory {} cannot hold unnamed files (O_TMPFILE: {e}); \
+                     put it on a local disk, not NFS or SMB",
+                    dir.display()
+                ),
+            )
+        })?;
+        Ok(false)
+    });
     match reflink {
         Ok(reflink) => {
             config.snapshot_copy = !reflink;

@@ -508,6 +508,11 @@ mod linux {
             .open(format!("/proc/self/fd/{fd}"))
     }
 
+    /// Startup probe for copy mode: `dir` can hold an unnamed `O_TMPFILE` (NFS and SMB cannot).
+    pub fn tmpfile_supported_in(dir: &Path) -> io::Result<()> {
+        open_tmpfile(open_dir_pinned(dir)?.as_raw_fd()).map(drop)
+    }
+
     /// Diagnostic probe: does `dir`'s filesystem support `O_TMPFILE` plus `FICLONE` within
     /// itself? `Ok(false)` means cloning is not supported there (`EOPNOTSUPP`, `EINVAL`,
     /// `ENOTTY`, `EXDEV`).
@@ -845,13 +850,18 @@ mod linux {
     }
 }
 
-#[cfg(target_os = "linux")]
-pub use linux::reflink_supported_in;
 #[cfg(all(test, target_os = "linux"))]
 use linux::{Seams, Step};
+#[cfg(target_os = "linux")]
+pub use linux::{reflink_supported_in, tmpfile_supported_in};
 
 #[cfg(not(target_os = "linux"))]
 pub fn reflink_supported_in(_dir: &Path) -> io::Result<bool> {
+    Err(unsupported())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn tmpfile_supported_in(_dir: &Path) -> io::Result<()> {
     Err(unsupported())
 }
 
