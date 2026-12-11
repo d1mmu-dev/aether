@@ -79,6 +79,20 @@ async fn put(pool: &PgPool, t: Uuid, stage: &str, status: &str, next: &str, clas
 const RETRY: &str = "now() + interval '1 minute'";
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn audio_analysis_progress_reads_the_analysis_stage(pool: PgPool) {
+    let a = artist(&pool, "DSP", "completed").await;
+    let al = album(&pool, a).await;
+    let done = track(&pool, al, "0", false).await;
+    track(&pool, al, "1", false).await;
+    put(&pool, done, "analysis", "done", "NULL", None).await;
+    let p = enrichment::progress(&pool, false)
+        .await
+        .unwrap()
+        .audio_analysis;
+    assert_eq!((p.total, p.completed, p.pending, p.progress), (2, 1, 1, 50));
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn embedding_progress_and_audio_failures_are_real_stage_state(pool: PgPool) {
     let a = artist(&pool, "CLAP", "completed").await;
     let al = album(&pool, a).await;

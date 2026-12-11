@@ -22,6 +22,10 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(30);
 const PING_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long one inference request waits (five windows on a busy CPU server stay well below it).
 const INFER_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long an idle connection to an ML server is kept. Below the server's header-read timeout
+/// (`aether_server::serve::HEADER_READ_TIMEOUT`, 30 s), which closes idle connections: reusing
+/// one at that moment failed the 30 s health check with "error sending request".
+pub const POOL_IDLE: Duration = Duration::from_secs(20);
 /// The largest `/ping` answer read (a real one is about 200 bytes).
 const MAX_PING_BYTES: usize = 16 * 1024;
 /// The largest error answer read.
@@ -89,6 +93,7 @@ impl Default for RemoteMl {
             // compressed to inflate (audit B-2).
             client: reqwest::Client::builder()
                 .connect_timeout(PING_TIMEOUT)
+                .pool_idle_timeout(POOL_IDLE)
                 .redirect(reqwest::redirect::Policy::none())
                 .no_gzip()
                 .no_brotli()

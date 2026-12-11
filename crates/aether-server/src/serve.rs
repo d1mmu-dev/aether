@@ -86,6 +86,11 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn the_hub_drops_idle_ml_connections_before_the_server_does() {
+        assert!(aether_ident::remote_ml::POOL_IDLE < HEADER_READ_TIMEOUT);
+    }
+
     #[tokio::test]
     async fn answers_with_the_peer_and_drops_a_slow_client() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
