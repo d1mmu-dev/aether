@@ -220,10 +220,17 @@ pub async fn run_cycle_as(
 
     let stop = CancellationToken::new();
     let phases = async {
+        // Analysis follows the embedding (it stores the DSP readings of the same read): it keeps
+        // picking up embedded tracks until the embedding phase is over.
+        let embedded = CancellationToken::new();
         let (fp, emb, an, net) = tokio::join!(
             fingerprint_phase(ctx, cancel, &stop, &ann),
-            embedding_phase(ctx, cancel, &stop, &ann),
-            analysis_phase(ctx, cancel, &stop, &ann),
+            async {
+                let out = embedding_phase(ctx, cancel, &stop, &ann).await;
+                embedded.cancel();
+                out
+            },
+            analysis_phase(ctx, cancel, &stop, &ann, &embedded),
             network_phases(ctx, cancel, &stop, &ann, job)
         );
         // The library-wide steps read what the phases above made, so they follow them (spec 9.1).
@@ -541,19 +548,35 @@ async fn analysis_phase(
     cancel: &CancellationToken,
     stop: &CancellationToken,
     ann: &Announcer<'_>,
+    embedded: &CancellationToken,
 ) -> PhaseOutcome {
     let mut out = PhaseOutcome::default();
-    drain(
-        ctx,
-        ann,
-        Phase::Analysis,
-        &mut out,
-        || go_on(cancel, stop),
-        || analysis::run_batch_until(ctx, cancel, stop),
-    )
-    .await;
-    out
+    loop {
+        let last = embedded.is_cancelled();
+        drain(
+            ctx,
+            ann,
+            Phase::Analysis,
+            &mut out,
+            || go_on(cancel, stop),
+            || analysis::run_batch_until(ctx, cancel, stop),
+        )
+        .await;
+        if last || !go_on(cancel, stop) {
+            return out;
+        }
+        // Tracks the embedding finishes meanwhile become due: look again soon.
+        tokio::select! {
+            () = embedded.cancelled() => {}
+            () = stop.cancelled() => {}
+            () = cancel.cancelled() => {}
+            () = tokio::time::sleep(ANALYSIS_FOLLOW) => {}
+        }
+    }
 }
+
+/// How often the analysis phase looks for tracks the running embedding phase finished.
+const ANALYSIS_FOLLOW: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// What the mood and similarity phases did.
 #[derive(Default)]
