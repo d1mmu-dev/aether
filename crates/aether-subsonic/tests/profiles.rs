@@ -118,11 +118,16 @@ fn failed(res: &Value, code: u16, message: &str) {
 
 /// The profiles that starred the track.
 async fn starred_by(pool: &PgPool, track: Uuid) -> Vec<Uuid> {
-    sqlx::query_scalar("SELECT profile_id FROM stars WHERE track_id = $1 ORDER BY profile_id")
-        .bind(track)
-        .fetch_all(pool)
-        .await
-        .unwrap()
+    // A starred song is in the profile's favourites (D-400).
+    sqlx::query_scalar(
+        "SELECT p.profile_id FROM playlist_items pi
+           JOIN playlists p ON p.id = pi.playlist_id AND p.is_favorites
+          WHERE pi.track_id = $1 ORDER BY p.profile_id",
+    )
+    .bind(track)
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 /// Stars a fresh track with `auth` and answers which profile the star landed in.
@@ -620,6 +625,7 @@ fixture_test!(playlist_owner_rule, |env| {
     assert_eq!(
         owners(&main),
         vec![
+            pair("Favourites", "alice"),
             pair("Kids Mix", "alice (Kids)"),
             pair("Private Mix", "alice"),
             pair("Road Trip", "alice"),
@@ -664,6 +670,7 @@ fixture_test!(playlist_owner_rule, |env| {
         owners(&admin),
         vec![
             pair("Admin Picks", "admin"),
+            pair("Favourites", "admin"),
             pair("Kids Mix", "alice"),
             pair("Road Trip", "alice"),
         ],

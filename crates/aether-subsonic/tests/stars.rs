@@ -175,8 +175,20 @@ fixture_test!(
             .fetch_one(&pool)
             .await
             .unwrap();
-        // The 7 fixture stars plus track 5.
-        assert_eq!(count, 8);
+        // The 4 fixture album and artist stars: songs go to the favourites (D-400).
+        assert_eq!(count, 4);
+        let favourites: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT pi.track_id FROM playlist_items pi JOIN playlists p ON p.id = pi.playlist_id
+              WHERE p.is_favorites AND p.profile_id = '00000000-0000-7000-8000-400000000002'
+              ORDER BY pi.sort",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            favourites.iter().map(Uuid::to_string).collect::<Vec<_>>(),
+            vec![tid(1), tid(20), tid(5)]
+        );
     }
 );
 
@@ -423,11 +435,19 @@ fixture_test!(star_many_ids_one_kind_query, |server, pool| {
     let ids = [track_id(2), album_id(2), artist_id(2)];
     let params: Vec<(&str, String)> = ids.iter().map(|i| ("id", i.to_string())).collect();
     assert_eq!(call(&server, "star", &params).await["status"], "ok");
-    for (col, id) in [
-        ("track_id", ids[0]),
-        ("album_id", ids[1]),
-        ("artist_id", ids[2]),
-    ] {
+    // The song goes to the favourites (D-400), the album and the artist to `stars`.
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM playlist_items pi
+           JOIN playlists p ON p.id = pi.playlist_id AND p.is_favorites
+          WHERE p.profile_id = $1 AND pi.track_id = $2",
+    )
+    .bind(me)
+    .bind(ids[0])
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(n, 1, "favourites");
+    for (col, id) in [("album_id", ids[1]), ("artist_id", ids[2])] {
         let n: i64 = sqlx::query_scalar(&format!(
             "SELECT count(*) FROM stars WHERE profile_id = $1 AND {col} = $2"
         ))
@@ -438,4 +458,29 @@ fixture_test!(star_many_ids_one_kind_query, |server, pool| {
         .unwrap();
         assert_eq!(n, 1, "{col}");
     }
+});
+
+fixture_test!(heart_and_star_are_one_list, |server, pool| {
+    let fav = fixture_id(5, 4);
+    // A heart on the web (the favourites playlist) is a starred song here (D-400).
+    aether_db::playlists::add_tracks(&pool, fav, &[track_id(3)])
+        .await
+        .unwrap();
+    let starred = call(&server, "getStarred2", &[]).await;
+    assert_eq!(ids(&starred, "song"), vec![tid(3), tid(1)]);
+    let song = call(&server, "getSong", &[("id", tid(3))]).await;
+    assert!(has_star(&song["song"]));
+    // A star here is a heart on the web, at the end; an unstar takes the heart away.
+    ok(&call(&server, "star", &[("id", tid(4))]).await);
+    let web = aether_db::playlists::favorite_track_ids(&pool, fav)
+        .await
+        .unwrap();
+    assert_eq!(web, vec![track_id(1), track_id(3), track_id(4)]);
+    ok(&call(&server, "unstar", &[("id", tid(1))]).await);
+    let web = aether_db::playlists::favorite_track_ids(&pool, fav)
+        .await
+        .unwrap();
+    assert_eq!(web, vec![track_id(3), track_id(4)]);
+    let song = call(&server, "getSong", &[("id", tid(1))]).await;
+    assert!(!has_star(&song["song"]));
 });

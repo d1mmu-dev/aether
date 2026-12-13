@@ -7,6 +7,16 @@ source: crates/aether-subsonic/tests/snapshots.rs
     "playlists": {
       "playlist": [
         {
+          "changed": "2026-01-01T04:02:00.000Z",
+          "created": "2026-01-01T04:00:00.000Z",
+          "duration": 259,
+          "id": "00000000-0000-7000-8000-500000000004",
+          "name": "Favourites",
+          "owner": "alice",
+          "public": false,
+          "songCount": 1
+        },
+        {
           "changed": "2026-01-01T01:02:00.000Z",
           "created": "2026-01-01T01:02:00.000Z",
           "duration": 399,

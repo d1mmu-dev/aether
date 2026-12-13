@@ -68,7 +68,7 @@ All 81 paths upstream registers are answered, each with and without `.view`, by 
 - **Playing:** `stream`, `download`, `hls`, `getTranscodeDecision`, `getTranscodeStream` (songs and, since M6, podcast episodes), `getCoverArt` (albums, tracks and, since M3, artists with a stored image), `getAvatar`, `scrobble` (batches and now playing).
 - **Queue and bookmarks:** `getPlayQueue`, `savePlayQueue`, the by-index variants, and bookmarks.
 - **Playlists:** list, read, create, update and delete.
-- **Starring and ratings:** `star`, `unstar`, `getStarred`, `getStarred2` and `setRating`, for songs, albums and artists.
+- **Starring and ratings:** `star`, `unstar`, `getStarred`, `getStarred2` and `setRating`, for songs, albums and artists. A starred song is a song in your **Favourites** (the heart in the web app): starring in an app adds it there, a heart on the web shows as a star in the app (D-400).
 - **Users:** `getUser`, and for an admin `getUsers`, with any sign-in method. `createUser`, `updateUser`, `deleteUser` and `changePassword` need a password sign-in (an admin's, except for changing your own password) and refuse any app token with error 50.
 
 ### Song stream decisions (D-167)
@@ -113,6 +113,7 @@ Any other path under `/rest/` answers error 0 "Not implemented: `<path>`".
 ## Notes
 
 - Song `artist` is the track artist; ids are the web app's UUIDs. The prefixes `ar-`, `al-`, `tr-`, `artist:` and `album:` are accepted where clients send them.
-- Ratings and stars are separate from each other and from the web app, which has no track likes (D-071).
+- Ratings and stars are separate from each other. Song stars are the web app's Favourites; album and artist stars exist only for apps (D-071, D-400).
+- Apps list the Favourites playlist under your interface language ("Ulubione" or "Favourites"). It cannot be deleted, renamed or made public from an app; adding and removing songs works.
 - Credentials are never written to the logs: request logging records the method and path only.
 - The code lives in `crates/aether-subsonic`; the shared sign-in limiter in `aether_api::login_limit`.

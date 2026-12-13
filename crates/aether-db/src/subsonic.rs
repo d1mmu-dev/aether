@@ -104,7 +104,10 @@ const SONG_SELECT: &str = "SELECT t.id, COALESCE(NULLIF(t.display_title, ''), t.
     FROM tracks t
     JOIN albums al ON al.id = t.album_id
     JOIN artists ar ON ar.id = al.artist_id
-    LEFT JOIN stars s ON s.profile_id = $1 AND s.track_id = t.id
+    LEFT JOIN LATERAL (
+        SELECT fi.added_at AS starred_at FROM playlist_items fi
+        JOIN playlists fp ON fp.id = fi.playlist_id AND fp.profile_id = $1 AND fp.is_favorites
+        WHERE fi.track_id = t.id) s ON true
     LEFT JOIN ratings r ON r.profile_id = $1 AND r.track_id = t.id";
 
 /// Artists with a present track, by sort name.

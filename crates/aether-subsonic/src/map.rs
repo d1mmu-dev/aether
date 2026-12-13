@@ -173,7 +173,14 @@ pub fn artist_dir(a: &ArtistItem) -> Node {
 /// A playlist header: `id name songCount duration public owner created changed`, `owner` named
 /// for the `viewer` session's profile by the D-244 rule. The caller adds the `entry` songs where
 /// the endpoint sends them.
-pub fn playlist(p: &PlaylistSummary, duration_secs: i64, viewer: &AuthUser) -> Node {
+/// `favourites_name` replaces the stored name of a favourites playlist: the viewer's language
+/// (D-400), as the web shows it.
+pub fn playlist(
+    p: &PlaylistSummary,
+    duration_secs: i64,
+    viewer: &AuthUser,
+    favourites_name: &str,
+) -> Node {
     let owner = subsonic_owner_name(
         viewer.profile,
         viewer.account,
@@ -186,7 +193,14 @@ pub fn playlist(p: &PlaylistSummary, duration_secs: i64, viewer: &AuthUser) -> N
     );
     Node::new("playlist")
         .attr("id", p.playlist.id.to_string())
-        .attr("name", &p.playlist.name)
+        .attr(
+            "name",
+            if p.playlist.is_favorites {
+                favourites_name
+            } else {
+                &p.playlist.name
+            },
+        )
         .attr("songCount", p.track_count)
         .attr("duration", duration_secs)
         .attr("public", p.playlist.is_public)

@@ -257,8 +257,14 @@ fixture_test!(star_set_unknown_target_false, |pool| {
                 .unwrap()
         );
     }
-    // Known targets star once, and starring again keeps the first time.
-    let before = count(&pool, "SELECT count(*) FROM stars").await;
+    // Known targets star once, and starring again keeps the first time. A starred song is in
+    // the favourites playlist (D-400).
+    const FAVOURITES: &str = "SELECT count(*) FROM playlist_items pi
+        JOIN playlists p ON p.id = pi.playlist_id AND p.is_favorites";
+    const ADDED: &str = "SELECT pi.added_at FROM playlist_items pi
+        JOIN playlists p ON p.id = pi.playlist_id AND p.is_favorites
+        WHERE p.profile_id = $1 AND pi.track_id = $2";
+    let before = count(&pool, FAVOURITES).await;
     assert!(
         stars::set(&pool, ProfileId::new(ALICE), StarKind::Track, track(5))
             .await
@@ -269,28 +275,26 @@ fixture_test!(star_set_unknown_target_false, |pool| {
             .await
             .unwrap()
     );
-    assert_eq!(count(&pool, "SELECT count(*) FROM stars").await, before + 1);
-    let first: time::OffsetDateTime =
-        sqlx::query_scalar("SELECT starred_at FROM stars WHERE profile_id = $1 AND track_id = $2")
-            .bind(ALICE)
-            .bind(track(5))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    assert_eq!(count(&pool, FAVOURITES).await, before + 1);
+    let first: time::OffsetDateTime = sqlx::query_scalar(ADDED)
+        .bind(ALICE)
+        .bind(track(5))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!(
         stars::set(&pool, ProfileId::new(ALICE), StarKind::Track, track(5))
             .await
             .unwrap()
     );
-    let again: time::OffsetDateTime =
-        sqlx::query_scalar("SELECT starred_at FROM stars WHERE profile_id = $1 AND track_id = $2")
-            .bind(ALICE)
-            .bind(track(5))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let again: time::OffsetDateTime = sqlx::query_scalar(ADDED)
+        .bind(ALICE)
+        .bind(track(5))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(first, again);
-    // A missing track can still be starred (hidden until it returns).
+    // A missing track is still a known target, though playlists refuse it.
     assert!(
         stars::set(&pool, ProfileId::new(ADMIN), StarKind::Track, track(20))
             .await
@@ -306,7 +310,7 @@ fixture_test!(star_set_unknown_target_false, |pool| {
     assert_eq!(
         count(
             &pool,
-            "SELECT count(*) FROM stars WHERE track_id = '00000000-0000-7000-8000-300000000005'"
+            &format!("{FAVOURITES} WHERE pi.track_id = '00000000-0000-7000-8000-300000000005'")
         )
         .await,
         0
@@ -853,7 +857,7 @@ fixture_test!(purging_track_cascades_stars_ratings_bookmarks, |pool| {
     // While the track is only flagged missing, its rows are kept.
     assert_eq!(
         (
-            hidden("stars").await,
+            hidden("playlist_items").await,
             hidden("ratings").await,
             hidden("subsonic_bookmarks").await
         ),
@@ -875,7 +879,7 @@ fixture_test!(purging_track_cascades_stars_ratings_bookmarks, |pool| {
         .unwrap();
     assert_eq!(
         (
-            hidden("stars").await,
+            hidden("playlist_items").await,
             hidden("ratings").await,
             hidden("subsonic_bookmarks").await
         ),

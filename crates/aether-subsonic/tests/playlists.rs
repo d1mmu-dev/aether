@@ -16,6 +16,7 @@ use uuid::Uuid;
 const ROAD_TRIP: Uuid = fixture_id(5, 1);
 const PRIVATE_MIX: Uuid = fixture_id(5, 2);
 const ADMIN_PICKS: Uuid = fixture_id(5, 3);
+const ALICE_FAVOURITES: Uuid = fixture_id(5, 4);
 
 fn app_with_state(pool: PgPool) -> (TestServer, aether_api::AppState) {
     let peer: SocketAddr = "10.0.0.1:4000".parse().unwrap();
@@ -231,8 +232,9 @@ fixture_test!(
         ok(&res);
         let list = res["playlists"]["playlist"].as_array().unwrap();
         let names: Vec<&str> = list.iter().map(|p| p["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["Private Mix", "Road Trip"]);
-        let road = &list[1];
+        // The favourites come first, as on the web (D-400).
+        assert_eq!(names, ["Favourites", "Private Mix", "Road Trip"]);
+        let road = &list[2];
         assert_eq!(road["id"], ROAD_TRIP.to_string());
         assert_eq!(road["songCount"], 3);
         assert_eq!(road["public"], true);
@@ -246,7 +248,7 @@ fixture_test!(
                 .await
                 .unwrap();
         assert_eq!(road["duration"], secs);
-        assert_eq!(list[0]["public"], false);
+        assert_eq!(list[1]["public"], false);
 
         // The admin's playlist turns public: it shows up, newest first, under its owner.
         sqlx::query("UPDATE playlists SET is_public = true WHERE id = $1")
@@ -256,15 +258,15 @@ fixture_test!(
             .unwrap();
         let res = call(&server, "getPlaylists", &[]).await;
         let list = res["playlists"]["playlist"].as_array().unwrap();
-        assert_eq!(list.len(), 3);
-        assert_eq!(list[0]["name"], "Admin Picks");
-        assert_eq!(list[0]["owner"], "admin");
+        assert_eq!(list.len(), 4);
+        assert_eq!(list[1]["name"], "Admin Picks");
+        assert_eq!(list[1]["owner"], "admin");
         // Alice hides it in the web app: gone from her list.
         aether_db::playlists::hide(&pool, ProfileId::new(ALICE_ID), ADMIN_PICKS)
             .await
             .unwrap();
         let res = call(&server, "getPlaylists", &[]).await;
-        assert_eq!(res["playlists"]["playlist"].as_array().unwrap().len(), 2);
+        assert_eq!(res["playlists"]["playlist"].as_array().unwrap().len(), 3);
     }
 );
 
@@ -874,4 +876,63 @@ fixture_test!(update_removal_and_add_land_together, |server, pool| {
     .await);
     let tracks: Vec<Uuid> = rows(&pool, &id).await.iter().map(|r| r.0).collect();
     assert_eq!(tracks, [track_id(2), track_id(3), track_id(4)]);
+});
+
+fixture_test!(
+    favourites_cannot_be_deleted_renamed_or_shared,
+    |server, pool| {
+        let fav = ALICE_FAVOURITES.to_string();
+        failed(
+            &call(&server, "deletePlaylist", &[("id", fav.clone())]).await,
+            50,
+        );
+        // Songs change, the name and privacy do not (D-400).
+        ok(&call(
+            &server,
+            "updatePlaylist",
+            &update(
+                &fav,
+                vec![
+                    ("name", "Mine".into()),
+                    ("public", "true".into()),
+                    ("songIdToAdd", tid(3)),
+                ],
+            ),
+        )
+        .await);
+        let stored = aether_db::playlists::find(&pool, ALICE_FAVOURITES)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.name, "Favourites");
+        assert!(!stored.is_public);
+        let res = call(&server, "getPlaylist", &[("id", fav.clone())]).await;
+        assert_eq!(entry_ids(&res), [tid(1), tid(3)]);
+        assert_eq!(res["playlist"]["name"], "Favourites");
+    }
+);
+
+fixture_test!(favourites_named_in_the_profile_language, |server, pool| {
+    aether_db::user_settings::upsert(
+        &pool,
+        ProfileId::new(ALICE_ID),
+        aether_db::user_settings::Patch {
+            ui_locale: Some(Some("pl".into())),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let res = call(&server, "getPlaylists", &[]).await;
+    assert_eq!(res["playlists"]["playlist"][0]["name"], "Ulubione");
+    let res = call(
+        &server,
+        "getPlaylist",
+        &[("id", ALICE_FAVOURITES.to_string())],
+    )
+    .await;
+    assert_eq!(res["playlist"]["name"], "Ulubione");
+    // Other playlists keep their own names.
+    let res = call(&server, "getPlaylist", &[("id", ROAD_TRIP.to_string())]).await;
+    assert_eq!(res["playlist"]["name"], "Road Trip");
 });
