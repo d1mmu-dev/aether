@@ -197,8 +197,8 @@ Demo ma tylko trzy stacje bez okładek, więc nie potwierdza przyspieszenia na b
 
 ## Do zrobienia (życzenia właściciela)
 - Wzbogacanie artystów, dalsze przyspieszenia (po D-396, etap gatunków):
-  - D. Identyfikator artysty z tagów plików (MusicBrainz Picard: `MUSICBRAINZ_ARTISTID`) zamiast wyszukiwania po nazwie. Najpierw sprawdzić, ile plików biblioteki ma takie tagi.
-  - E. Kolejka według liczby utworów: najpierw artyści z największym udziałem w bibliotece (etap gatunków i pełne wzbogacanie).
+  - E (zrobione, `c6618ca`): etap gatunków i wzbogacanie biorą najpierw artystów z największą liczbą utworów.
+  - D (bez zmian): identyfikator z tagów (`MUSICBRAINZ_ALBUMARTISTID`) już działa przy skanowaniu (287 z 492 opisanych artystów na hubie właściciela). Z 389 nieznanych w MusicBrainz tylko 26 ma identyfikator w tagach utworów, prawie zawsze współpracy („A & B”), gdzie identyfikator wskazuje jednego z wykonawców i strażnik nazwy go odrzuci. Zysk około 10 artystów po 1 utworze: nie warto.
 - Szybsza pierwsza mapa klimatu (podobieństwo). Teraz pierwszy, stały układ czeka na gatunki wszystkich artystów, także tych z błędem (TIMEOUT, HTTP 5xx), którzy mogą się nigdy nie udać. Na bibliotece właściciela (17 111 utworów) nastroje i „feel” były gotowe około 2 h przed mapą. Pomysły:
   1. Artyści z błędem nie wstrzymują mapy (czeka tylko kolejka i `enriching`). Ryzyko: gatunek artysty, który uda się później, nie trafi do pierwszego, stałego układu.
   2. Limit czekania, np. 30 min po ostatnim utworze: potem mapa startuje z tym, co jest.
