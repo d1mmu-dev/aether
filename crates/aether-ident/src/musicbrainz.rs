@@ -166,6 +166,9 @@ pub struct ReleaseGroup {
     pub primary_type: Option<String>,
     #[serde(default, deserialize_with = "lenient_opt_text")]
     pub first_release_date: Option<String>,
+    /// `Live`, `Compilation`, `Soundtrack`, ... (present in browse answers).
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub secondary_types: Vec<String>,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub releases: Vec<ReleaseSummary>,
     #[serde(default, deserialize_with = "lenient_vec")]

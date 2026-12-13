@@ -1184,6 +1184,7 @@ catalogue! {
     ArtistLoadFailed => ("Couldn't load this artist", "Nie udało się wczytać tego wykonawcy"),
     ArtistAbout => ("About", "O wykonawcy"),
     Discography => ("Discography", "Dyskografia"),
+    ArtistNotInLibrary => ("Not in your library", "Brak w bibliotece"),
     ArtistRadio => ("Start artist radio", "Uruchom radio wykonawcy"),
     ArtistRadioTooFew => (
         "Not enough similar music in your library for artist radio",
@@ -2504,6 +2505,11 @@ fn dot_joined(year: Option<i32>, rest: Option<String>) -> String {
 }
 
 /// A discography card's subtitle: `2004 • 6 tracks` (upstream `[year, plural(trackCount, "track")]`).
+/// An album card's line for an album the library lacks: year and kind (`Album`, `EP`).
+pub fn missing_album_line(year: Option<i32>, kind: &str) -> String {
+    dot_joined(year, Some(kind.to_owned()))
+}
+
 pub fn album_card_line(locale: Locale, year: Option<i32>, tracks: i64) -> String {
     dot_joined(year, (tracks > 0).then(|| track_count(locale, tracks)))
 }

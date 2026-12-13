@@ -298,7 +298,7 @@ pub async fn album_has_mb_genres(conn: &mut PgConnection, album: Uuid) -> sqlx::
 // ---- artist enrichment (spec §10.5, §12) ----
 
 /// Artist enrichment claims every artist with a present track except this one (spec §6.3).
-const VARIOUS_ARTISTS_KEY: &str = "various artists";
+pub(crate) const VARIOUS_ARTISTS_KEY: &str = "various artists";
 /// The most album titles and album folders a claim carries per artist.
 pub const MAX_CLAIM_ALBUMS: i64 = 100;
 

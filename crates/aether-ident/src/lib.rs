@@ -12,6 +12,7 @@ pub mod coordinator;
 pub mod coverartarchive;
 mod ctx;
 pub mod deezer;
+pub mod discography;
 pub mod events;
 pub mod fanart;
 pub mod listenbrainz;

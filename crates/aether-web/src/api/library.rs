@@ -42,6 +42,26 @@ pub struct ArtistDetail {
     /// Upstream "Fans also like": the stored similar artists, library ones resolved (server order, by match).
     #[serde(default)]
     pub similar_artists: Vec<SimilarArtist>,
+    /// The artist's MusicBrainz albums and EPs the library lacks (D-399), newest first; absent
+    /// on other servers.
+    #[serde(default)]
+    pub available_albums: Vec<AvailableAlbum>,
+}
+
+/// One entry of `availableAlbums`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AvailableAlbum {
+    pub rg_mbid: String,
+    pub title: String,
+    /// `Album` or `EP`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub year: Option<i32>,
+    /// A Cover Art Archive URL the server proxies.
+    #[serde(default)]
+    pub cover_url: Option<String>,
 }
 
 /// One entry of `similarArtists` (server `ResolvedSimilar`).
@@ -99,6 +119,28 @@ pub(crate) mod tests {
         through(include_str!(
             "../../tests/fixtures/library_artist_detail_response.json"
         ))
+    }
+
+    #[test]
+    fn available_albums_decode_and_default_to_none() {
+        assert!(artist_fixture().available_albums.is_empty());
+        let mut v: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/library_artist_detail_response.json"
+        ))
+        .unwrap();
+        v["availableAlbums"] = serde_json::json!([{"rgMbid": ID, "title": "Missing",
+            "type": "EP", "year": null, "coverUrl": "https://coverartarchive.org/x"}]);
+        let detail: ArtistDetail = decode(value_to_js(v)).unwrap();
+        assert_eq!(
+            detail.available_albums,
+            [AvailableAlbum {
+                rg_mbid: ID.into(),
+                title: "Missing".into(),
+                kind: "EP".into(),
+                year: None,
+                cover_url: Some("https://coverartarchive.org/x".into()),
+            }]
+        );
     }
 
     #[test]

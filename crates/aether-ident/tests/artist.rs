@@ -1910,3 +1910,60 @@ async fn artists_with_more_tracks_are_claimed_first(pool: PgPool) {
     let enrich = aether_db::identity::claim_artists(&pool, 1).await.unwrap();
     assert_eq!(enrich.iter().map(|a| a.id).collect::<Vec<_>>(), [big]);
 }
+
+// ---- the discography pass ----
+
+/// The pass stores an artist's albums and EPs, without singles, live albums or compilations,
+/// and does not ask again before the refresh.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn the_discography_pass_stores_albums_and_eps(pool: PgPool) {
+    let a = seed(&pool, "Perturbator", "Dangerous Days").await;
+    set_mbid(&pool, a, M, "tag").await;
+    let g = |id: u32, title: &str, kind: &str, secondary: &[&str]| {
+        json!({"id": format!("00000000-0000-0000-0000-{id:012}"), "title": title,
+               "primary-type": kind, "secondary-types": secondary,
+               "first-release-date": "2014-06-17"})
+    };
+    let groups = json!({"release-group-count": 5, "release-groups": [
+        g(1, "Dangerous Days", "Album", &[]),
+        g(2, "The Uncanny Valley", "Album", &[]),
+        g(3, "Sentient", "EP", &[]),
+        g(4, "Live in Paris", "Album", &["Live"]),
+        g(5, "Future Club", "Single", &[]),
+    ]});
+    let w = World::default().get(&rg_url(M, 0), groups);
+    let f = fx(&pool, w, World::default()).await;
+
+    let report = aether_ident::discography::run_batch(&f.ctx, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!((report.claimed, report.done), (1, 1));
+    let stored: Vec<String> = aether_db::discography::of_artist(&pool, a)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| format!("{} {}", e.primary_type, e.title))
+        .collect();
+    assert_eq!(
+        stored,
+        [
+            "Album Dangerous Days",
+            "EP Sentient",
+            "Album The Uncanny Valley"
+        ]
+    );
+    let again = aether_ident::discography::run_batch(&f.ctx, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(again.claimed, 0);
+    // Another MBID: nothing shown until it is asked again.
+    set(&pool, a, "mbid = '11111111-1111-1111-1111-111111111111'").await;
+    assert!(
+        aether_db::discography::of_artist(&pool, a)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let changed = aether_db::discography::claim(&pool, 5).await.unwrap();
+    assert_eq!(changed.len(), 1);
+}

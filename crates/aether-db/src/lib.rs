@@ -15,6 +15,7 @@ pub mod auth_sessions;
 pub mod autotag;
 pub mod bookmarks;
 pub mod browse;
+pub mod discography;
 pub mod enrichment;
 pub mod exclusions;
 pub mod genres;

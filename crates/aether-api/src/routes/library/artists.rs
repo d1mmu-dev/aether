@@ -146,7 +146,51 @@ pub(in crate::routes) async fn artist_page(
     v["userHeroUrl"] = Value::Null;
     v["userGenres"] = json!(artist.user_genres);
     v["hasUserOverrides"] = json!(artist.has_user_overrides());
+    let discography = aether_db::discography::of_artist(&state.pool, artist.id).await?;
+    v["availableAlbums"] = json!(available_albums(&albums, discography));
     Ok(Some(v))
+}
+
+/// The cover the page shows for an album the library lacks: the Cover Art Archive's front of the
+/// release group, through the image proxy (`cover_art::is_release_group_front`).
+pub(in crate::routes) fn release_group_front(rg: Uuid) -> String {
+    format!("https://coverartarchive.org/release-group/{rg}/front-250")
+}
+
+/// The artist's stored MusicBrainz albums and EPs the library does not hold (D-399), in stored
+/// order (newest first): not the release group of a library album, nor its title without the
+/// edition (upstream `editionlessKey`), so "Album (Deluxe)" on disk hides "Album".
+fn available_albums(
+    library: &[aether_db::browse::AlbumRow],
+    stored: Vec<aether_db::discography::Entry>,
+) -> Vec<Value> {
+    use aether_ident::text::editionless_key;
+    let groups: std::collections::HashSet<Uuid> = library
+        .iter()
+        .filter_map(|a| a.release_group_mbid)
+        .collect();
+    let titles: std::collections::HashSet<String> =
+        library.iter().map(|a| editionless_key(&a.title)).collect();
+    stored
+        .into_iter()
+        .filter(|e| {
+            !groups.contains(&e.release_group_mbid) && !titles.contains(&editionless_key(&e.title))
+        })
+        .map(|e| {
+            let year = e
+                .first_release_date
+                .as_deref()
+                .and_then(|d| d.get(..4))
+                .and_then(|y| y.parse::<i32>().ok());
+            json!({
+                "rgMbid": e.release_group_mbid,
+                "title": e.title,
+                "type": e.primary_type,
+                "year": year,
+                "coverUrl": release_group_front(e.release_group_mbid),
+            })
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]

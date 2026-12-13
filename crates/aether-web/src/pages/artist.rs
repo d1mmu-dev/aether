@@ -162,6 +162,7 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
                     </div>
                     {discography}
                 </section>
+                {not_in_library(ctx, detail, token.as_deref())}
                 {similar_artists(ctx, &detail.similar_artists, token.as_deref())}
             </div>
         </div>
@@ -245,6 +246,47 @@ fn similar_artists(ctx: &Ctx, similar: &[SimilarArtist], token: Option<&str>) ->
 }
 
 /// The discography grid in `sort` order.
+/// The artist's MusicBrainz albums and EPs the library lacks (D-399), dimmed and without a page.
+fn not_in_library(ctx: &Ctx, detail: &ArtistDetail, token: Option<&str>) -> DomNode {
+    if detail.available_albums.is_empty() {
+        return dom! { <span class="hidden" /> };
+    }
+    let locale = ctx.prefs.locale.to_computed();
+    let cards: Vec<DomNode> = detail
+        .available_albums
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let line = i18n::missing_album_line(a.year, &a.kind);
+            let card = media_card(
+                locale.clone(),
+                Card {
+                    href: String::new(),
+                    covers: crate::pages::podcasts::image_url(a.cover_url.as_deref(), 300, token)
+                        .into_iter()
+                        .collect(),
+                    title: a.title.clone(),
+                    subtitle: Computed::from(move |_| line.clone()),
+                    kind: Kind::Album,
+                    on_play: None,
+                    index: i,
+                },
+            );
+            let rg = a.rg_mbid.clone();
+            dom! {
+                <div data-testid="artist-missing-album" data-rg={rg} class="opacity-55 grayscale hover:opacity-100 hover:grayscale-0 transition duration-200">{card}</div>
+            }
+        })
+        .collect();
+    let count = detail.available_albums.len() as i64;
+    dom! {
+        <section data-testid="artist-not-in-library">
+            {section_header(Kind::Album, ctx.prefs.text(Msg::ArtistNotInLibrary), count)}
+            {media_grid(cards)}
+        </section>
+    }
+}
+
 fn discography(ctx: &Ctx, detail: &ArtistDetail, sort: AlbumSort, token: Option<&str>) -> DomNode {
     let ordered = sorted_albums(detail, sort);
     if ordered.is_empty() {

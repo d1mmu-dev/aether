@@ -211,7 +211,7 @@ Demo ma tylko trzy stacje bez okładek, więc nie potwierdza przyspieszenia na b
   4. Tymczasowy układ od razu, a stały po opisaniu artystów. UI pokazuje „wstępna”.
   5. Licznik „Podobieństwo” rozbity na dwie części (feel X/Y i mapa czeka na N artystów), żeby było widać, na co czeka.
 
-- Pełna strona artysty jak w Lidarr: cała dyskografia (albumy, EP, single z MusicBrainz), albumy z dysku aktywne, brakujące wyszarzone; dla brakującego albumu „pobierz przez Soulseek” albo „wyślij do kolejki torrentów” (nowa integracja: klient torrent i indekser, np. qBittorrent + Prowlarr), import po pobraniu.
+- Pełna strona artysty jak w Lidarr (przed wydaniem 1.0, decyzja właściciela 2026-12-13). A zrobione (D-399): sekcja „Brak w bibliotece” z albumami i EP z MusicBrainz. Dalej B (pobierz przez Soulseek), potem integracja z Lidarr (torrenty i usenet przez Lidarr, jak w Kima). Pierwotny opis: cała dyskografia (albumy, EP, single z MusicBrainz), albumy z dysku aktywne, brakujące wyszarzone; dla brakującego albumu „pobierz przez Soulseek” albo „wyślij do kolejki torrentów” (nowa integracja: klient torrent i indekser, np. qBittorrent + Prowlarr), import po pobraniu.
 - Wizualizacja klimatu w 3D (Vertigo 3D) i fizyka (rapier) w odtwarzaczu: później; teraz jest płaski spektrogram 2D w dolnym pasku.
 - Baza Postgres właściciela na NFS: przenieść `/data` na lokalny dysk, kopie zapasowe na NAS (plan w instrukcji instalacji, sekcja 9).
 

@@ -1437,3 +1437,58 @@ async fn library_maintenance_routes(pool: PgPool) {
         .json();
     assert_eq!(u["files"][0]["path"], "B/x.mp3");
 }
+
+/// The page lists the stored MusicBrainz albums the library lacks (D-399): not the release group
+/// of a library album, nor its title without the edition; covers go through the proxy's exact
+/// Cover Art Archive shape.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn artist_page_lists_the_albums_the_library_lacks(pool: PgPool) {
+    let a = seed(
+        &pool,
+        Seed::new("Alpha", "Owned (Deluxe Edition)", Some(2001), "s1"),
+    )
+    .await;
+    let tagged = Uuid::from_u128(1);
+    sqlx::query("UPDATE albums SET release_group_mbid = $2 WHERE artist_id = $1")
+        .bind(a.artist)
+        .bind(Uuid::from_u128(2))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE artists SET mbid = $2 WHERE id = $1")
+        .bind(a.artist)
+        .bind(tagged)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let entry =
+        |n: u128, title: &str, kind: &str, date: Option<&str>| aether_db::discography::Entry {
+            release_group_mbid: Uuid::from_u128(n),
+            title: title.into(),
+            primary_type: kind.into(),
+            first_release_date: date.map(Into::into),
+        };
+    let stored = [
+        entry(2, "Owned by its group", "Album", Some("2001")),
+        entry(3, "Owned", "Album", Some("2001-05-01")),
+        entry(4, "Missing", "Album", Some("2005-03-01")),
+        entry(5, "Missing EP", "EP", None),
+    ];
+    assert!(
+        aether_db::discography::save(&pool, a.artist, tagged, &stored)
+            .await
+            .unwrap()
+    );
+    let e = env(pool).await;
+    let v = get(&e, &format!("/api/library/artists/{}", a.artist)).await;
+    let rg4 = Uuid::from_u128(4);
+    assert_eq!(
+        v["availableAlbums"],
+        json!([
+            {"rgMbid": rg4, "title": "Missing", "type": "Album", "year": 2005,
+             "coverUrl": format!("https://coverartarchive.org/release-group/{rg4}/front-250")},
+            {"rgMbid": Uuid::from_u128(5), "title": "Missing EP", "type": "EP", "year": null,
+             "coverUrl": format!("https://coverartarchive.org/release-group/{}/front-250", Uuid::from_u128(5))},
+        ])
+    );
+}
