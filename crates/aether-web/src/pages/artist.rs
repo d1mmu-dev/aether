@@ -154,8 +154,10 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
             <div class="page-shell page-end space-y-10">
                 {about}
                 <section data-testid="artist-discography">
-                    <div class="flex items-end justify-between gap-3">
-                        <div class="min-w-0 flex-1">{section_header(Kind::Album, ctx.prefs.text(Msg::Discography), count)}</div>
+                    // A phone has no room for the heading and the select side by side: the
+                    // select wraps below.
+                    <div class="flex flex-wrap items-end justify-between gap-x-3">
+                        <div class="min-w-60 flex-1">{section_header(Kind::Album, ctx.prefs.text(Msg::Discography), count)}</div>
                         {sort_select}
                     </div>
                     {discography}

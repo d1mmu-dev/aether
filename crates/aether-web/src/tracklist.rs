@@ -378,7 +378,8 @@ pub fn library_rows_with(
             };
             let cover = cover_box(ctx, t, 80, "relative w-11 h-11 bg-(--bg-tertiary) rounded border border-white/10 flex items-center justify-center overflow-hidden shrink-0");
             let badge = quality_badge(ctx, t);
-            // Narrow rows leave no room beside the actions: the badge gets its own line there.
+            // A phone row has no room for the title beside the actions: they take a second line
+            // there, after the badge.
             let mobile_badge = quality_badge(ctx, t);
             let style = format!("--i: {};", i.min(20));
             dom! {
@@ -401,14 +402,14 @@ pub fn library_rows_with(
                         </div>
                     </div>
                     {album_cell}
-                    <div class="flex items-center gap-1" on_click={stop_row_tap}>
+                    <div class="col-span-full md:col-span-1 -mt-2 md:mt-0 flex items-center md:gap-1" on_click={stop_row_tap}>
+                        <div class="md:hidden mr-auto pl-1 min-w-0 overflow-hidden">{mobile_badge}</div>
                         {heart}
                         {queue}
                         {add}
                         {trash}
                         <span class="text-sm tabular-nums font-bold text-[var(--text-muted)] w-12 text-right">{len}</span>
                     </div>
-                    <div class="col-span-full md:hidden pl-11 -mt-2">{mobile_badge}</div>
                 </div>
             }
         })
