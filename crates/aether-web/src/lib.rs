@@ -8,6 +8,7 @@ mod brand;
 mod carousel;
 mod components;
 mod country;
+mod favorites;
 mod i18n;
 mod icons;
 #[rustfmt::skip]

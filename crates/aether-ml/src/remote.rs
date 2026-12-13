@@ -9,7 +9,13 @@
 //! on its own, exactly as the hub does locally, so a remote vector equals a local one on the same
 //! provider.
 //!
-//! With `AETHER_ML_API_KEY` set, both routes require `Authorization: Bearer <key>` and answer 401
+//! Protocol 3 adds one whole-file route, so a small hub only reads each file once and the server
+//! decodes it: `POST /file?ext=<ext>` takes the encoded file (at most [`MAX_FILE_BYTES`]), decodes
+//! it once and answers JSON ([`FileAnswer`]): one raw CLAP output per window, as `/clap/audio`
+//! gives, and the DSP readings. A file the server cannot decode gets 422: the hub then handles that
+//! file itself, and the server stays in use.
+//!
+//! With `AETHER_ML_API_KEY` set, every route but `/health` requires `Authorization: Bearer <key>` and answer 401
 //! otherwise; the hub sends the key from its settings.
 
 use serde::{Deserialize, Serialize};
@@ -21,10 +27,14 @@ use crate::onnx::CLAP_MEL_FRAMES;
 pub const PING: &str = "ping";
 /// CLAP audio inference.
 pub const CLAP_AUDIO: &str = "clap/audio";
+/// CLAP outputs and DSP readings of a whole encoded file.
+pub const FILE: &str = "file";
+/// The largest file the whole-file routes take; a larger one is analysed by the hub.
+pub const MAX_FILE_BYTES: usize = 512 * 1024 * 1024;
 /// What [`Info::service`] must say.
 pub const SERVICE: &str = "aether-ml";
 /// Bumped when the wire format changes; the hub uses only servers speaking its version.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 3;
 
 /// The shortest API key `aether ml` accepts (`AETHER_ML_API_KEY`).
 pub const MIN_API_KEY_CHARS: usize = 16;
@@ -95,6 +105,70 @@ impl Info {
 /// Lowercase hex of a SHA-256.
 pub fn hex(digest: &[u8; 32]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The DSP readings: each one, or `None` when it is undefined for this audio (silence, ...).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct DspAnswer {
+    pub loudness: Option<crate::dsp::LoudnessAnalysis>,
+    pub key: Option<crate::dsp::KeyAnalysis>,
+    pub tempo: Option<crate::dsp::TempoAnalysis>,
+}
+
+impl DspAnswer {
+    /// The readings of mono 16 kHz audio, exactly as the hub computes them.
+    pub fn of(mono_16k: &[f32]) -> Self {
+        Self {
+            loudness: crate::dsp::analyze_loudness(mono_16k, 16_000).ok(),
+            key: crate::dsp::analyze_key(mono_16k, 16_000).ok(),
+            tempo: crate::dsp::analyze_tempo(mono_16k, 16_000).ok(),
+        }
+    }
+}
+
+/// `POST /file`: one raw CLAP output per window (512 values each) and the DSP readings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileAnswer {
+    pub clap: Vec<Vec<f32>>,
+    pub dsp: DspAnswer,
+}
+
+/// One decode of an encoded file (`ext` is a decoder hint): its CLAP mel windows, each
+/// `1001 x 64` values prepared exactly as the hub prepares its own, and its DSP readings.
+pub fn decode_file(
+    file: std::sync::Arc<[u8]>,
+    ext: Option<&str>,
+) -> Result<(Vec<Vec<f32>>, DspAnswer), String> {
+    let hint = hint(ext);
+    let open = || -> Result<Box<dyn symphonia::core::io::MediaSource>, crate::audio::AudioError> {
+        Ok(Box::new(std::io::Cursor::new(file.clone())))
+    };
+    let (audio, windows, rate) =
+        crate::audio::decode_clap_auto(open, &hint, None).map_err(|e| e.to_string())?;
+    let mel = crate::clap::MusicClapMel::new();
+    let mels = windows
+        .iter()
+        .map(|window| {
+            let prepared = crate::clap::prepare_window(window, rate).map_err(|e| e.to_string())?;
+            Ok(mel.compute(&prepared)?.concat())
+        })
+        .collect::<Result<_, String>>()?;
+    Ok((mels, DspAnswer::of(&audio.mono_16k)))
+}
+
+fn hint(ext: Option<&str>) -> symphonia::core::formats::probe::Hint {
+    let mut hint = symphonia::core::formats::probe::Hint::new();
+    if let Some(ext) = ext.and_then(file_ext) {
+        hint.with_extension(&ext);
+    }
+    hint
+}
+
+/// A file extension safe to pass as `?ext=` (ASCII letters and digits, at most 8).
+pub fn file_ext(ext: &str) -> Option<String> {
+    let ext = ext.to_ascii_lowercase();
+    (!ext.is_empty() && ext.len() <= 8 && ext.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then_some(ext)
 }
 
 /// Little-endian bytes of `values`.

@@ -29,7 +29,7 @@ async fn setup(pool: &PgPool) -> stages::Claim {
         .await
         .unwrap();
     sqlx::query("INSERT INTO tracks (id,album_id,artist_name,title,codec,path,size,mtime,fingerprint) VALUES ($1,$2,'a','t','flac',$3,1,now(),'\\x00')").bind(track).bind(album).bind(track.to_string()).execute(pool).await.unwrap();
-    stages::claim(pool, Stage::Analysis, 1, true)
+    stages::claim(pool, Stage::Analysis, 1, false)
         .await
         .unwrap()
         .remove(0)
@@ -107,7 +107,7 @@ async fn analysis_failure_expiring_while_waiting_for_stage_lock_is_rejected(pool
 async fn analysis_stolen_token_is_rejected_and_current_token_can_report(pool: PgPool) {
     let old = setup(&pool).await;
     sqlx::query("UPDATE track_stages SET next_attempt_at=clock_timestamp()-interval '1 second' WHERE track_id=$1 AND stage='analysis'").bind(old.track_id).execute(&pool).await.unwrap();
-    let current = stages::claim(&pool, Stage::Analysis, 1, true)
+    let current = stages::claim(&pool, Stage::Analysis, 1, false)
         .await
         .unwrap()
         .remove(0);

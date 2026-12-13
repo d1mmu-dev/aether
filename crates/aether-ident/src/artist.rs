@@ -775,3 +775,84 @@ pub async fn run_batch_until(
         None => Ok(report),
     }
 }
+
+/// Artists the genres pass claims at a time.
+pub const GENRE_BATCH: i64 = 20;
+
+/// How the genres pass ended for one artist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenresResult {
+    /// MusicBrainz answered: its genres (perhaps none) are stored.
+    Answered,
+    /// MusicBrainz has no such artist: nothing to wait for (its enrichment says unresolvable).
+    Unknown,
+    /// MusicBrainz did not answer: asked again shortly.
+    Unanswered,
+}
+
+/// The genres pass (spec 7.3, the first layout's wait): MusicBrainz genres for the artists that
+/// owe them, ahead of the rest of their enrichment, so the vibe map waits for one or two
+/// MusicBrainz answers per artist instead of every source. The same requests as enrichment
+/// (the guard, the name search, `inc=genres`): their answers are cached for it.
+pub async fn run_genres_batch(
+    ctx: &IdentCtx,
+    cancel: &CancellationToken,
+) -> sqlx::Result<BatchReport> {
+    let claimed = identity::claim_genre_artists(&ctx.pool, GENRE_BATCH).await?;
+    let mut report = BatchReport {
+        claimed: claimed.len(),
+        ..BatchReport::default()
+    };
+    for a in claimed {
+        if cancel.is_cancelled() {
+            // The claim lapses on its own.
+            break;
+        }
+        match genres_one(ctx, &a).await? {
+            GenresResult::Answered | GenresResult::Unknown => report.done += 1,
+            GenresResult::Unanswered => report.failed += 1,
+        }
+    }
+    Ok(report)
+}
+
+/// Asks MusicBrainz for one claimed artist's genres and records the answer.
+pub async fn genres_one(ctx: &IdentCtx, a: &identity::GenreArtist) -> sqlx::Result<GenresResult> {
+    let net = &ctx.net;
+    let names = [a.name.clone()];
+    let trusted = matches!(a.mbid_source.as_deref(), Some("user" | "autotag"));
+    let mut mbid = a.mbid.map(Mbid);
+    if let (Some(id), false) = (mbid, trusted) {
+        match mbid_belongs(net, id, &names).await {
+            Outcome::Answered(true) => {}
+            // Another artist's id: enrichment drops it; here the name decides.
+            Outcome::Answered(false) => mbid = None,
+            _ => return unanswered(ctx, a).await,
+        }
+    }
+    let id = match mbid {
+        Some(id) => id,
+        None => match resolve_mbid(net, &a.name, &a.album_titles).await {
+            Outcome::Answered(id) => id,
+            Outcome::Absent(_) => {
+                identity::save_artist_genres(&ctx.pool, a.id, &[]).await?;
+                return Ok(GenresResult::Unknown);
+            }
+            _ => return unanswered(ctx, a).await,
+        },
+    };
+    match musicbrainz::artist(net, id, ArtistInc::Genres).await {
+        Outcome::Answered(held) => {
+            let genres = musicbrainz::top_genres(&held.genres, MAX_GENRES);
+            identity::save_artist_genres(&ctx.pool, a.id, &genres).await?;
+            Ok(GenresResult::Answered)
+        }
+        _ => unanswered(ctx, a).await,
+    }
+}
+
+async fn unanswered(ctx: &IdentCtx, a: &identity::GenreArtist) -> sqlx::Result<GenresResult> {
+    debug!(artist = %a.id, "MusicBrainz did not answer the artist's genres; asked again shortly");
+    identity::genres_unanswered(&ctx.pool, a.id).await?;
+    Ok(GenresResult::Unanswered)
+}

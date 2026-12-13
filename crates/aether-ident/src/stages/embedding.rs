@@ -37,6 +37,22 @@ use crate::IdentCtx;
 
 /// Claims taken per batch.
 pub const BATCH: i64 = 20;
+
+/// Tracks in flight while an ML server takes the work: the server decodes several at once on
+/// its CPU while its GPU infers, and more upload meanwhile (it decodes up to this many and
+/// admits two per decoder). Each in-flight track holds one snapshot and its bytes in memory.
+pub const REMOTE_IN_FLIGHT: usize = 8;
+
+/// Claims run at once in this batch: [`REMOTE_IN_FLIGHT`] while a listed ML server may be
+/// tried, else the local workers.
+fn batch_workers(ctx: &IdentCtx) -> usize {
+    let local = effective_workers(ctx);
+    if ctx.embedding_runtime.remote_ml.has_candidate() {
+        local.max(REMOTE_IN_FLIGHT)
+    } else {
+        local
+    }
+}
 /// `track_stages.source` of an embedding `done`.
 pub const SOURCE: &str = "clap";
 /// A fixed pipeline identity: bumped whenever the preprocessing/aggregation here changes
@@ -620,7 +636,7 @@ pub async fn run_batch_until(
     if claims.is_empty() {
         return Ok(BatchReport::default());
     }
-    let workers = effective_workers(ctx);
+    let workers = batch_workers(ctx);
     // The first global snapshot failure fires `stopper`: no further claim starts, the ones
     // not started go back to `pending`, and the phase stops (`BatchReport::halted`).
     let stopper = stop.child_token();
@@ -668,7 +684,11 @@ async fn run_claim_stopping(
     let permits = ctx
         .embedding_runtime
         .workers
-        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(effective_workers(ctx))))
+        .get_or_init(|| {
+            Arc::new(tokio::sync::Semaphore::new(
+                effective_workers(ctx).max(REMOTE_IN_FLIGHT),
+            ))
+        })
         .clone();
     let outcome = compute_then_finish(
         cancel,
@@ -676,7 +696,7 @@ async fn run_claim_stopping(
         move || run_embedding_blocking(&ctx_blocking, &root, &path),
         |outcome| async move {
             match outcome {
-                EmbedOutcome::Computed(embedding, provenance) => {
+                EmbedOutcome::Computed(embedding, provenance, dsp, remote) => {
                     match aether_ml::publish::publish_clap_embedding(
                         pool,
                         &embed_claim,
@@ -685,7 +705,29 @@ async fn run_claim_stopping(
                     )
                     .await
                     {
-                        Ok(()) => Ok(ClaimResult::Done),
+                        Ok(()) => {
+                            if let Err(e) = aether_db::ml::set_embedding_source(
+                                pool,
+                                embed_claim.track_id,
+                                embed_claim.file_generation,
+                                remote,
+                            )
+                            .await
+                            {
+                                tracing::debug!(error = %e, "embedding source not recorded");
+                            }
+                            // Hand the readings to the analysis stage: it then skips this file.
+                            if let Some(dsp) = dsp {
+                                super::analysis::publish_dsp(
+                                    pool,
+                                    embed_claim.track_id,
+                                    embed_claim.file_generation,
+                                    &dsp,
+                                )
+                                .await;
+                            }
+                            Ok(ClaimResult::Done)
+                        }
                         Err(aether_ml::publish::PublishError::Rejected) => Ok(ClaimResult::Stale),
                         Err(aether_ml::publish::PublishError::Storage(e)) => Err(e),
                     }
@@ -761,7 +803,14 @@ where
 /// What the blocking embedding attempt produced, translated out of `aether_ml`'s types so
 /// the async half above never has to touch ONNX/decode types directly.
 enum EmbedOutcome {
-    Computed(Box<aether_ml::clap::ClapEmbedding>, Provenance),
+    /// The vector, and the DSP readings of the same decode for the analysis stage.
+    Computed(
+        Box<aether_ml::clap::ClapEmbedding>,
+        Provenance,
+        Option<aether_ml::remote::DspAnswer>,
+        /// Computed by a remote ML server (the whole file, or every window).
+        bool,
+    ),
     Blocked(Vec<(Capability, CapabilityStatus)>),
     DecodeError(aether_ml::audio::AudioError),
     /// Snapshot creation or reopen, or CUDA inference failed; already classified for
@@ -870,10 +919,12 @@ fn open_store(
             "AETHER_SNAPSHOT_DIR is not configured",
         )
     })?;
-    Ok(aether_ml::input_snapshot::SnapshotStore::open(
-        dir,
-        embedding.snapshot_limits,
-    )?)
+    let store = aether_ml::input_snapshot::SnapshotStore::open(dir, embedding.snapshot_limits)?;
+    Ok(if embedding.snapshot_copy {
+        store.copying()
+    } else {
+        store
+    })
 }
 
 /// The pinned private snapshot directory; opened once on first success, never guessed.
@@ -994,8 +1045,10 @@ fn apply_audio_block(capabilities: &mut BTreeMap<Capability, CapabilityStatus>, 
 }
 
 /// Fail-fast startup check of the snapshot setup against the library root: the directory
-/// opens (absolute, no `..`, no symlink, private and owned), sits on the same mount as
-/// `root` (absolute, no `..`) and its filesystem supports reflinks (ext4/overlayfs do not).
+/// opens (absolute, no `..`, no symlink, private and owned) and `root` is absolute without
+/// `..`. When the directory sits on the library's mount and that filesystem supports reflinks,
+/// snapshots are reflinks; otherwise (a library on NFS, ext4, ...) `snapshot_copy` is set and
+/// they are copies.
 /// On failure `config.audio_blocked_reason` is set: no audio embedding work is claimed and
 /// the capability status says why, while CLAP text and `DISABLE_CLAP` are untouched; the
 /// server keeps running and the reason is returned for logging. Nothing to check when no
@@ -1007,32 +1060,49 @@ pub fn check_snapshot_setup(
     let Some(dir) = config.snapshot_dir.clone() else {
         return Ok(());
     };
-    let checked = open_store(config)
+    let reflink = open_store(config)
         .map_err(|e| std::io::Error::new(e.kind(), e.to_string()))
-        .and_then(|store| store.check_mount(root))
-        .and_then(
-            |()| match aether_ml::input_snapshot::reflink_supported_in(&dir) {
-                Ok(true) => Ok(()),
-                Ok(false) => Err(std::io::Error::new(
-                    std::io::ErrorKind::Unsupported,
-                    format!(
-                        "snapshot directory {} is on a filesystem without reflink (FICLONE) \
-                         support (use btrfs or XFS with reflink=1)",
-                        dir.display()
-                    ),
-                )),
-                Err(e) => Err(std::io::Error::new(
+        .and_then(|store| store.same_mount(root))
+        .and_then(|same| {
+            if !same {
+                return Ok(false);
+            }
+            aether_ml::input_snapshot::reflink_supported_in(&dir).map_err(|e| {
+                std::io::Error::new(
                     e.kind(),
                     format!("cannot probe reflink support in {}: {e}", dir.display()),
-                )),
-            },
-        );
-    if let Err(error) = &checked {
-        config.audio_blocked_reason = Some(format!(
-            "snapshot setup is invalid, audio embedding is blocked: {error}"
-        ));
+                )
+            })
+        });
+    // Copies are unnamed O_TMPFILEs too: a directory on NFS or SMB cannot hold them.
+    let reflink = reflink.and_then(|reflink| {
+        if reflink {
+            return Ok(true);
+        }
+        aether_ml::input_snapshot::tmpfile_supported_in(&dir).map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                format!(
+                    "snapshot directory {} cannot hold unnamed files (O_TMPFILE: {e}); \
+                     put it on a local disk, not NFS or SMB",
+                    dir.display()
+                ),
+            )
+        })?;
+        Ok(false)
+    });
+    match reflink {
+        Ok(reflink) => {
+            config.snapshot_copy = !reflink;
+            Ok(())
+        }
+        Err(error) => {
+            config.audio_blocked_reason = Some(format!(
+                "snapshot setup is invalid, audio embedding is blocked: {error}"
+            ));
+            Err(error)
+        }
     }
-    checked
 }
 
 /// Runs decode and inference only on a blocking thread; it cannot publish.
@@ -1061,6 +1131,30 @@ fn run_embedding_blocking(ctx: &IdentCtx, root: &Path, path: &Path) -> EmbedOutc
         }
         Err(error) => return latching_outcome(ctx, snapshot_failure(&error)),
     };
+    // A listed ML server decodes the whole file and answers the CLAP outputs and the DSP
+    // readings: this machine only reads it, once for both stages.
+    if let Some((outputs, dsp)) = upload_bytes(&ctx.embedding_runtime.remote_ml, &snapshot)
+        .and_then(|(file, _lease)| {
+            ctx.embedding_runtime
+                .remote_ml
+                .file_blocking(&file, path_extension(path).as_deref())
+        })
+    {
+        return match finish_audio_vector(&outputs) {
+            Ok(embedding) => EmbedOutcome::Computed(
+                Box::new(embedding),
+                runtime.provenance.clone(),
+                Some(dsp),
+                true,
+            ),
+            Err(error) => latching_outcome(
+                ctx,
+                compute_failure(&runtime.provider, ComputeError::Preprocess(error)),
+            ),
+        };
+    }
+    // Not taken remotely: decode and infer here, within the local workers.
+    let _local = local_slot(ctx);
     let reopen_error = std::cell::RefCell::new(None);
     let open = || -> Result<Box<dyn MediaSource>, aether_ml::audio::AudioError> {
         match snapshot.open() {
@@ -1081,14 +1175,31 @@ fn run_embedding_blocking(ctx: &IdentCtx, root: &Path, path: &Path) -> EmbedOutc
     if let Some(outcome) = reopen_error.into_inner() {
         return outcome;
     }
-    let (_, windows, rate) = match decoded {
+    let (audio, windows, rate) = match decoded {
         Ok(decoded) => decoded,
         Err(error) => return EmbedOutcome::DecodeError(error),
     };
     match compute_embedding(&runtime, &ctx.embedding_runtime.remote_ml, &windows, rate) {
-        Ok(embedding) => EmbedOutcome::Computed(Box::new(embedding), runtime.provenance.clone()),
+        Ok((embedding, remote)) => EmbedOutcome::Computed(
+            Box::new(embedding),
+            runtime.provenance.clone(),
+            Some(aether_ml::remote::DspAnswer::of(&audio.mono_16k)),
+            remote,
+        ),
         Err(error) => latching_outcome(ctx, compute_failure(&runtime.provider, error)),
     }
+}
+
+/// One of the local workers' slots, waited for on this blocking thread; `None` outside a
+/// runtime (tests calling the blocking path directly run unbounded, as before).
+fn local_slot(ctx: &IdentCtx) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    let slots = ctx
+        .embedding_runtime
+        .local
+        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(effective_workers(ctx))))
+        .clone();
+    let handle = tokio::runtime::Handle::try_current().ok()?;
+    handle.block_on(slots.acquire_owned()).ok()
 }
 
 /// Native-rate windows -> mel -> CLAP inference -> [`finish_audio_vector`]. The model runs on the
@@ -1098,7 +1209,7 @@ fn compute_embedding(
     remote: &crate::remote_ml::RemoteMl,
     windows: &[Vec<f32>],
     rate: u32,
-) -> Result<aether_ml::clap::ClapEmbedding, ComputeError> {
+) -> Result<(aether_ml::clap::ClapEmbedding, bool), ComputeError> {
     let preprocess = |e: &dyn std::fmt::Display| ComputeError::Preprocess(e.to_string());
     let mut mels = Vec::with_capacity(windows.len());
     for window in windows {
@@ -1107,11 +1218,13 @@ fn compute_embedding(
         mels.push(frames.concat());
     }
     let mut window_embeddings = Vec::with_capacity(mels.len());
+    let mut remote_only = true;
     for group in mels.chunks(aether_ml::clap::MAX_CLAP_WINDOWS) {
         if let Some(outputs) = remote.infer_blocking(&group.concat(), group.len()) {
             window_embeddings.extend(outputs);
             continue;
         }
+        remote_only = false;
         for mel in group {
             let outputs = runtime
                 .session
@@ -1120,7 +1233,9 @@ fn compute_embedding(
             window_embeddings.push(outputs[0]);
         }
     }
-    finish_audio_vector(&window_embeddings).map_err(ComputeError::Preprocess)
+    finish_audio_vector(&window_embeddings)
+        .map(|embedding| (embedding, remote_only))
+        .map_err(ComputeError::Preprocess)
 }
 
 /// The track vector from the per-window model outputs, exactly as the pipeline label says: L2 per window
@@ -1130,6 +1245,99 @@ fn finish_audio_vector(
     window_outputs: &[[f32; aether_ml::clap::CLAP_EMBEDDING_DIM]],
 ) -> Result<aether_ml::clap::ClapEmbedding, String> {
     postprocess_clap_model_outputs(window_outputs).map_err(|e| e.to_string())
+}
+
+/// Whether audio embedding can run now (capability available, no setup block or latch): the
+/// analysis stage then waits for it, since it hands over the DSP readings of the same decode.
+/// Reads the cached status only; before the first embedding batch it answers `false`.
+pub(crate) fn audio_runs(ctx: &IdentCtx) -> bool {
+    let available = cached_status(ctx).is_some_and(|report| {
+        matches!(
+            report.capabilities.get(&Capability::ClapAudioEmbedding),
+            Some(CapabilityStatus::Available)
+        )
+    });
+    available
+        && fresh_block(
+            &ctx.embedding_runtime,
+            &ctx.config.embedding,
+            &ctx.library.root.get(),
+        )
+        .is_none()
+}
+
+/// The whole snapshot for an ML server's file routes, with its share of [`UPLOADS`] (keep it
+/// until the answer is in), or `None` (no server to try, too large, unreadable): the caller
+/// then analyses the file here.
+pub(crate) fn upload_bytes(
+    remote: &crate::remote_ml::RemoteMl,
+    snapshot: &aether_ml::input_snapshot::InputSnapshot,
+) -> Option<(Vec<u8>, Lease)> {
+    use std::io::Read;
+    if !remote.has_candidate() {
+        return None;
+    }
+    let mut file = snapshot.open().ok()?;
+    let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+    if len > aether_ml::remote::MAX_FILE_BYTES {
+        return None;
+    }
+    let lease = UPLOADS.take(len);
+    let mut bytes = Vec::with_capacity(len);
+    file.read_to_end(&mut bytes).ok()?;
+    Some((bytes, lease))
+}
+
+/// Bytes of whole files held in memory for ML-server uploads at once (an upload holds about
+/// twice its file while sending). Many small files still go [`REMOTE_IN_FLIGHT`] at a time;
+/// large ones wait, so a run of hi-res files cannot push the hub past its memory limit.
+const REMOTE_BYTES_IN_FLIGHT: usize = 512 << 20;
+
+static UPLOADS: ByteBudget = ByteBudget::new(REMOTE_BYTES_IN_FLIGHT);
+
+/// A blocking budget of bytes: [`ByteBudget::take`] waits until its share fits.
+pub(crate) struct ByteBudget {
+    used: std::sync::Mutex<usize>,
+    freed: std::sync::Condvar,
+    cap: usize,
+}
+
+/// A share of a [`ByteBudget`], given back on drop.
+pub(crate) struct Lease {
+    budget: &'static ByteBudget,
+    bytes: usize,
+}
+
+impl ByteBudget {
+    const fn new(cap: usize) -> Self {
+        Self {
+            used: std::sync::Mutex::new(0),
+            freed: std::sync::Condvar::new(),
+            cap,
+        }
+    }
+
+    /// Waits until `bytes` fit (a file larger than the whole budget waits to be alone).
+    fn take(&'static self, bytes: usize) -> Lease {
+        let bytes = bytes.min(self.cap);
+        let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+        while *used + bytes > self.cap {
+            used = self.freed.wait(used).unwrap_or_else(|e| e.into_inner());
+        }
+        *used += bytes;
+        Lease {
+            budget: self,
+            bytes,
+        }
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let mut used = self.budget.used.lock().unwrap_or_else(|e| e.into_inner());
+        *used -= self.bytes;
+        self.budget.freed.notify_all();
+    }
 }
 
 pub(crate) fn path_extension(path: &Path) -> Option<String> {
@@ -1151,6 +1359,25 @@ pub(crate) fn closed(accepted: bool) -> sqlx::Result<ClaimResult> {
     } else {
         ClaimResult::Stale
     })
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::ByteBudget;
+
+    /// A share that does not fit waits until an earlier one is given back.
+    #[test]
+    fn a_share_waits_until_it_fits() {
+        static BUDGET: ByteBudget = ByteBudget::new(10);
+        let first = BUDGET.take(6);
+        let waiter = std::thread::spawn(|| drop(BUDGET.take(6)));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!waiter.is_finished());
+        drop(first);
+        waiter.join().unwrap();
+        // Larger than the budget: taken alone.
+        drop(BUDGET.take(50));
+    }
 }
 
 #[cfg(test)]
@@ -1672,7 +1899,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn startup_check_refuses_a_filesystem_without_reflink() {
+    fn a_filesystem_without_reflink_copies_snapshots() {
         use std::os::unix::fs::PermissionsExt;
         let shm = std::path::Path::new("/dev/shm");
         if !shm.is_dir() {
@@ -1685,15 +1912,16 @@ mod tests {
             snapshot_dir: Some(dir.path().to_path_buf()),
             ..Default::default()
         };
-        let error = super::check_snapshot_setup(&mut cfg, dir.path()).unwrap_err();
-        assert!(error.to_string().contains("reflink"), "{error}");
-        assert!(
-            cfg.audio_blocked_reason
-                .as_deref()
-                .unwrap()
-                .contains("reflink")
-        );
-        assert!(!cfg.disabled);
+        super::check_snapshot_setup(&mut cfg, dir.path()).unwrap();
+        assert!(cfg.snapshot_copy);
+        assert!(cfg.audio_blocked_reason.is_none());
+        // A library on another mount (NFS in production): copies as well.
+        let mut other = crate::EmbeddingConfig {
+            snapshot_dir: Some(dir.path().to_path_buf()),
+            ..Default::default()
+        };
+        super::check_snapshot_setup(&mut other, std::path::Path::new("/")).unwrap();
+        assert!(other.snapshot_copy);
     }
 
     #[cfg(target_os = "linux")]
@@ -1856,6 +2084,22 @@ mod tests {
         assert!(
             matches!(report.status(aether_ml::Capability::ClapAudioEmbedding), aether_ml::CapabilityStatus::Disabled { reason } if reason.contains("DISABLE_CLAP"))
         );
+    }
+
+    /// A small hub keeps one local worker but sends several tracks at once to a listed ML
+    /// server; once the server is down, only the local workers run.
+    #[tokio::test]
+    async fn a_listed_ml_server_gets_several_tracks_at_once() {
+        let ctx = ctx_with(crate::EmbeddingConfig {
+            workers: 1,
+            ..Default::default()
+        });
+        assert_eq!(super::batch_workers(&ctx), 1);
+        let remote = &ctx.embedding_runtime.remote_ml;
+        remote.set_urls(vec!["http://127.0.0.1:9".into()]);
+        assert_eq!(super::batch_workers(&ctx), super::REMOTE_IN_FLIGHT);
+        let _ = remote.infer(&[0.0], 1).await; // nothing listens: marked down
+        assert_eq!(super::batch_workers(&ctx), 1);
     }
 
     fn ctx_with(embedding: crate::EmbeddingConfig) -> crate::IdentCtx {

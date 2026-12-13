@@ -946,7 +946,11 @@ async fn switch_returns_working_pair(pool: PgPool) {
         .authorization_bearer(token)
         .await
         .json();
-    assert_eq!(playlists, json!([]), "main's private playlist is not kids'");
+    // Only kids' own favourites: main's private playlist is not kids'.
+    let playlists = playlists.as_array().unwrap();
+    assert_eq!(playlists.len(), 1, "main's private playlist is not kids'");
+    assert_eq!(playlists[0]["isFavorites"], true);
+    assert_eq!(playlists[0]["profileId"], json!(f.kids.id));
     server
         .post("/api/playlists")
         .authorization_bearer(token)
@@ -960,8 +964,9 @@ async fn switch_returns_working_pair(pool: PgPool) {
         .authorization_bearer(&main_token)
         .await
         .json();
-    assert_eq!(mains.as_array().unwrap().len(), 1, "{mains}");
-    assert_eq!(mains[0]["name"], "Main only");
+    // Main's favourites, then its own playlist.
+    assert_eq!(mains.as_array().unwrap().len(), 2, "{mains}");
+    assert_eq!(mains[1]["name"], "Main only");
     // ...and is no admin, though the account is (the first account on the server).
     assert_eq!(f.user.role, aether_db::users::ROLE_ADMIN);
     server

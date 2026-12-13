@@ -69,6 +69,8 @@ pub struct Ctx {
     pub me: SharedMe,
     /// Interface language and theme (device-level in this slice).
     pub prefs: crate::prefs::Prefs,
+    /// The heart buttons' favourites playlist.
+    pub favorites: crate::favorites::Shared,
 }
 
 /// The signed-in account as `/api/auth/me` answered it, shared by every admin check of the page.

@@ -257,3 +257,93 @@ async fn the_hub_refuses_oversized_answers() {
         status.error
     );
 }
+
+/// A 16-bit mono WAV of `seconds` of a 440 Hz tone at 48 kHz.
+fn wav(seconds: u32) -> Vec<u8> {
+    let rate = 48_000u32;
+    let samples: Vec<i16> = (0..rate * seconds)
+        .map(|n| ((n as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 8000.0) as i16)
+        .collect();
+    let data = (samples.len() * 2) as u32;
+    let mut out = Vec::new();
+    for part in [
+        &b"RIFF"[..],
+        &(36 + data).to_le_bytes(),
+        b"WAVEfmt ",
+        &16u32.to_le_bytes(),
+    ] {
+        out.extend_from_slice(part);
+    }
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data.to_le_bytes());
+    for s in samples {
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_upload_gives_clap_and_dsp_and_a_bad_file_leaves_the_server_in_use() {
+    let url = serve(our_sha()).await;
+    let ml = Arc::new(RemoteMl::default());
+    ml.set_urls(vec![url]);
+    let (file, hub) = (wav(12), ml.clone());
+    let (answer, junk) = tokio::task::spawn_blocking(move || {
+        (
+            hub.file_blocking(&file, Some("wav")),
+            hub.file_blocking(b"not audio at all", Some("flac")),
+        )
+    })
+    .await
+    .unwrap();
+    // The server prepared the same windows the hub would: one model output each.
+    let (local, local_dsp) = remote::decode_file(wav(12).into(), Some("wav")).unwrap();
+    let (clap, dsp) = answer.unwrap();
+    assert_eq!(clap.len(), local.len());
+    assert_eq!(clap[0][0], local[0][0]);
+    assert_eq!(dsp, local_dsp);
+    assert!(dsp.loudness.is_some());
+    assert!(junk.is_none());
+    let s = ml.statuses();
+    // A file it cannot decode does not mark the server down.
+    assert_eq!((s[0].health, s[0].tracks), (Health::Ok, 1));
+}
+
+/// Whole files decode beside the model slots: one model slot with four decoders admits eight
+/// uploads (two per decoder) and answers each; the rest are refused at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn decoders_widen_the_file_queue_beyond_the_model_slots() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let app = router(MlServer::new(Arc::new(Slow), info(our_sha()), 1).with_decoders(4));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::new();
+    let body = wav(3);
+    let calls = (0..12).map(|_| {
+        client
+            .post(format!("{url}/{}?ext=wav", remote::FILE))
+            .body(body.clone())
+            .send()
+    });
+    let statuses: Vec<u16> = futures::future::join_all(calls)
+        .await
+        .into_iter()
+        .map(|r| r.unwrap().status().as_u16())
+        .collect();
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 200).count(),
+        8,
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses.iter().filter(|&&s| s == 503).count(),
+        4,
+        "{statuses:?}"
+    );
+}

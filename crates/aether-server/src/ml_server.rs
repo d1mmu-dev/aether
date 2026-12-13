@@ -1,7 +1,7 @@
-//! `aether ml`: the remote machine-learning server (M12, D-395), Immich-style. It runs only the CLAP
+//! `aether ml`: the remote machine-learning server (M12, D-395), Immich-style. It runs the CLAP
 //! audio model, usually on a GPU machine, for hubs that list its URL in Settings. No database, no
-//! library: it receives mel windows the hub computed and answers model outputs
-//! ([`aether_ml::remote`]). With `AETHER_ML_API_KEY` set, only callers sending that key are served;
+//! library: it receives mel windows the hub computed, or whole files it decodes itself (CLAP and
+//! the DSP readings), and answers ([`aether_ml::remote`]). With `AETHER_ML_API_KEY` set, only callers sending that key are served;
 //! either way, bind it to a trusted network.
 
 use std::net::SocketAddr;
@@ -44,6 +44,9 @@ pub struct MlServer {
     info: Arc<Info>,
     /// Requests inferring at once (the session pool's size).
     permits: Arc<Semaphore>,
+    /// Whole files decoding at once (CPU: decode + loudness/key/tempo), apart from the
+    /// inference slots so the model never waits for a decode.
+    decoders: Arc<Semaphore>,
     /// Requests admitted at all, inferring or waiting: past it the server answers 503 at once,
     /// before reading a body, so a flood cannot queue unbounded memory (audit B-3).
     admitted: Arc<Semaphore>,
@@ -57,9 +60,20 @@ impl MlServer {
             model,
             info: Arc::new(info),
             permits: Arc::new(Semaphore::new(concurrent.max(1))),
+            decoders: Arc::new(Semaphore::new(concurrent.max(1))),
             admitted: Arc::new(Semaphore::new(concurrent.max(1) * QUEUE_PER_WORKER)),
             api_key: None,
         }
+    }
+
+    /// Decodes up to `decoders` files at once (at least one per inference slot). Admits two
+    /// requests per decoder when that is more than the inference queue.
+    pub fn with_decoders(mut self, decoders: usize) -> Self {
+        let decoders = decoders.max(self.permits.available_permits());
+        self.decoders = Arc::new(Semaphore::new(decoders));
+        let admitted = (self.permits.available_permits() * QUEUE_PER_WORKER).max(decoders * 2);
+        self.admitted = Arc::new(Semaphore::new(admitted));
+        self
     }
 
     /// Serves only requests carrying `key` (checked with [`remote::check_api_key`] by the caller).
@@ -102,6 +116,10 @@ pub fn router(server: MlServer) -> Router {
         .route(
             &format!("/{}", remote::CLAP_AUDIO),
             post(clap_audio).layer(DefaultBodyLimit::max(remote::MAX_BODY_BYTES)),
+        )
+        .route(
+            &format!("/{}", remote::FILE),
+            post(file).layer(DefaultBodyLimit::max(remote::MAX_FILE_BYTES)),
         )
         // Runs before any handler extracts the body: a caller without the key or past the
         // admission limit never gets its body read.
@@ -162,6 +180,94 @@ async fn clap_audio(State(server): State<MlServer>, body: Bytes) -> Response {
     }
 }
 
+/// Why a whole file got no answer.
+enum FileError {
+    /// The file does not decode: 422, the hub analyses it itself.
+    Undecodable(String),
+    /// The model failed: 500.
+    Failed(String),
+}
+
+/// `?ext=` of a whole-file request.
+fn ext_of(uri: &axum::http::Uri) -> Option<String> {
+    uri.query()?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("ext="))
+        .and_then(remote::file_ext)
+}
+
+async fn file(State(server): State<MlServer>, uri: axum::http::Uri, body: Bytes) -> Response {
+    let (model, ext, file) = (
+        server.model.clone(),
+        ext_of(&uri),
+        Arc::<[u8]>::from(&body[..]),
+    );
+    // Decode on a CPU slot, then infer on a model slot: many files decode while the model runs.
+    // What our decoder cannot read (HE-AAC, odd containers) ffmpeg decodes to a WAV first.
+    let decode = move || {
+        let (windows, dsp) = remote::decode_file(file.clone(), ext.as_deref())
+            .or_else(|ours| {
+                let wav = crate::ml_ffmpeg::to_wav(&file)
+                    .map_err(|ffmpeg| format!("{ours}; ffmpeg: {ffmpeg}"))?;
+                tracing::debug!(error = %ours, "decoded with ffmpeg");
+                remote::decode_file(wav.into(), Some("wav"))
+            })
+            .map_err(FileError::Undecodable)?;
+        if windows.is_empty() {
+            return Err(FileError::Undecodable("no audio".into()));
+        }
+        Ok((windows, dsp))
+    };
+    let (windows, dsp) = match blocking_in(&server.decoders, decode).await {
+        Ok(decoded) => decoded,
+        Err(refused) => return *refused,
+    };
+    let infer = move || {
+        windows
+            .iter()
+            .map(|window| model.infer_window(window).map(|out| out.to_vec()))
+            .collect::<Result<_, _>>()
+            .map_err(FileError::Failed)
+    };
+    match blocking_in(&server.permits, infer).await {
+        Ok(clap) => axum::Json(remote::FileAnswer { clap, dsp }).into_response(),
+        Err(refused) => *refused,
+    }
+}
+
+/// Runs `work` on a blocking thread holding one of `slots`; the error is the answer to send.
+async fn blocking_in<T: Send + 'static>(
+    slots: &Arc<Semaphore>,
+    work: impl FnOnce() -> Result<T, FileError> + Send + 'static,
+) -> Result<T, Box<Response>> {
+    let permit = match tokio::time::timeout(SLOT_WAIT, slots.clone().acquire_owned()).await {
+        Ok(Ok(permit)) => permit,
+        _ => {
+            return Err(Box::new(
+                (StatusCode::SERVICE_UNAVAILABLE, "busy").into_response(),
+            ));
+        }
+    };
+    match tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    {
+        Ok(Ok(out)) => Ok(out),
+        Ok(Err(FileError::Undecodable(e))) => Err(Box::new(
+            (StatusCode::UNPROCESSABLE_ENTITY, e).into_response(),
+        )),
+        Ok(Err(FileError::Failed(e))) => {
+            tracing::warn!(error = %e, "analysis of a whole file failed");
+            Err(Box::new(
+                (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+            ))
+        }
+        Err(_) => Err(Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response())),
+    }
+}
+
 /// Loads the pinned CLAP audio model as the configuration says and serves until `shutdown`.
 pub async fn run(
     config: &aether_core::config::Config,
@@ -180,6 +286,8 @@ pub async fn run(
         aether_core::config::OnnxProvider::Cuda => ExecutionProvider::Cuda,
     };
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // Files decoding at once: a quarter of the cores, at most the hub's tracks in flight.
+    let decoders = (cores / 4).clamp(1, aether_ident::stages::embedding::REMOTE_IN_FLIGHT);
     let shape = aether_ident::EmbeddingParallelism::resolve(
         provider,
         cores,
@@ -264,10 +372,15 @@ pub async fn run(
         %addr,
         provider = provider_name,
         concurrent,
+        decoders,
         api_key = api_key.is_some(),
         "aether ML server listening"
     );
-    let app = router(MlServer::new(Arc::new(session), info, concurrent).with_api_key(api_key));
+    let app = router(
+        MlServer::new(Arc::new(session), info, concurrent)
+            .with_decoders(decoders)
+            .with_api_key(api_key),
+    );
     crate::serve::serve(listener, app, shutdown).await?;
     Ok(())
 }

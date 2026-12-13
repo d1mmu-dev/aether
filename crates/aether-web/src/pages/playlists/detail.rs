@@ -47,7 +47,12 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
     let message: Value<Option<UiError>> = Value::new(None);
     let prefs = ctx.prefs.clone();
     let tracks: Vec<Track> = detail.items.iter().map(|i| i.track.clone()).collect();
-    let playlist_name = detail.summary.playlist.name.clone();
+    let favorites = detail.summary.playlist.is_favorites;
+    let playlist_name = crate::favorites::playlist_name(
+        favorites,
+        &detail.summary.playlist.name,
+        vertigo::transaction(|c| ctx.prefs.locale.get(c)),
+    );
     let is_public = detail.summary.playlist.is_public;
     let is_owner = detail.summary.is_owner;
     let is_hidden = detail.summary.is_hidden;
@@ -373,7 +378,8 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
         }
     };
 
-    let title_view = if !is_owner {
+    // The favourites keep their name.
+    let title_view = if !is_owner || favorites {
         let title = playlist_name.clone();
         dom! { <h1 class="text-2xl md:text-4xl font-bold break-words mb-2">{title}</h1> }
     } else {
@@ -513,7 +519,7 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
                         class="h-11 w-11 rounded-lg flex items-center justify-center text-[var(--text-muted)] hover:bg-white/10">
                         {icon(if is_hidden { "eye" } else { "eye-off" }, "w-5 h-5")}
                     </button>
-                    {if is_owner { dom! { <div class="flex gap-4">
+                    {if is_owner && !favorites { dom! { <div class="flex gap-4">
                     <button disabled={flag(busy.to_computed())} name="toggle-public" class={visibility_class} title={visibility_title.clone()} aria-label={visibility_title} on_click={toggle_public}>
                         {visibility_icon}
                     </button>

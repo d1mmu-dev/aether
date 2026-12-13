@@ -417,7 +417,7 @@ async fn stale_file_generation_rejects_publication_and_claim_is_not_done() {
         analysis_config(None),
     );
 
-    let claim: Claim = stages::claim(&pool, Stage::Analysis, 1, true)
+    let claim: Claim = stages::claim(&pool, Stage::Analysis, 1, false)
         .await
         .unwrap()
         .remove(0);

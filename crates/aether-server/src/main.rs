@@ -43,9 +43,6 @@ async fn hub() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::new(format!("{level},tower_http=info")))
         .init();
-    if ml_mode {
-        return aether_server::ml_server::run(&config, shutdown_signal()).await;
-    }
     // ffmpeg runs confined to its own files (security review TM-002).
     match std::env::current_exe() {
         Ok(exe) => {
@@ -57,6 +54,9 @@ async fn hub() -> anyhow::Result<()> {
             }
         }
         Err(error) => warn!(%error, "ffmpeg sandbox off: cannot find the aether binary"),
+    }
+    if ml_mode {
+        return aether_server::ml_server::run(&config, shutdown_signal()).await;
     }
 
     // Before anything starts: a bad expression must fail startup, not the first fire.
@@ -236,7 +236,8 @@ async fn hub() -> anyhow::Result<()> {
     // Every embedding and analysis worker holds one input snapshot while it decodes.
     let max_workers = parallelism
         .workers
-        .max(cpu_fallback.map_or(0, |p| p.workers));
+        .max(cpu_fallback.map_or(0, |p| p.workers))
+        .max(aether_ident::stages::embedding::REMOTE_IN_FLIGHT);
     let snapshot_concurrent = aether_ident::snapshot_concurrency(
         config.snapshot_max_concurrent,
         max_workers,
@@ -304,7 +305,11 @@ async fn hub() -> anyhow::Result<()> {
                     "invalid snapshot setup; audio embedding blocked (CLAP text unaffected)"
                 );
             } else {
-                info!(snapshot_dir = %dir.display(), "snapshot directory validated");
+                info!(
+                    snapshot_dir = %dir.display(),
+                    copy = embedding.snapshot_copy,
+                    "snapshot directory validated"
+                );
             }
         }
         None => {

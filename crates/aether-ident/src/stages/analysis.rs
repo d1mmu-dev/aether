@@ -18,7 +18,6 @@ use aether_db::stages::{Claim, Stage};
 use aether_ml::analysis_publish::{self, AnalysisGroupInputs, AnalysisPublishReport};
 use aether_ml::attempt::AnalysisAvailability;
 use aether_ml::audio::{self, DecodedAudio};
-use aether_ml::dsp;
 use aether_ml::musicnn::{self, MusicnnCompute, MusicnnComputeError};
 use aether_ml::onnx::{MusiCnnHead, OnnxModel};
 use aether_ml::{
@@ -72,7 +71,13 @@ pub async fn run_batch_until(
     let mut report =
         run_claims(
             ctx,
-            db_stages::claim(&ctx.pool, Stage::Analysis, BATCH, true).await?,
+            db_stages::claim(
+                &ctx.pool,
+                Stage::Analysis,
+                BATCH,
+                super::embedding::audio_runs(ctx),
+            )
+            .await?,
             workers,
             cancel,
             &stopper,
@@ -189,6 +194,21 @@ fn compute_and_publish(
     root: &Path,
     path: &Path,
 ) -> Result<AnalysisPublishReport, StageFailure> {
+    // The embedding stage decoded this file version already and handed its DSP readings over
+    // (`publish_dsp`): nothing to read. MusiCNN still needs the audio here.
+    if !availability.musicnn
+        && tokio::runtime::Handle::current()
+            .block_on(aether_db::analysis::dsp_present(
+                &ctx.pool,
+                claim.track_id,
+                claim.file_generation,
+                PIPELINE_VERSION,
+            ))
+            .unwrap_or(false)
+    {
+        return Ok(AnalysisPublishReport::default());
+    }
+
     // ---- stable input ----------------------------------------------------
     let store = match super::embedding::snapshot_store(ctx) {
         Ok(s) => s,
@@ -211,44 +231,55 @@ fn compute_and_publish(
             ))
         })?))
     };
-    let audio = decode_and_resample_media_source(open()?, &hint_for(path))
-        .map_err(audio_error_to_stage_failure)?;
+    // DSP only (MusiCNN runs here): a listed ML server decodes the whole file and answers the
+    // readings, so this machine only reads it.
+    let remote = if availability.dsp && !availability.musicnn {
+        let ml = &ctx.embedding_runtime.remote_ml;
+        super::embedding::upload_bytes(ml, &src)
+            .and_then(|(file, _lease)| {
+                ml.file_blocking(&file, super::embedding::path_extension(path).as_deref())
+            })
+            .map(|(_, dsp)| dsp)
+    } else {
+        None
+    };
+    let audio = match remote {
+        Some(_) => None,
+        None => Some(
+            decode_and_resample_media_source(open()?, &hint_for(path))
+                .map_err(audio_error_to_stage_failure)?,
+        ),
+    };
 
     // ---- capabilities ----------------------------------------------------
     let mut inputs = AnalysisGroupInputs::default();
 
     // DSP: always available; a failing group is simply omitted (not a failure).
-    // The analysis results are owned here for the duration of `compute_and_publish`
-    // so the `AnalysisGroupInputs` borrows remain valid for the `block_on` below.
-    let mut loudness: Option<dsp::LoudnessAnalysis> = None;
-    let mut key: Option<dsp::KeyAnalysis> = None;
-    let mut tempo: Option<dsp::TempoAnalysis> = None;
-    if availability.dsp {
-        if let Ok(l) = dsp::analyze_loudness(&audio.mono_16k, 16_000) {
-            loudness = Some(l);
+    // The readings are owned here for the duration of `compute_and_publish` so the
+    // `AnalysisGroupInputs` borrows remain valid for the `block_on` below.
+    let dsp = match (remote, &audio) {
+        (Some(answer), _) => answer,
+        (None, Some(audio)) if availability.dsp => {
+            aether_ml::remote::DspAnswer::of(&audio.mono_16k)
         }
-        if let Ok(k) = dsp::analyze_key(&audio.mono_16k, 16_000) {
-            key = Some(k);
-        }
-        if let Ok(t) = dsp::analyze_tempo(&audio.mono_16k, 16_000) {
-            tempo = Some(t);
-        }
-        if let Some(ref l) = loudness {
-            inputs.loudness = Some((PIPELINE_VERSION, l));
-        }
-        if let Some(ref k) = key {
-            inputs.key = Some((PIPELINE_VERSION, k));
-        }
-        if let Some(ref t) = tempo {
-            inputs.tempo = Some((PIPELINE_VERSION, t));
-        }
+        _ => aether_ml::remote::DspAnswer::default(),
+    };
+    if let Some(ref l) = dsp.loudness {
+        inputs.loudness = Some((PIPELINE_VERSION, l));
+    }
+    if let Some(ref k) = dsp.key {
+        inputs.key = Some((PIPELINE_VERSION, k));
+    }
+    if let Some(ref t) = dsp.tempo {
+        inputs.tempo = Some((PIPELINE_VERSION, t));
     }
 
     // MusiCNN: only when the verified model directory is configured. The runtime is
     // initialized once per process and cached on `ctx.analysis_runtime` (mirroring
     // `stages::embedding::runtime_now`), never reloaded per track.
     let mut musicnn_agg: Option<musicnn::MusicnnAggregate> = None;
-    if availability.musicnn {
+    // With MusiCNN the audio is always decoded here (the ML server path is DSP only).
+    if let (true, Some(audio)) = (availability.musicnn, &audio) {
         let runtime = match runtime_now(ctx) {
             Ok(r) => r,
             Err(_) => {
@@ -291,6 +322,24 @@ fn compute_and_publish(
             "analysis group write rejected: stale or deleted file generation",
         )))
     }
+}
+
+/// Stores DSP readings another stage computed from the same file version (fenced by
+/// `file_generation`). A failure only means the analysis stage computes them itself.
+pub(crate) async fn publish_dsp(
+    pool: &sqlx::PgPool,
+    track: uuid::Uuid,
+    file_generation: i64,
+    dsp: &aether_ml::remote::DspAnswer,
+) {
+    let inputs = AnalysisGroupInputs {
+        loudness: dsp.loudness.as_ref().map(|l| (PIPELINE_VERSION, l)),
+        key: dsp.key.as_ref().map(|k| (PIPELINE_VERSION, k)),
+        tempo: dsp.tempo.as_ref().map(|t| (PIPELINE_VERSION, t)),
+        musicnn: None,
+    };
+    aether_ml::analysis_publish::publish_track_analysis(pool, track, file_generation, &inputs)
+        .await;
 }
 
 /// Decode an already-open MediaSource into a mono 16 kHz tail, mirroring the

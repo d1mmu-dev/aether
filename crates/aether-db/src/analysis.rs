@@ -207,6 +207,26 @@ pub async fn store_loudness(
     Ok(true)
 }
 
+/// Whether all three DSP readings of `pipeline_version` are stored for this file version.
+pub async fn dsp_present(
+    pool: &PgPool,
+    track_id: Uuid,
+    file_generation: i64,
+    pipeline_version: &str,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM track_analysis
+             WHERE track_id = $1 AND file_generation = $2
+               AND dsp_loudness_pipeline_version = $3 AND dsp_key_pipeline_version = $3
+               AND dsp_tempo_pipeline_version = $3)",
+    )
+    .bind(track_id)
+    .bind(file_generation)
+    .bind(pipeline_version)
+    .fetch_one(pool)
+    .await
+}
+
 /// Store (or replace) this track's DSP key result for `file_generation`.
 pub async fn store_key(
     pool: &PgPool,

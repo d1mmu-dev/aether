@@ -335,7 +335,9 @@ async fn playlist_is_owner_is_per_profile(pool: PgPool) {
 
     let mine = get(&server, &f.kids_token, "/api/playlists").await;
     let mine = mine.as_array().unwrap();
-    assert_eq!(mine.len(), 2);
+    // The two new ones after the profile's own favourites.
+    assert_eq!(mine.len(), 3);
+    assert_eq!(mine[0]["isFavorites"], true);
     for p in mine {
         assert_eq!(p["isOwner"], true, "{p}");
         assert_eq!(p["profileId"], json!(f.kids.id));
@@ -352,10 +354,12 @@ async fn playlist_is_owner_is_per_profile(pool: PgPool) {
 
     // Main sees kids' public playlist like anyone else's, not the private one.
     let theirs = get(&server, &f.main_token, "/api/playlists").await;
-    assert_eq!(theirs.as_array().unwrap().len(), 1);
-    assert_eq!(theirs[0]["id"], public["id"]);
-    assert_eq!(theirs[0]["isOwner"], false);
-    assert_eq!(theirs[0]["profileName"], "Kids");
+    // After main's own favourites (kids' favourites are private).
+    assert_eq!(theirs.as_array().unwrap().len(), 2);
+    assert_eq!(theirs[0]["isFavorites"], true);
+    assert_eq!(theirs[1]["id"], public["id"]);
+    assert_eq!(theirs[1]["isOwner"], false);
+    assert_eq!(theirs[1]["profileName"], "Kids");
     server
         .get(&format!(
             "/api/playlists/{}",
@@ -382,7 +386,7 @@ async fn playlist_is_owner_is_per_profile(pool: PgPool) {
     )
     .await;
     let theirs = get(&server, &f.main_token, "/api/playlists").await;
-    assert_eq!(theirs[0]["isHidden"], true);
+    assert_eq!(theirs[1]["isHidden"], true);
     let mine = get(&server, &f.kids_token, "/api/playlists").await;
     assert!(
         mine.as_array()

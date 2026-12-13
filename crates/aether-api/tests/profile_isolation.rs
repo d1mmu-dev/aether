@@ -592,10 +592,12 @@ async fn isolation_playlists(pool: PgPool) {
         tamper_playlists
     );
     // Both writers' playlists are intact.
-    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM playlists ORDER BY name")
-        .fetch_all(&w.pool)
-        .await
-        .unwrap();
+    // Each profile's favourites aside (created by its first list).
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM playlists WHERE NOT is_favorites ORDER BY name")
+            .fetch_all(&w.pool)
+            .await
+            .unwrap();
     assert_eq!(names, ["Private 0", "Private 1", "Public 0", "Public 1"]);
 }
 

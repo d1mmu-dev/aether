@@ -517,3 +517,30 @@ async fn upgrade_from_previous_migration_set_preserves_existing_rows_then_adds_t
         .unwrap();
     assert!(analysis::analysis(&pool, t).await.unwrap().is_none());
 }
+
+/// The embedding stage hands DSP readings to the analysis stage: present only when all three
+/// are stored for this file version and pipeline.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn dsp_present_needs_all_three_readings_of_this_version(pool: PgPool) {
+    let t = track(&pool).await;
+    let gener = generation(&pool, t).await;
+    let present = |v| analysis::dsp_present(&pool, t, gener, v);
+    assert!(!present("v").await.unwrap());
+    analysis::store_loudness(&pool, t, gener, "v", &loudness())
+        .await
+        .unwrap();
+    analysis::store_key(&pool, t, gener, "v", &key())
+        .await
+        .unwrap();
+    assert!(!present("v").await.unwrap());
+    analysis::store_tempo(&pool, t, gener, "v", &tempo())
+        .await
+        .unwrap();
+    assert!(present("v").await.unwrap());
+    assert!(!present("other").await.unwrap());
+    assert!(
+        !analysis::dsp_present(&pool, t, gener + 1, "v")
+            .await
+            .unwrap()
+    );
+}

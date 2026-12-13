@@ -80,14 +80,14 @@ pub const KRUMHANSL_MINOR_PROFILE: [f64; 12] = [
 ];
 
 /// Mode of a detected key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum KeyMode {
     Major,
     Minor,
 }
 
 /// Result of chroma + Krumhansl–Schmuckler key detection.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KeyAnalysis {
     /// Tonic pitch class, 0=C, 1=C#, 2=D, ..., 11=B.
     pub tonic: u8,

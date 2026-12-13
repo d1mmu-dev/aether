@@ -1809,3 +1809,104 @@ async fn an_image_that_cannot_be_placed_is_not_recorded(pool: PgPool) {
         .collect();
     assert_eq!(files.len(), 1, "{files:?}");
 }
+
+// ---- the genres pass ----
+
+/// `(genres_owed, artists_owed)` of the vibe inputs.
+async fn genres_owed(pool: &PgPool) -> (i64, i64) {
+    let i = aether_db::enrichment::vibe_inputs(pool, false)
+        .await
+        .unwrap();
+    (i.genres_owed, i.artists_owed)
+}
+
+/// The genres pass answers the map's wait with one MusicBrainz request (a trusted MBID), while
+/// the artist's own enrichment is still owed; a later full enrichment keeps them answered.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn the_genres_pass_answers_the_map_before_the_enrichment(pool: PgPool) {
+    let a = seed(&pool, "Perturbator", "Dangerous Days").await;
+    set_mbid(&pool, a, M, "user").await;
+    assert_eq!(genres_owed(&pool).await, (1, 1));
+    let genres: Vec<Value> = [("synthwave", 9), ("darksynth", 8)]
+        .iter()
+        .map(|(n, c)| json!({"name": n, "count": c}))
+        .collect();
+    let w = World::default().get(
+        &mb_artist_url(M, "genres"),
+        json!({"id": M, "name": "Perturbator", "genres": genres}),
+    );
+    let f = fx(&pool, w, World::default()).await;
+
+    let report = artist::run_genres_batch(&f.ctx, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!((report.claimed, report.done), (1, 1));
+    assert_eq!(mb_genres(&pool, a).await, ["synthwave", "darksynth"]);
+    assert_eq!(
+        genres_owed(&pool).await,
+        (0, 1),
+        "only the enrichment is owed"
+    );
+    assert_eq!(f.asked().len(), 1, "{:?}", f.asked());
+    // Answered: not claimed again.
+    let again = artist::run_genres_batch(&f.ctx, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(again.claimed, 0);
+}
+
+/// MusicBrainz not answering leaves the genres owed and the artist waiting a little before it
+/// is asked again; a name MusicBrainz does not know owes nothing.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn unanswered_genres_wait_and_an_unknown_name_owes_none(pool: PgPool) {
+    let down = seed(&pool, "Perturbator", "Dangerous Days").await;
+    set_mbid(&pool, down, M, "user").await;
+    let unknown = seed(&pool, "Nobody Knows Me", "Nothing").await;
+    let w = World::default()
+        .status(&mb_artist_url(M, "genres"), 500)
+        .get(&mb_search_url("Nobody Knows Me"), search(json!([])));
+    let f = fx(&pool, w, World::default()).await;
+
+    let report = artist::run_genres_batch(&f.ctx, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!((report.claimed, report.done, report.failed), (2, 1, 1));
+    assert_eq!(
+        genres_owed(&pool).await.0,
+        1,
+        "the unanswered one is still owed"
+    );
+    let waits: bool =
+        sqlx::query_scalar("SELECT genres_retry_at > now() FROM artists WHERE id = $1")
+            .bind(down)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(waits);
+    let answered: bool =
+        sqlx::query_scalar("SELECT genres_checked_at IS NOT NULL FROM artists WHERE id = $1")
+            .bind(unknown)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(answered, "MusicBrainz said it has no such artist");
+    let again = artist::run_genres_batch(&f.ctx, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(again.claimed, 0, "it waits before it is asked again");
+}
+
+/// The artists with the most tracks are asked first, by the genres pass and by enrichment: most
+/// of the library gets its genres soonest.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn artists_with_more_tracks_are_claimed_first(pool: PgPool) {
+    let _small = seed(&pool, "Small", "One").await;
+    let big = seed(&pool, "Big", "One").await;
+    add_album(&pool, big, "Big", "Two").await;
+    let genres = aether_db::identity::claim_genre_artists(&pool, 1)
+        .await
+        .unwrap();
+    assert_eq!(genres.iter().map(|a| a.id).collect::<Vec<_>>(), [big]);
+    let enrich = aether_db::identity::claim_artists(&pool, 1).await.unwrap();
+    assert_eq!(enrich.iter().map(|a| a.id).collect::<Vec<_>>(), [big]);
+}

@@ -28,7 +28,7 @@ use aether_library::jobs::OnChange;
 use aether_net::Source;
 use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use uuid::Uuid;
 
 use crate::IdentCtx;
@@ -220,10 +220,17 @@ pub async fn run_cycle_as(
 
     let stop = CancellationToken::new();
     let phases = async {
+        // Analysis follows the embedding (it stores the DSP readings of the same read): it keeps
+        // picking up embedded tracks until the embedding phase is over.
+        let embedded = CancellationToken::new();
         let (fp, emb, an, net) = tokio::join!(
             fingerprint_phase(ctx, cancel, &stop, &ann),
-            embedding_phase(ctx, cancel, &stop, &ann),
-            analysis_phase(ctx, cancel, &stop, &ann),
+            async {
+                let out = embedding_phase(ctx, cancel, &stop, &ann).await;
+                embedded.cancel();
+                out
+            },
+            analysis_phase(ctx, cancel, &stop, &ann, &embedded),
             network_phases(ctx, cancel, &stop, &ann, job)
         );
         // The library-wide steps read what the phases above made, so they follow them (spec 9.1).
@@ -541,19 +548,35 @@ async fn analysis_phase(
     cancel: &CancellationToken,
     stop: &CancellationToken,
     ann: &Announcer<'_>,
+    embedded: &CancellationToken,
 ) -> PhaseOutcome {
     let mut out = PhaseOutcome::default();
-    drain(
-        ctx,
-        ann,
-        Phase::Analysis,
-        &mut out,
-        || go_on(cancel, stop),
-        || analysis::run_batch_until(ctx, cancel, stop),
-    )
-    .await;
-    out
+    loop {
+        let last = embedded.is_cancelled();
+        drain(
+            ctx,
+            ann,
+            Phase::Analysis,
+            &mut out,
+            || go_on(cancel, stop),
+            || analysis::run_batch_until(ctx, cancel, stop),
+        )
+        .await;
+        if last || !go_on(cancel, stop) {
+            return out;
+        }
+        // Tracks the embedding finishes meanwhile become due: look again soon.
+        tokio::select! {
+            () = embedded.cancelled() => {}
+            () = stop.cancelled() => {}
+            () = cancel.cancelled() => {}
+            () = tokio::time::sleep(ANALYSIS_FOLLOW) => {}
+        }
+    }
 }
+
+/// How often the analysis phase looks for tracks the running embedding phase finished.
+const ANALYSIS_FOLLOW: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// What the mood and similarity phases did.
 #[derive(Default)]
@@ -593,8 +616,9 @@ async fn vibe_phases(
     }
     out.moods = mood_phase(ctx, cancel, stop, ann).await;
     if go_on(cancel, stop) {
-        // The one-time layout also waits for the artist genres the formula reads.
-        out.similarity = similarity_phase(ctx, cancel, ann, inputs.artists_owed == 0).await;
+        // The one-time layout also waits for the artist genres the formula reads (the genres
+        // pass asks for them ahead of the rest of the artists' enrichment).
+        out.similarity = similarity_phase(ctx, cancel, ann, inputs.genres_owed == 0).await;
     }
     out
 }
@@ -702,6 +726,9 @@ async fn network_phases(
 /// tracks phase always runs and an artist that just ended (a paused source leaves it
 /// `pending`) is not claimed again in the same cycle.
 pub const ARTIST_BATCHES_PER_CYCLE: usize = 1;
+/// Batches of the artist genres pass per cycle ([`artist::GENRE_BATCH`] artists each), before
+/// the enrichment batches.
+pub const GENRE_BATCHES_PER_CYCLE: usize = 3;
 
 async fn artists_phase(
     ctx: &IdentCtx,
@@ -733,6 +760,27 @@ async fn artists_phase(
         Err(e) => {
             out.errors += 1;
             batch_failed(ctx, Phase::Artists, e).await;
+        }
+    }
+    // Genres first: the vibe map waits for them, not for bios, images or covers.
+    for _ in 0..GENRE_BATCHES_PER_CYCLE {
+        if !network_may_run(ctx, cancel, stop) {
+            break;
+        }
+        match artist::run_genres_batch(ctx, cancel).await {
+            Ok(b) => {
+                if b.claimed > 0 {
+                    debug!(done = b.done, unanswered = b.failed, "artist genres asked");
+                }
+                if b.claimed == 0 {
+                    break;
+                }
+            }
+            Err(e) => {
+                out.errors += 1;
+                batch_failed(ctx, Phase::Artists, e).await;
+                break;
+            }
         }
     }
     for _ in 0..ARTIST_BATCHES_PER_CYCLE {

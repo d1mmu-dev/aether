@@ -60,8 +60,10 @@ pub struct Claim {
 /// Claim up to `n` due rows of `stage` (spec §10.3), newest files first, creating the rows
 /// that do not exist yet. Due: no row; `pending` with no or a past `next_attempt_at`; a
 /// `failed` retry or a `working` lease whose `next_attempt_at` has passed. A lapsed lease
-/// counts one redelivery. The `recording` stage also waits for the track's fingerprint
-/// to settle (`done`, or terminal `failed`), unless `fingerprinting` is unavailable.
+/// counts one redelivery. With `gate`, the `recording` stage also waits for the track's
+/// fingerprint to settle (`done`, or terminal `failed`), and the `analysis` stage for its
+/// embedding (which hands over the DSP readings of the same decode). Pass `false` when the
+/// stage waited for cannot run (fingerprinting or audio embedding unavailable).
 ///
 /// Concurrent claimers never get the same row: the upsert re-checks due-ness against the
 /// committed row, so a claim that lost a race to a claimer that already committed takes
@@ -76,12 +78,7 @@ pub struct Claim {
 /// locked `FOR NO KEY UPDATE ... SKIP LOCKED` up front (a row being reset or reported is
 /// skipped this time), and new rows are inserted in track-id order, so two claimers that
 /// race on the same new rows queue up instead of deadlocking.
-pub async fn claim(
-    pool: &PgPool,
-    stage: Stage,
-    n: i64,
-    fingerprinting: bool,
-) -> sqlx::Result<Vec<Claim>> {
+pub async fn claim(pool: &PgPool, stage: Stage, n: i64, gate: bool) -> sqlx::Result<Vec<Claim>> {
     let rows = sqlx::query!(
         r#"WITH existing AS (
              SELECT t.id, t.mtime FROM tracks t
@@ -95,6 +92,11 @@ pub async fn claim(
                     WHERE f.track_id = t.id AND f.stage = 'fingerprint'
                       AND (f.status = 'done'
                            OR (f.status = 'failed' AND f.next_attempt_at IS NULL))))
+               AND ($1 <> 'analysis' OR NOT $3 OR EXISTS (
+                    SELECT 1 FROM track_stages e
+                    WHERE e.track_id = t.id AND e.stage = 'embedding'
+                      AND (e.status = 'done'
+                           OR (e.status = 'failed' AND e.next_attempt_at IS NULL))))
              ORDER BY t.mtime DESC, t.id
              LIMIT $2
              FOR KEY SHARE OF t SKIP LOCKED FOR NO KEY UPDATE OF s SKIP LOCKED),
@@ -108,6 +110,11 @@ pub async fn claim(
                     WHERE f.track_id = t.id AND f.stage = 'fingerprint'
                       AND (f.status = 'done'
                            OR (f.status = 'failed' AND f.next_attempt_at IS NULL))))
+               AND ($1 <> 'analysis' OR NOT $3 OR EXISTS (
+                    SELECT 1 FROM track_stages e
+                    WHERE e.track_id = t.id AND e.stage = 'embedding'
+                      AND (e.status = 'done'
+                           OR (e.status = 'failed' AND e.next_attempt_at IS NULL))))
              ORDER BY t.mtime DESC, t.id
              LIMIT $2
              FOR KEY SHARE OF t SKIP LOCKED),
@@ -135,7 +142,7 @@ pub async fn claim(
            ORDER BY t.mtime DESC, t.id"#,
         stage.as_str(),
         n,
-        fingerprinting,
+        gate,
     )
     .fetch_all(pool)
     .await?;

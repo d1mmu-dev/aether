@@ -26,6 +26,7 @@ use crate::state::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/playlists", get(list).post(create))
+        .route("/favorites", get(favorites))
         .route(
             "/playlists/{id}",
             get(detail).put(update).patch(update).delete(remove),
@@ -88,6 +89,7 @@ fn playlist_json(p: &Playlist) -> Value {
         "name": p.name,
         "isPublic": p.is_public,
         "reverseOrder": p.reverse_order,
+        "isFavorites": p.is_favorites,
         "createdAt": iso(p.created_at),
         "updatedAt": iso(p.updated_at),
         "spotifyPlaylistId": null,
@@ -161,6 +163,8 @@ async fn list(
         .filter(|n| *n != 0)
         .unwrap_or(50)
         .clamp(1, 100);
+    // The favourites exist from the first list on, so they always head it.
+    playlists::favorites(&state.pool, user.profile).await?;
     let rows = playlists::list(
         &state.pool,
         user.profile,
@@ -313,9 +317,22 @@ async fn remove(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let p = guard(&state, &user, &id, Need::Owner).await?;
+    if p.is_favorites {
+        return Err(ApiError::Forbidden(
+            "The favourites playlist cannot be deleted",
+        ));
+    }
     playlists::delete(&state.pool, p.id).await?;
     announce(&state, user.profile, p.id, true);
     Ok(Json(json!({ "message": "Playlist deleted" })))
+}
+
+/// The profile's favourites (aether): the playlist id the heart button adds to and removes
+/// from through the playlist item routes, and the track ids in it.
+async fn favorites(State(state): State<AppState>, user: AuthUser) -> Result<Json<Value>, ApiError> {
+    let id = playlists::favorites(&state.pool, user.profile).await?;
+    let tracks = playlists::favorite_track_ids(&state.pool, id).await?;
+    Ok(Json(json!({ "id": id, "trackIds": tracks })))
 }
 
 async fn hide(

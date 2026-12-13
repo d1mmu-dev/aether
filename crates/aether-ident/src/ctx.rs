@@ -29,7 +29,14 @@ pub struct EmbeddingRuntimeState {
             >,
         >,
     >,
+    /// Claims in flight at once: the local workers, or [`REMOTE_IN_FLIGHT`] while an ML server
+    /// can take the work.
+    ///
+    /// [`REMOTE_IN_FLIGHT`]: crate::stages::embedding::REMOTE_IN_FLIGHT
     pub(crate) workers: std::sync::OnceLock<Arc<tokio::sync::Semaphore>>,
+    /// Local decode + inference slots ([`EmbeddingConfig::workers`]): a claim the ML server did
+    /// not take waits for one, so the hub's own load never grows with the remote parallelism.
+    pub(crate) local: std::sync::OnceLock<Arc<tokio::sync::Semaphore>>,
     /// Private snapshot directory, pinned on first successful use.
     pub(crate) snapshots: Mutex<Option<Arc<aether_ml::input_snapshot::SnapshotStore>>>,
     /// Last library root checked against the snapshot directory's mount, with the reason it
@@ -221,6 +228,9 @@ pub struct EmbeddingConfig {
     pub audio_blocked_reason: Option<String>,
     /// Input-size and concurrent-snapshot limits (safe `aether-ml` defaults).
     pub snapshot_limits: aether_ml::input_snapshot::SnapshotLimits,
+    /// Set by the startup check when reflinks are impossible (the directory is on another
+    /// mount than the library, or its filesystem has none): snapshots are copied.
+    pub snapshot_copy: bool,
 }
 
 impl Default for EmbeddingConfig {
@@ -236,6 +246,7 @@ impl Default for EmbeddingConfig {
             snapshot_dir: None,
             audio_blocked_reason: None,
             snapshot_limits: aether_ml::input_snapshot::SnapshotLimits::default(),
+            snapshot_copy: false,
         }
     }
 }

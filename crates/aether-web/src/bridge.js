@@ -129,6 +129,74 @@ if (!window.aether) {
             document.addEventListener('play',go,true);go();
         },
 
+        // The player bar's spectrum (desktop only, not with reduced motion). The `<audio>` is
+        // routed through Web Audio only after a click or key: an element wired to a context the
+        // browser keeps suspended would play silently (a reload that plays on by itself stays
+        // unwired until the next click). Installed once.
+        visualizer() {
+            if (window.__aetherViz) return;
+            window.__aetherViz = 1;
+            const desktop = matchMedia('(min-width: 1025px) and (pointer: fine)');
+            const still = matchMedia('(prefers-reduced-motion: reduce)');
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            let ctx = null, an = null, data = null, frame = 0;
+            const wired = new WeakSet();
+            const playing = () => { const a = document.querySelector('audio'); return a && !a.paused && !a.ended ? a : null; };
+            const wire = () => {
+                const a = document.querySelector('audio');
+                if (!ctx || ctx.state !== 'running' || !a || wired.has(a)) return;
+                try { ctx.createMediaElementSource(a).connect(an); wired.add(a); } catch (e) { /* already wired */ }
+            };
+            const draw = () => {
+                frame = 0;
+                const c = document.querySelector('canvas[data-visualizer]');
+                if (!c || !an) return;
+                const w = c.clientWidth, h = c.clientHeight, dpr = window.devicePixelRatio || 1;
+                if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+                    c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+                }
+                const g = c.getContext('2d');
+                g.setTransform(dpr, 0, 0, dpr, 0, 0);
+                g.clearRect(0, 0, w, h);
+                const a = playing();
+                if (!a || !wired.has(a)) return;
+                an.getByteFrequencyData(data);
+                const bars = Math.max(24, Math.min(96, Math.floor(w / 14)));
+                const gap = 3, bw = w / bars - gap;
+                const grad = g.createLinearGradient(0, h, 0, 0);
+                const color = getComputedStyle(c).color;
+                grad.addColorStop(0, color); grad.addColorStop(1, 'transparent');
+                g.fillStyle = grad;
+                // Low bins are wide apart on a log scale: bars follow it up to ~16 kHz.
+                const top = Math.floor(data.length * 0.75);
+                for (let i = 0; i < bars; i++) {
+                    const lo = Math.floor(Math.pow(top, i / bars)), hi = Math.max(lo + 1, Math.floor(Math.pow(top, (i + 1) / bars)));
+                    let v = 0; for (let k = lo; k < hi; k++) v = Math.max(v, data[k]);
+                    const bh = Math.max(2, (v / 255) * h);
+                    g.fillRect(i * (bw + gap) + gap / 2, h - bh, bw, bh);
+                }
+                frame = requestAnimationFrame(draw);
+            };
+            const kick = () => { if (!frame) frame = requestAnimationFrame(draw); };
+            const start = () => {
+                if (!desktop.matches || still.matches) return;
+                if (!ctx) {
+                    ctx = new Ctx();
+                    an = ctx.createAnalyser();
+                    an.fftSize = 512;
+                    an.smoothingTimeConstant = 0.78;
+                    an.connect(ctx.destination);
+                    data = new Uint8Array(an.frequencyBinCount);
+                }
+                const go = () => { wire(); kick(); };
+                if (ctx.state === 'suspended') ctx.resume().then(go, () => {}); else go();
+            };
+            document.addEventListener('pointerdown', start, true);
+            document.addEventListener('keydown', start, true);
+            document.addEventListener('play', () => { wire(); kick(); }, true);
+        },
+
         registerWorker() {
             if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
         },

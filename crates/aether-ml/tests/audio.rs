@@ -275,10 +275,12 @@ fn test_decode_from_file_path() {
 }
 
 #[test]
-fn test_truncated_wav_is_not_a_clean_end() {
+fn test_truncated_wav_keeps_the_audio_before_the_cut() {
     let mut wav = create_pcm_wav(1, 16_000, &[vec![0.5; 100_000]]);
     wav.truncate(120_000);
-    assert!(decode_and_resample_bytes(&wav, Some("wav")).is_err());
+    let decoded = decode_and_resample_bytes(&wav, Some("wav")).expect("audio before the cut");
+    let frames = decoded.mono_16k.len();
+    assert!((55_000..100_000).contains(&frames), "{frames}");
 }
 
 #[test]

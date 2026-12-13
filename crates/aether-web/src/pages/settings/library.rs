@@ -80,6 +80,21 @@ struct Progress {
     fingerprints: Counter,
     moods: Counter,
     similarity: Counter,
+    #[serde(default)]
+    remote_ml: RemoteMl,
+}
+/// What the ML servers did: vectors stored from them and from this hub (persisted), tracks
+/// since the hub started, and the servers listed and answering.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteMl {
+    servers: u32,
+    working: u32,
+    tracks: u64,
+    #[serde(default)]
+    remote_total: u64,
+    #[serde(default)]
+    local_total: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -379,6 +394,29 @@ fn view(page: &Page, data: &Snapshot) -> DomNode {
             <p class="t-meta">{ctx.prefs.text(Msg::LibraryPending)}<span>" "</span>{pending}</p>
         </div>}
     }).collect();
+    let mut stages = stages;
+    let ml = &p.remote_ml;
+    if ml.servers > 0 || ml.remote_total > 0 {
+        let total = ml.remote_total.to_string();
+        let ml = ml.clone();
+        let meta = ctx.prefs.format(move |l| {
+            format!(
+                "{} {} · {} {} · {} {} / {}",
+                Msg::LibraryRemoteMlLocal.text(l),
+                ml.local_total,
+                Msg::LibraryRemoteMlSession.text(l),
+                ml.tracks,
+                Msg::LibraryRemoteMlUp.text(l),
+                ml.working,
+                ml.servers,
+            )
+        });
+        stages.push(dom! {<div data-stage="remoteMl" data-completed={total.clone()} class="rounded-lg border border-white/10 p-3 space-y-1">
+            <h3 class="font-semibold text-sm">{ctx.prefs.text(Msg::LibraryRemoteMl)}</h3>
+            <p class="text-sm tabular-nums">{total}</p>
+            <p class="t-meta">{meta}</p>
+        </div>});
+    }
     let failures:Vec<DomNode>=data.failures.failures.iter().map(|f|{
         let name=f.entity_name.clone().unwrap_or_else(||f.id.clone());let error=f.error_message.clone().unwrap_or_default();let code=f.error_code.clone().unwrap_or_default();
         dom!{<div data-testid="library-failure" class="rounded-lg border border-white/10 p-3 min-w-0"><p class="font-semibold break-words">{name}</p><p class="text-sm break-all">{error}</p><p class="t-meta break-all">{code}</p></div>}
@@ -430,6 +468,17 @@ fn view(page: &Page, data: &Snapshot) -> DomNode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ml_totals_are_read_and_default_to_zero_on_older_servers() {
+        let new: RemoteMl = serde_json::from_str(
+            r#"{"servers":1,"working":1,"tracks":5,"remoteTotal":700,"localTotal":42}"#,
+        )
+        .unwrap();
+        assert_eq!((new.remote_total, new.local_total), (700, 42));
+        let old: RemoteMl =
+            serde_json::from_str(r#"{"servers":1,"working":0,"tracks":5}"#).unwrap();
+        assert_eq!((old.remote_total, old.local_total), (0, 0));
+    }
     #[test]
     fn controls_match_server_state_and_unknown_never_allows_writes() {
         assert!(Action::Pause.allowed(Status::Running));

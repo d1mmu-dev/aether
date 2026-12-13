@@ -366,6 +366,7 @@ impl Player {
         vibe: DomNode,
         expand: DomNode,
         play_count: DomNode,
+        heart: DomNode,
         locale: Computed<Locale>,
     ) -> DomNode {
         let me = self.clone();
@@ -415,6 +416,14 @@ impl Player {
             })
         };
 
+        // "Artist · Album", each a link; the empty state keeps its hint.
+        let artist_album_line = {
+            let artist = artist.clone();
+            current.render_value(move |item| match item {
+                Some(item) => artist_album_links(&item),
+                None => dom! { <p class="text-xs text-[var(--text-secondary)] truncate">{artist.clone()}</p> },
+            })
+        };
         let times_class = class_if(
             has_track.clone(),
             "text-xs text-right tabular-nums font-medium text-[var(--text-secondary)] w-10",
@@ -511,24 +520,27 @@ impl Player {
             }
         });
         let sleep = self.sleep_timer(locale.clone());
+        crate::ui::bridge("visualizer", Vec::new());
         let shortcuts_help = self.shortcuts_help(locale.clone());
 
         dom! {
             <div class="relative flex-shrink-0 tablet:hidden">
-                <div class="bg-black border-t border-white/[0.08] h-24">
+                <div class="relative bg-black border-t border-white/[0.08] min-h-24 flex">
+                    <canvas data-visualizer="true" aria-hidden="true" class="absolute inset-0 w-full h-full pointer-events-none text-brand opacity-20"></canvas>
                     <div class="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-brand/40 to-transparent"></div>
-                    <div class="flex items-center h-full px-6 gap-6">
-                        <div class="flex items-center gap-4 w-80">
+                    <div class="relative flex items-center flex-1 px-6 py-2 gap-6">
+                        <div class="flex items-center gap-4 flex-1 min-w-0">
                             {cover}
                             <div class="flex-1 min-w-0">
-                                <h4 class="text-white font-semibold truncate text-sm" data-testid="player-title">{title}</h4>
-                                <p class="text-xs text-[var(--text-secondary)] truncate">{artist}</p>
+                                <h4 class="text-white font-semibold line-clamp-2 break-words leading-snug text-sm" data-testid="player-title" title={title.clone()}>{title}</h4>
+                                {artist_album_line}
                                 {stream_quality}
                                 {play_count}
                             </div>
+                            {heart}
                             {sleep}
                         </div>
-                        <div class="flex-1 flex flex-col items-center gap-2">
+                        <div class="w-[28rem] min-w-[18rem] shrink flex flex-col items-center gap-2">
                             <div class="flex items-center gap-5" role="group" aria-label={t(Msg::PlaybackControls)}>
                                 <button class={shuffle_class} aria-label={t(Msg::Shuffle)} title={shuffle_title} aria-pressed={shuffle_pressed}
                                     disabled={shuffle_disabled} on_click={bind!(me, |_| me.toggle_shuffle())}>
@@ -587,7 +599,7 @@ impl Player {
                                 <span class={total_class}>{duration_text}</span>
                             </div>
                         </div>
-                        <div class="flex items-center gap-3 w-60 justify-end">
+                        <div class="flex items-center gap-3 w-60 shrink-0 justify-end">
                             {shortcuts_help}
                             <button class="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110" aria-label={t(Msg::Mute)}
                                 on_click={bind!(me, |_| me.toggle_mute())}>
@@ -637,7 +649,7 @@ impl Player {
                 None => icon("music", "w-5 h-5 text-[var(--text-muted)] m-auto"),
             };
             let title = item.title.clone();
-            let artist = item.artist.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+            let artist = artist_album_text(&item);
             let stream_quality = me.quality_view(locale.clone(), "mini-player-quality");
             dom! {
                 <div class="fixed left-2 right-2 z-(--z-player) min-[1025px]:hidden" style="bottom: calc(var(--nav-h) + 8px);">
@@ -652,9 +664,9 @@ impl Player {
                                 <div class="relative flex items-center gap-3 px-3 py-3 landscape-short:py-1">
                                     <div class="relative w-12 h-12 flex-shrink-0 rounded-lg overflow-hidden bg-black/30 landscape-short:w-10 landscape-short:h-10 flex items-center justify-center">{cover}</div>
                                     <div class="flex-1 min-w-0">
-                                        <p class="text-white text-sm font-medium truncate leading-tight">{title}</p>
+                                        <p class="text-white text-sm font-medium truncate leading-tight" title={title.clone()}>{title}</p>
                                         <div>
-                                            <p class="text-gray-300/70 text-xs truncate leading-tight mt-0.5">{artist}</p>
+                                            <p class="text-gray-300/70 text-xs truncate leading-tight mt-0.5" title={artist.clone()}>{artist}</p>
                                             {stream_quality}
                                         </div>
                                     </div>
@@ -673,5 +685,79 @@ impl Player {
                 </div>
             }
         }))
+    }
+}
+
+/// "Artist · Album" of a queue entry as plain text, for rows that are buttons themselves.
+pub(crate) fn artist_album_text(item: &QueueItem) -> String {
+    let artist = item
+        .artist
+        .as_ref()
+        .map(|a| a.name.as_str())
+        .unwrap_or_default();
+    match item
+        .album
+        .as_ref()
+        .map(|a| a.title.as_str())
+        .filter(|t| !t.is_empty())
+    {
+        Some(album) if !artist.is_empty() => format!("{artist} · {album}"),
+        Some(album) => album.to_owned(),
+        None => artist.to_owned(),
+    }
+}
+
+/// The player bar's second line: the artist and the album, each linking to its page; the full
+/// line shows on hover.
+fn artist_album_links(item: &QueueItem) -> DomNode {
+    use crate::route::Route;
+    let link = "block truncate hover:text-[var(--text-primary)] hover:underline underline-offset-2";
+    let artist = match &item.artist {
+        Some(a) => {
+            let href = Route::Artist { id: a.id.clone() }.to_string();
+            dom! { <a href={href} class={link} title={a.name.clone()} data-testid="player-artist">{a.name.clone()}</a> }
+        }
+        None => dom! { <span /> },
+    };
+    let album = match item.album.as_ref().filter(|a| !a.title.is_empty()) {
+        Some(a) => {
+            let href = Route::Album { id: a.id.clone() }.to_string();
+            dom! { <a href={href} class={link} title={a.title.clone()} data-testid="player-album">{a.title.clone()}</a> }
+        }
+        None => dom! { <span /> },
+    };
+    dom! {
+        <div class="text-xs leading-snug min-w-0">
+            <div class="text-[var(--text-secondary)] min-w-0">{artist}</div>
+            <div class="text-[var(--text-muted)] min-w-0">{album}</div>
+        </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aether_api_types::playback_state::{QueueAlbum, QueueArtist, QueueItem};
+
+    #[test]
+    fn the_second_line_names_the_artist_and_the_album() {
+        let mut item = QueueItem {
+            id: "t".into(),
+            title: "Song".into(),
+            duration: 1.0,
+            artist: Some(QueueArtist {
+                id: "a".into(),
+                name: "Band".into(),
+            }),
+            album: Some(QueueAlbum {
+                id: "b".into(),
+                title: "Record".into(),
+                cover_art: None,
+            }),
+        };
+        assert_eq!(super::artist_album_text(&item), "Band · Record");
+        item.album = None;
+        assert_eq!(super::artist_album_text(&item), "Band");
+        item.artist = None;
+        assert_eq!(super::artist_album_text(&item), "");
     }
 }
