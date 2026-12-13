@@ -340,7 +340,7 @@ pub const SOURCE_RETRY_WAIT: std::time::Duration = std::time::Duration::from_sec
 /// Claims up to `n` artists for enrichment (spec §10.5): `pending`, `failed` and due
 /// (`enrichment_retry_at` unset or passed), or `unresolvable` and last tried over 7 days ago,
 /// with a present track, Various Artists aside; oldest `last_enriched_at` first (never tried
-/// first), then id. Each is set `enriching`; a row another claimer holds is skipped.
+/// first), then the artists with the most present tracks, then id. Each is set `enriching`; a row another claimer holds is skipped.
 pub async fn claim_artists(pool: &PgPool, n: i64) -> sqlx::Result<Vec<ArtistForEnrichment>> {
     let rows = sqlx::query!(
         r#"WITH due AS (
@@ -355,7 +355,10 @@ pub async fn claim_artists(pool: &PgPool, n: i64) -> sqlx::Result<Vec<ArtistForE
                                OR a.last_enriched_at < now() - interval '7 days')))
                  AND EXISTS (SELECT 1 FROM albums al JOIN tracks t ON t.album_id = al.id
                              WHERE al.artist_id = a.id AND t.missing_since IS NULL)
-               ORDER BY a.last_enriched_at NULLS FIRST, a.id
+               ORDER BY a.last_enriched_at NULLS FIRST,
+                        (SELECT count(*) FROM albums al JOIN tracks t ON t.album_id = al.id
+                         WHERE al.artist_id = a.id AND t.missing_since IS NULL) DESC,
+                        a.id
                LIMIT $1
                FOR NO KEY UPDATE OF a SKIP LOCKED)
            UPDATE artists a SET enrichment_status = 'enriching'
@@ -1206,7 +1209,8 @@ const GENRES_CLAIM: &str = "10 minutes";
 const GENRES_RETRY: &str = "2 minutes";
 
 /// Claims up to `n` artists whose genres are owed: a present track, Various Artists aside, not
-/// being enriched now, not waiting (`genres_retry_at` unset or passed). The claim is a lease
+/// being enriched now, not waiting (`genres_retry_at` unset or passed); the artists with the
+/// most present tracks first, so most of the library has its genres soonest. The claim is a lease
 /// (`genres_retry_at` moves [`GENRES_CLAIM`] ahead); [`save_artist_genres`] or
 /// [`genres_unanswered`] ends it.
 pub async fn claim_genre_artists(pool: &PgPool, n: i64) -> sqlx::Result<Vec<GenreArtist>> {
@@ -1218,7 +1222,9 @@ pub async fn claim_genre_artists(pool: &PgPool, n: i64) -> sqlx::Result<Vec<Genr
                AND (a.genres_retry_at IS NULL OR a.genres_retry_at <= now())
                AND EXISTS (SELECT 1 FROM albums al JOIN tracks t ON t.album_id = al.id
                            WHERE al.artist_id = a.id AND t.missing_since IS NULL)
-             ORDER BY a.id
+             ORDER BY (SELECT count(*) FROM albums al JOIN tracks t ON t.album_id = al.id
+                       WHERE al.artist_id = a.id AND t.missing_since IS NULL) DESC,
+                      a.id
              LIMIT $1
              FOR NO KEY UPDATE OF a SKIP LOCKED)
          UPDATE artists a SET genres_retry_at = now() + interval '{GENRES_CLAIM}'

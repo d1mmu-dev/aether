@@ -1895,3 +1895,18 @@ async fn unanswered_genres_wait_and_an_unknown_name_owes_none(pool: PgPool) {
         .unwrap();
     assert_eq!(again.claimed, 0, "it waits before it is asked again");
 }
+
+/// The artists with the most tracks are asked first, by the genres pass and by enrichment: most
+/// of the library gets its genres soonest.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn artists_with_more_tracks_are_claimed_first(pool: PgPool) {
+    let _small = seed(&pool, "Small", "One").await;
+    let big = seed(&pool, "Big", "One").await;
+    add_album(&pool, big, "Big", "Two").await;
+    let genres = aether_db::identity::claim_genre_artists(&pool, 1)
+        .await
+        .unwrap();
+    assert_eq!(genres.iter().map(|a| a.id).collect::<Vec<_>>(), [big]);
+    let enrich = aether_db::identity::claim_artists(&pool, 1).await.unwrap();
+    assert_eq!(enrich.iter().map(|a| a.id).collect::<Vec<_>>(), [big]);
+}
