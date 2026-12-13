@@ -196,6 +196,11 @@ Na kodzie `8595557` / `1d3125c` niezależny przegląd nie znalazł Critical ani 
 Demo ma tylko trzy stacje bez okładek, więc nie potwierdza przyspieszenia na bibliotece z grafikami. Wynik ~0,11 s zamiast ~3,1 s pochodzi wyłącznie z kontrolowanego opóźnienia odpowiedzi o 3 s. Dla tej poprawki nie powtarzano pełnego workspace ani E2E 102; nowe hosted CI i wdrożenie pozostają otwarte. Znany niski kontrast tekstu kafelków w Daylight pozostaje do osobnej poprawki.
 
 ## Do zrobienia (życzenia właściciela)
+- Aplikacja mobilna (Android/iOS), pierwszy ekran: adres serwera (jak w Immich). Warianty:
+  - 0. Gotowi klienci OpenSubsonic (serwer już ma API `/rest`): Android Symfonium lub Tempus, iOS Amperfy lub play:Sub. Około 1 h testów. Bez mapy klimatu i nastrojów.
+  - 1. Nakładka Capacitor na obecny interfejs WWW: ekran z adresem serwera, sklepy. 1–2 tyg. plus około 1 tyg. na natywną wtyczkę odtwarzania w tle i ekranu blokady. iOS wymaga runnera macOS i konta Apple (99 USD/rok), Google Play 25 USD jednorazowo.
+  - 2. Natywna aplikacja (Flutter, jak Immich): offline, Android Auto, CarPlay, Chromecast. 2–3 mies. i drugi interfejs do utrzymania.
+  - Rekomendacja: 0 przed 1.0, 1 w 1.1, 2 dopiero przy potrzebie offline lub samochodu.
 - Wzbogacanie artystów, dalsze przyspieszenia (po D-396, etap gatunków):
   - E (zrobione, `c6618ca`): etap gatunków i wzbogacanie biorą najpierw artystów z największą liczbą utworów.
   - D (bez zmian): identyfikator z tagów (`MUSICBRAINZ_ALBUMARTISTID`) już działa przy skanowaniu (287 z 492 opisanych artystów na hubie właściciela). Z 389 nieznanych w MusicBrainz tylko 26 ma identyfikator w tagach utworów, prawie zawsze współpracy („A & B”), gdzie identyfikator wskazuje jednego z wykonawców i strażnik nazwy go odrzuci. Zysk około 10 artystów po 1 utworze: nie warto.
