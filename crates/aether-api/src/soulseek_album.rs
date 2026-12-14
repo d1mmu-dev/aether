@@ -1,0 +1,345 @@
+//! Album grabs over Soulseek (D-401): one search for "<artist> <album>", the answers grouped by
+//! peer folder, the best folder that names the album (and, anywhere in its path, the artist)
+//! picked, and each of its audio files queued as an ordinary download into `<artist>/<album>/`.
+//! Upstream searches track by track against the MusicBrainz tracklist; one folder keeps one rip
+//! (same encoder, same tags, gapless) and costs one search instead of one per track.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use aether_core::profile::ProfileId;
+use aether_net::slskd::{SearchFile, SearchResponse};
+use serde::Serialize;
+use uuid::Uuid;
+
+/// Folders with more audio files than this are collections or discographies, not an album.
+const MAX_FILES: usize = 60;
+/// The most one file may weigh (the download route's limit).
+const MAX_FILE_BYTES: u64 = 1 << 30;
+/// How long a grab's status is kept for its owner.
+const STATUS_TTL: Duration = Duration::from_secs(30 * 60);
+/// The most statuses kept; the oldest go first.
+const MAX_GRABS: usize = 50;
+
+/// The folder picked for an album.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    pub username: String,
+    /// Full peer paths, in the peer's order.
+    pub files: Vec<SearchFile>,
+}
+
+/// Lowercase alphanumeric words.
+fn words(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Every word of `needle` is a word of `hay`.
+fn names(hay: &[String], needle: &str) -> bool {
+    let n = words(needle);
+    !n.is_empty() && n.iter().all(|w| hay.contains(w))
+}
+
+fn is_audio(path: &str) -> bool {
+    aether_library::tags::is_audio(std::path::Path::new(
+        path.rsplit(['\\', '/']).next().unwrap_or(""),
+    ))
+}
+
+/// No two files start with the same track number: a folder with "05 x.flac" and
+/// "05 x (1).flac" holds a duplicate download.
+fn is_clean(files: &[SearchFile]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    files.iter().all(|f| {
+        let leaf = f.filename.rsplit(['\\', '/']).next().unwrap_or("");
+        let n: String = leaf.chars().take_while(char::is_ascii_digit).collect();
+        n.is_empty() || seen.insert(n)
+    })
+}
+
+fn is_lossless(path: &str) -> bool {
+    let p = path.to_lowercase();
+    p.ends_with(".flac") || p.ends_with(".alac") || p.ends_with(".wav") || p.ends_with(".aiff")
+}
+
+/// Lossless, clean, free slot, files, shorter queue, upload speed.
+type Rank = (bool, bool, bool, usize, std::cmp::Reverse<u64>, u64);
+
+/// The best folder for `album` by `artist`: its last path part names the album (edition
+/// markers aside), its whole path names the artist, it holds 2 to [`MAX_FILES`] audio files.
+/// Lossless only when the folder has any. Ranked by lossless, no repeated track number
+/// ([`is_clean`]), a free upload slot, more files, a shorter queue, then upload speed.
+pub fn pick_folder(responses: &[SearchResponse], artist: &str, album: &str) -> Option<Folder> {
+    let album = aether_ident::text::strip_album_edition(album);
+    let mut best: Option<(Rank, Folder)> = None;
+    for r in responses {
+        let mut folders: HashMap<&str, Vec<&SearchFile>> = HashMap::new();
+        for f in &r.files {
+            if f.size == 0 || f.size > MAX_FILE_BYTES || !is_audio(&f.filename) {
+                continue;
+            }
+            let dir = f
+                .filename
+                .rfind(['\\', '/'])
+                .map_or("", |i| &f.filename[..i]);
+            folders.entry(dir).or_default().push(f);
+        }
+        for (dir, files) in folders {
+            let last = dir.rsplit(['\\', '/']).next().unwrap_or("");
+            if !names(&words(last), &album) || !names(&words(dir), artist) {
+                continue;
+            }
+            let lossless = files.iter().any(|f| is_lossless(&f.filename));
+            let files: Vec<SearchFile> = files
+                .into_iter()
+                .filter(|f| !lossless || is_lossless(&f.filename))
+                .cloned()
+                .collect();
+            if !(2..=MAX_FILES).contains(&files.len()) {
+                continue;
+            }
+            let rank = (
+                lossless,
+                is_clean(&files),
+                r.has_free_upload_slot,
+                files.len(),
+                std::cmp::Reverse(r.queue_length),
+                r.upload_speed,
+            );
+            if best.as_ref().is_none_or(|(b, _)| rank > *b) {
+                best = Some((
+                    rank,
+                    Folder {
+                        username: r.username.clone(),
+                        files,
+                    },
+                ));
+            }
+        }
+    }
+    best.map(|(_, f)| f)
+}
+
+/// Where a grab is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum Status {
+    Searching,
+    /// `files` downloads were queued (`skipped` were already held by another request).
+    Queued {
+        files: usize,
+        skipped: usize,
+    },
+    /// No folder named the album.
+    NotFound,
+    /// The search or the queueing failed.
+    Failed,
+}
+
+struct Grab {
+    profile: ProfileId,
+    created: Instant,
+    status: Status,
+}
+
+/// The process's album grabs, by id, for their owners.
+#[derive(Clone, Default)]
+pub struct Grabs(Arc<Mutex<HashMap<Uuid, Grab>>>);
+
+impl Grabs {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Grab>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A new grab in [`Status::Searching`]; expired ones go, then the oldest while full.
+    pub fn open(&self, profile: ProfileId) -> Uuid {
+        let id = Uuid::new_v4();
+        let mut grabs = self.lock();
+        grabs.retain(|_, g| g.created.elapsed() <= STATUS_TTL);
+        while grabs.len() >= MAX_GRABS {
+            let Some(oldest) = grabs.iter().min_by_key(|(_, g)| g.created).map(|(k, _)| *k) else {
+                break;
+            };
+            grabs.remove(&oldest);
+        }
+        grabs.insert(
+            id,
+            Grab {
+                profile,
+                created: Instant::now(),
+                status: Status::Searching,
+            },
+        );
+        id
+    }
+
+    pub fn set(&self, id: Uuid, status: Status) {
+        if let Some(g) = self.lock().get_mut(&id) {
+            g.status = status;
+        }
+    }
+
+    /// The grab's status for its owner.
+    pub fn status(&self, id: Uuid, profile: ProfileId) -> Option<Status> {
+        let grabs = self.lock();
+        let g = grabs.get(&id)?;
+        (g.profile == profile && g.created.elapsed() <= STATUS_TTL).then(|| g.status.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str) -> SearchFile {
+        SearchFile {
+            filename: path.into(),
+            size: 30_000_000,
+            length: Some(300),
+            sample_rate: None,
+            bit_depth: None,
+            bitrate: 0,
+        }
+    }
+
+    fn peer(name: &str, free: bool, paths: &[&str]) -> SearchResponse {
+        SearchResponse {
+            username: name.into(),
+            has_free_upload_slot: free,
+            upload_speed: 1000,
+            queue_length: 0,
+            files: paths.iter().map(|p| file(p)).collect(),
+        }
+    }
+
+    #[test]
+    fn the_lossless_folder_naming_the_album_wins() {
+        let mp3 = peer(
+            "mp3",
+            true,
+            &[
+                "@@a\\Music\\Bathory\\1995 - Octagon\\01 - Immaculate Pinetreeroad.mp3",
+                "@@a\\Music\\Bathory\\1995 - Octagon\\02 - Psychopath.mp3",
+                "@@a\\Music\\Bathory\\1995 - Octagon\\02 - Psychopath.mp3",
+            ],
+        );
+        let flac = peer(
+            "flac",
+            false,
+            &[
+                "music/Bathory - Octagon (Remaster) [FLAC]/01.flac",
+                "music/Bathory - Octagon (Remaster) [FLAC]/02.flac",
+                "music/Bathory - Octagon (Remaster) [FLAC]/cover.jpg",
+                "music/Bathory - Octagon (Remaster) [FLAC]/02.log",
+            ],
+        );
+        let wrong = peer(
+            "wrong",
+            true,
+            &[
+                "x/Bathory - Hammerheart/01.flac",
+                "x/Bathory - Hammerheart/02.flac",
+                "x/Bathory - Hammerheart/03.flac",
+            ],
+        );
+        let pick = pick_folder(&[mp3, wrong, flac], "Bathory", "Octagon").unwrap();
+        assert_eq!(pick.username, "flac");
+        assert_eq!(
+            pick.files
+                .iter()
+                .map(|f| f.filename.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "music/Bathory - Octagon (Remaster) [FLAC]/01.flac",
+                "music/Bathory - Octagon (Remaster) [FLAC]/02.flac"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_without_the_artist_one_file_or_another_album_is_never_picked() {
+        let peers = [
+            peer("a", true, &["Octagon/01.flac", "Octagon/02.flac"]),
+            peer("b", true, &["Bathory/Octagon/01.flac"]),
+            peer(
+                "c",
+                true,
+                &[
+                    "Bathory/Octagonal Stuff/01.flac",
+                    "Bathory/Octagonal Stuff/02.flac",
+                ],
+            ),
+        ];
+        assert_eq!(pick_folder(&peers, "Bathory", "Octagon"), None);
+        let words = [peer(
+            "e",
+            true,
+            &[
+                "P/Perturbator/2014 - Dangerous Days/01.flac",
+                "P/Perturbator/2014 - Dangerous Days/02.flac",
+            ],
+        )];
+        assert_eq!(
+            pick_folder(&words, "Perturbator", "Dangerous Days (Deluxe Edition)")
+                .unwrap()
+                .username,
+            "e"
+        );
+        let nested = [peer(
+            "d",
+            true,
+            &["Bathory/Octagon/01.flac", "Bathory/Octagon/02.flac"],
+        )];
+        assert_eq!(
+            pick_folder(&nested, "Bathory", "Octagon").unwrap().username,
+            "d"
+        );
+        let twice = peer(
+            "twice",
+            true,
+            &[
+                "Bathory/Octagon/01 A.flac",
+                "Bathory/Octagon/01 A (1).flac",
+                "Bathory/Octagon/02 B.flac",
+            ],
+        );
+        let once = peer(
+            "once",
+            false,
+            &["Bathory/Octagon/01 A.flac", "Bathory/Octagon/02 B.flac"],
+        );
+        assert_eq!(
+            pick_folder(&[twice, once], "Bathory", "Octagon")
+                .unwrap()
+                .username,
+            "once"
+        );
+    }
+
+    #[test]
+    fn a_status_is_only_its_owners() {
+        let grabs = Grabs::default();
+        let (ana, ben) = (
+            ProfileId::new(Uuid::new_v4()),
+            ProfileId::new(Uuid::new_v4()),
+        );
+        let id = grabs.open(ana);
+        assert_eq!(grabs.status(id, ana), Some(Status::Searching));
+        assert_eq!(grabs.status(id, ben), None);
+        grabs.set(
+            id,
+            Status::Queued {
+                files: 3,
+                skipped: 1,
+            },
+        );
+        assert_eq!(
+            serde_json::to_value(grabs.status(id, ana).unwrap()).unwrap(),
+            serde_json::json!({"state": "queued", "files": 3, "skipped": 1})
+        );
+    }
+}

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 pub const PUBLIC_CONFIG_PATH: &str = "/api/system-settings/public-config";
 pub const SEARCH_PATH: &str = "/api/soulseek/search";
 pub const DOWNLOADS_PATH: &str = "/api/soulseek/downloads";
+pub const ALBUMS_PATH: &str = "/api/soulseek/albums";
 
 /// The server's search text limit (characters).
 pub const MAX_QUERY_CHARS: usize = 200;
@@ -135,6 +136,33 @@ pub struct NewDownload {
 }
 
 /// A query as sent: trimmed, non-empty, within the server's limit.
+/// Where an album grab is (`GET /api/soulseek/albums/{id}`, D-401).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum Grab {
+    Searching,
+    Queued { files: u32, skipped: u32 },
+    NotFound,
+    Failed,
+}
+
+#[derive(Deserialize)]
+struct GrabStarted {
+    id: String,
+}
+
+/// Asks the server to find and queue `album` by `artist`; answers the grab's id.
+pub async fn grab_album(client: &ApiClient, artist: &str, album: &str) -> Result<String, ApiError> {
+    let started: GrabStarted = client
+        .post(ALBUMS_PATH, &json!({ "artist": artist, "album": album }))
+        .await?;
+    Ok(started.id)
+}
+
+pub async fn grab_status(client: &ApiClient, id: &str) -> Result<Grab, ApiError> {
+    client.get(&format!("{ALBUMS_PATH}/{id}")).await
+}
+
 pub fn search_body(typed: &str) -> Result<Value, Msg> {
     let query = typed.trim();
     if query.is_empty() {
@@ -391,6 +419,24 @@ pub async fn reconcile(client: &ApiClient, id: &str, cancelled: bool) -> Result<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn grab_states_decode() {
+        use super::Grab;
+        let g = |v: serde_json::Value| serde_json::from_value::<Grab>(v).unwrap();
+        assert_eq!(
+            g(serde_json::json!({"state": "searching"})),
+            Grab::Searching
+        );
+        assert_eq!(
+            g(serde_json::json!({"state": "queued", "files": 9, "skipped": 1})),
+            Grab::Queued {
+                files: 9,
+                skipped: 1
+            }
+        );
+        assert_eq!(g(serde_json::json!({"state": "notFound"})), Grab::NotFound);
+    }
+
     use super::*;
 
     #[test]

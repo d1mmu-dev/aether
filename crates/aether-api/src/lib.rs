@@ -15,6 +15,7 @@ pub mod rate_limit;
 mod routes;
 pub mod sessions;
 pub mod soulseek;
+pub mod soulseek_album;
 pub mod state;
 pub mod throttle;
 pub mod update_check;

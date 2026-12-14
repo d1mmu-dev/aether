@@ -227,6 +227,8 @@ const ADMIN_ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/soulseek/downloads/{id}"),
     ("DELETE", "/api/soulseek/downloads/{id}"),
     ("POST", "/api/soulseek/downloads/{id}/reconcile"),
+    ("POST", "/api/soulseek/albums"),
+    ("GET", "/api/soulseek/albums/{id}"),
     ("GET", "/api/soulseek/network"),
     ("POST", "/api/soulseek/network/connect"),
     ("POST", "/api/soulseek/network/disconnect"),

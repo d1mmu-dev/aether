@@ -1185,6 +1185,10 @@ catalogue! {
     ArtistAbout => ("About", "O wykonawcy"),
     Discography => ("Discography", "Dyskografia"),
     ArtistNotInLibrary => ("Not in your library", "Brak w bibliotece"),
+    ArtistGrab => ("Download", "Pobierz"),
+    ArtistGrabSearching => ("Searching Soulseek…", "Szukam w Soulseek…"),
+    ArtistGrabNotFound => ("Not found on Soulseek", "Brak w Soulseek"),
+    ArtistGrabFailed => ("Download failed", "Nie udało się pobrać"),
     ArtistRadio => ("Start artist radio", "Uruchom radio wykonawcy"),
     ArtistRadioTooFew => (
         "Not enough similar music in your library for artist radio",
@@ -2512,6 +2516,14 @@ pub fn missing_album_line(year: Option<i32>, kind: &str) -> String {
 
 pub fn album_card_line(locale: Locale, year: Option<i32>, tracks: i64) -> String {
     dot_joined(year, (tracks > 0).then(|| track_count(locale, tracks)))
+}
+
+/// An album grab's answer: how many files went to the download queue.
+pub fn grab_queued(locale: Locale, files: u32) -> String {
+    match locale {
+        Locale::En => format!("Queued: {files} files"),
+        Locale::Pl => format!("W kolejce: {files} plików"),
+    }
 }
 
 /// A row's "add to queue" label; `title` is the track's own title.

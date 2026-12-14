@@ -252,6 +252,18 @@ fn not_in_library(ctx: &Ctx, detail: &ArtistDetail, token: Option<&str>) -> DomN
         return dom! { <span class="hidden" /> };
     }
     let locale = ctx.prefs.locale.to_computed();
+    // Only an admin with Soulseek downloads gets `canAcquireSoulseek` (D-304).
+    let can_grab = Value::new(false);
+    get_driver().spawn(bind!(ctx, can_grab, async move {
+        if let Ok(cap) = ctx
+            .client
+            .get::<crate::api::soulseek::Capability>(crate::api::soulseek::PUBLIC_CONFIG_PATH)
+            .await
+        {
+            can_grab.set(cap.soulseek);
+        }
+    }));
+    let artist = detail.artist.name.clone();
     let cards: Vec<DomNode> = detail
         .available_albums
         .iter()
@@ -273,8 +285,12 @@ fn not_in_library(ctx: &Ctx, detail: &ArtistDetail, token: Option<&str>) -> DomN
                 },
             );
             let rg = a.rg_mbid.clone();
+            let action = grab_action(ctx, &can_grab, &artist, &a.title);
             dom! {
-                <div data-testid="artist-missing-album" data-rg={rg} class="opacity-55 grayscale hover:opacity-100 hover:grayscale-0 transition duration-200">{card}</div>
+                <div data-testid="artist-missing-album" data-rg={rg} class="flex flex-col gap-1">
+                    <div class="opacity-55 grayscale hover:opacity-100 hover:grayscale-0 transition duration-200">{card}</div>
+                    {action}
+                </div>
             }
         })
         .collect();
@@ -285,6 +301,59 @@ fn not_in_library(ctx: &Ctx, detail: &ArtistDetail, token: Option<&str>) -> DomN
             {media_grid(cards)}
         </section>
     }
+}
+
+/// The "Download" button of a missing album (D-401) and the grab's answer after it.
+fn grab_action(ctx: &Ctx, can: &Value<bool>, artist: &str, album: &str) -> DomNode {
+    use crate::api::soulseek::{Grab, grab_album, grab_status};
+    // `None`: not asked yet; `Some(None)`: the POST is out.
+    let grab: Value<Option<Option<Grab>>> = Value::new(None);
+    let (artist, album) = (artist.to_owned(), album.to_owned());
+    can.render_value(bind!(ctx, grab, artist, album, |can| {
+        if !can {
+            return dom! { <span class="hidden" /> };
+        }
+        grab.render_value(bind!(ctx, grab, artist, album, |state| {
+            let note = |msg: Computed<String>| dom! {
+                <p data-testid="artist-grab-state" class="px-1 text-xs text-white/60">{msg}</p>
+            };
+            match state {
+                None => {
+                    let start = bind!(ctx, grab, artist, album, |_| {
+                        grab.set(Some(None));
+                        get_driver().spawn(bind!(ctx, grab, artist, album, async move {
+                            let Ok(id) = grab_album(&ctx.client, &artist, &album).await else {
+                                grab.set(Some(Some(Grab::Failed)));
+                                return;
+                            };
+                            // A search runs up to 30 s, then the files are queued.
+                            for _ in 0..40 {
+                                get_driver().sleep(2000).await;
+                                match grab_status(&ctx.client, &id).await {
+                                    Ok(Grab::Searching) => {}
+                                    Ok(done) => return grab.set(Some(Some(done))),
+                                    Err(_) => break,
+                                }
+                            }
+                            grab.set(Some(Some(Grab::Failed)));
+                        }));
+                    });
+                    dom! {
+                        <button type="button" data-testid="artist-grab" on_click={start}
+                            class="self-start rounded-full border border-white/15 px-3 py-1 text-xs hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-brand/60">
+                            {ctx.prefs.text(Msg::ArtistGrab)}
+                        </button>
+                    }
+                }
+                Some(None | Some(Grab::Searching)) => note(ctx.prefs.text(Msg::ArtistGrabSearching)),
+                Some(Some(Grab::Queued { files, .. })) => {
+                    note(ctx.prefs.locale.to_computed().map(move |l| i18n::grab_queued(l, files)))
+                }
+                Some(Some(Grab::NotFound)) => note(ctx.prefs.text(Msg::ArtistGrabNotFound)),
+                Some(Some(Grab::Failed)) => note(ctx.prefs.text(Msg::ArtistGrabFailed)),
+            }
+        }))
+    }))
 }
 
 fn discography(ctx: &Ctx, detail: &ArtistDetail, sort: AlbumSort, token: Option<&str>) -> DomNode {
