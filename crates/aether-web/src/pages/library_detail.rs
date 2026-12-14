@@ -76,9 +76,10 @@ fn shown<'a>(override_: Option<&'a str>, original: &'a str) -> &'a str {
 }
 
 /// Where a disc header goes in an album's track list: `(row index, disc number, subtitle)`. Empty unless the
-/// tracks span more than one disc (upstream `TrackList`: a missing disc number counts as disc 1).
+/// tracks span more than one disc (upstream `TrackList`: `discNumber || 1`, so a missing disc
+/// number and the scanner's 0 for "no disc tag" both count as disc 1).
 pub fn disc_headers(tracks: &[Track]) -> Vec<(usize, i32, Option<String>)> {
-    let disc = |t: &Track| t.disc_number.unwrap_or(1);
+    let disc = |t: &Track| t.disc_number.filter(|&d| d > 0).unwrap_or(1);
     let mut headers: Vec<(usize, i32, Option<String>)> = Vec::new();
     for (i, t) in tracks.iter().enumerate() {
         if headers.last().is_none_or(|(_, d, _)| *d != disc(t)) {
@@ -236,6 +237,10 @@ mod tests {
             disc_headers(&mixed),
             vec![(0, 1, None), (3, 2, Some("Live".into()))]
         );
+        // The scanner's 0 (no disc tag) next to a tagged disc 1 is one disc, not "Disc 0".
+        let mut zero = tracks[..3].to_vec();
+        zero[0].disc_number = Some(0);
+        assert!(disc_headers(&zero).is_empty());
         // Only missing numbers: one disc, no header.
         for t in &mut mixed {
             t.disc_number = None;

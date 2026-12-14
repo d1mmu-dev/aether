@@ -292,11 +292,11 @@ pub async fn recent_artists(pool: &PgPool, limit: i64) -> sqlx::Result<Vec<Uuid>
     .await
 }
 
-/// Present tracks of the given albums, by disc then track number.
+/// Present tracks of the given albums, by disc then track number (disc 0, no disc tag, is disc 1).
 pub async fn tracks_of_albums(pool: &PgPool, albums: &[Uuid]) -> sqlx::Result<Vec<TrackRow>> {
     let sql = format!(
         "{TRACK_SELECT} AND t.album_id = ANY($1)
-         ORDER BY t.disc ASC, t.track_no ASC, lower(t.title) ASC, t.id ASC"
+         ORDER BY GREATEST(t.disc, 1) ASC, t.track_no ASC, lower(t.title) ASC, t.id ASC"
     );
     sqlx::query_as::<_, TrackRow>(&sql)
         .bind(albums)
@@ -313,7 +313,7 @@ pub async fn tracks(
     offset: i64,
 ) -> sqlx::Result<(Vec<TrackRow>, i64)> {
     let order = if album.is_some() {
-        "t.disc ASC, t.track_no ASC, t.id ASC"
+        "GREATEST(t.disc, 1) ASC, t.track_no ASC, t.id ASC"
     } else if sort == Sort::NameDesc {
         "lower(t.title) DESC, t.id ASC"
     } else {
