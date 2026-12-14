@@ -51,41 +51,6 @@ pub fn check_new_username(name: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-#[cfg(test)]
-mod name_tests {
-    use super::*;
-
-    #[test]
-    fn look_alike_spellings_share_one_key() {
-        assert_eq!(username_key("Ivy"), "ivy");
-        assert_eq!(username_key(" ＩＶＹ "), "ivy");
-        assert_eq!(username_key("i\u{307}vy"), "ivy");
-        assert_eq!(username_key("\u{130}vy"), "ivy");
-        assert_eq!(username_key("Zoë"), username_key("zoe\u{308}"));
-        assert_eq!(username_key("Michał"), "michał");
-        assert_ne!(username_key("anna"), username_key("ana"));
-    }
-
-    #[test]
-    fn new_names_are_latin_letters_digits_and_three_marks() {
-        for ok in ["ana", "Michał", "Zoë", "dj.k-9_x", "A"] {
-            assert_eq!(check_new_username(ok), Ok(()), "{ok}");
-        }
-        for bad in [
-            "",
-            "a b",
-            "аna",
-            "ivy\u{307}",
-            "zoe\u{308}",
-            "x@y",
-            "名前",
-            &"a".repeat(51),
-        ] {
-            assert!(check_new_username(bad).is_err(), "{bad:?}");
-        }
-    }
-}
-
 /// Fills [`username_key`] for accounts made before it existed. A key another account already
 /// holds is left empty and logged: that account is still found by its exact name.
 pub async fn backfill_username_keys(pool: &PgPool) -> sqlx::Result<u64> {
@@ -559,4 +524,39 @@ pub async fn bump_token_version(pool: &PgPool, id: Uuid) -> sqlx::Result<i32> {
     api_keys::delete_all_for_account(&mut tx, AccountId::new(id)).await?;
     tx.commit().await?;
     Ok(version)
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn look_alike_spellings_share_one_key() {
+        assert_eq!(username_key("Ivy"), "ivy");
+        assert_eq!(username_key(" ＩＶＹ "), "ivy");
+        assert_eq!(username_key("i\u{307}vy"), "ivy");
+        assert_eq!(username_key("\u{130}vy"), "ivy");
+        assert_eq!(username_key("Zoë"), username_key("zoe\u{308}"));
+        assert_eq!(username_key("Michał"), "michał");
+        assert_ne!(username_key("anna"), username_key("ana"));
+    }
+
+    #[test]
+    fn new_names_are_latin_letters_digits_and_three_marks() {
+        for ok in ["ana", "Michał", "Zoë", "dj.k-9_x", "A"] {
+            assert_eq!(check_new_username(ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            "",
+            "a b",
+            "аna",
+            "ivy\u{307}",
+            "zoe\u{308}",
+            "x@y",
+            "名前",
+            &"a".repeat(51),
+        ] {
+            assert!(check_new_username(bad).is_err(), "{bad:?}");
+        }
+    }
 }
