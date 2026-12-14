@@ -66,13 +66,93 @@ pub const PIPELINE_VERSION: &str = "clap-music-audio-v1";
 /// A loaded, bounded CLAP audio session plus the mel frontend and the fixed provenance of
 /// this model+pipeline combination. Built once and cached on [`IdentCtx`].
 pub struct EmbeddingRuntime {
-    session: ClapAudioSession,
+    session: AudioSession,
     provider: aether_ml::onnx::ActiveProvider,
     /// Blocking workers for this provider: `EmbeddingConfig::workers`, or the CPU fallback's
     /// workers when CUDA was requested and the pool runs on the CPU.
     workers: usize,
     mel: MusicClapMel,
     provenance: Provenance,
+}
+
+/// The CLAP audio session (D-405). On CUDA it is built at load: the warm-up proves the device.
+/// On the CPU it is built on the first local inference: a remote ML server (D-395) usually does
+/// the work, and the pool would hold some 300-400 MB for nothing. The artifact is still
+/// verified at load, so the capability report is the same; a failed build is kept until restart.
+enum AudioSession {
+    Ready(ClapAudioSession),
+    Lazy {
+        built: std::sync::OnceLock<Result<ClapAudioSession, String>>,
+        model_dir: std::path::PathBuf,
+        pool_size: usize,
+        intra_threads: Option<usize>,
+        provider: aether_ml::onnx::ProviderConfig,
+    },
+}
+
+impl AudioSession {
+    fn get(&self) -> Result<&ClapAudioSession, String> {
+        match self {
+            AudioSession::Ready(session) => Ok(session),
+            AudioSession::Lazy {
+                built,
+                model_dir,
+                pool_size,
+                intra_threads,
+                provider,
+            } => built
+                .get_or_init(|| {
+                    tracing::info!("loading the local CLAP audio model");
+                    build_audio(model_dir, *pool_size, *intra_threads, provider, true)
+                        .1
+                        .ok_or_else(|| "the local CLAP audio model did not load".to_owned())
+                })
+                .as_ref()
+                .map_err(Clone::clone),
+        }
+    }
+
+    /// Whether the pool is in memory.
+    #[cfg(test)]
+    fn is_loaded(&self) -> bool {
+        match self {
+            AudioSession::Ready(_) => true,
+            AudioSession::Lazy { built, .. } => built.get().is_some_and(Result::is_ok),
+        }
+    }
+}
+
+/// Verifies the audio artifact in `model_dir` and, when `open`, builds its session pool.
+fn build_audio(
+    model_dir: &Path,
+    pool_size: usize,
+    intra_threads: Option<usize>,
+    provider: &aether_ml::onnx::ProviderConfig,
+    open: bool,
+) -> (CapabilityEvaluationReport, Option<ClapAudioSession>) {
+    let mut built: Option<ClapAudioSession> = None;
+    let mut requirements = BTreeMap::new();
+    requirements.insert(
+        Capability::ClapAudioEmbedding,
+        vec![OnnxModel::ClapAudio.descriptor()],
+    );
+    let report = evaluate_capabilities_with_loader(
+        model_dir,
+        &CapabilityConfig::default(),
+        &requirements,
+        |cap, bytes| {
+            if cap == Capability::ClapAudioEmbedding && open {
+                built = Some(ClapAudioSession::from_verified_bytes_on(
+                    &bytes,
+                    pool_size,
+                    intra_threads,
+                    provider,
+                )?);
+            }
+            Ok::<(), aether_ml::onnx::OnnxError>(())
+        },
+    );
+    (report, built)
 }
 
 /// Seconds a blocking worker waits for an input-snapshot slot before giving its claim back.
@@ -96,28 +176,31 @@ fn load(
         });
     }
     let (pool_size, intra_threads) = (config.pool_size.max(1), config.intra_threads);
-    let mut built: Option<ClapAudioSession> = None;
-    let mut requirements = BTreeMap::new();
-    requirements.insert(
-        Capability::ClapAudioEmbedding,
-        vec![OnnxModel::ClapAudio.descriptor()],
-    );
-    let report = evaluate_capabilities_with_loader(
-        model_dir,
-        &CapabilityConfig::default(),
-        &requirements,
-        |cap, bytes| {
-            if cap == Capability::ClapAudioEmbedding {
-                built = Some(ClapAudioSession::from_verified_bytes_on(
-                    &bytes,
+    let provenance = || Provenance {
+        model_id: OnnxModel::ClapAudio.artifact_id().as_str().to_owned(),
+        model_sha256: OnnxModel::ClapAudio.expected_sha256(),
+        pipeline_version: PIPELINE_VERSION.to_owned(),
+    };
+    if provider.provider == aether_ml::onnx::ExecutionProvider::Cpu {
+        let (report, _) = build_audio(model_dir, pool_size, intra_threads, &provider, false);
+        let runtime = report
+            .is_available(Capability::ClapAudioEmbedding)
+            .then(|| EmbeddingRuntime {
+                provider: aether_ml::onnx::ActiveProvider::Cpu,
+                workers: config.workers.max(1),
+                session: AudioSession::Lazy {
+                    built: std::sync::OnceLock::new(),
+                    model_dir: model_dir.to_path_buf(),
                     pool_size,
                     intra_threads,
-                    &provider,
-                )?);
-            }
-            Ok::<(), aether_ml::onnx::OnnxError>(())
-        },
-    );
+                    provider: provider.clone(),
+                },
+                mel: MusicClapMel::new(),
+                provenance: provenance(),
+            });
+        return (report, runtime);
+    }
+    let (report, built) = build_audio(model_dir, pool_size, intra_threads, &provider, true);
     let runtime = built.map(|session| EmbeddingRuntime {
         provider: session.provider().clone(),
         workers: match (session.provider(), config.cpu_fallback) {
@@ -127,13 +210,9 @@ fn load(
             _ => config.workers,
         }
         .max(1),
-        session,
+        session: AudioSession::Ready(session),
         mel: MusicClapMel::new(),
-        provenance: Provenance {
-            model_id: OnnxModel::ClapAudio.artifact_id().as_str().to_owned(),
-            model_sha256: OnnxModel::ClapAudio.expected_sha256(),
-            pipeline_version: PIPELINE_VERSION.to_owned(),
-        },
+        provenance: provenance(),
     });
     (report, runtime)
 }
@@ -1225,9 +1304,9 @@ fn compute_embedding(
             continue;
         }
         remote_only = false;
+        let session = runtime.session.get().map_err(ComputeError::Inference)?;
         for mel in group {
-            let outputs = runtime
-                .session
+            let outputs = session
                 .infer(mel, 1)
                 .map_err(|e| ComputeError::Inference(e.to_string()))?;
             window_embeddings.push(outputs[0]);
@@ -2467,6 +2546,11 @@ mod tests {
             report.status(aether_ml::Capability::ClapTextEmbedding),
             &aether_ml::CapabilityStatus::Available
         );
+        // D-405: on the CPU the audio pool waits for the first local inference.
+        let runtime = super::runtime_now(&ctx).unwrap();
+        assert!(!runtime.session.is_loaded());
+        assert!(runtime.session.get().is_ok());
+        assert!(runtime.session.is_loaded());
         let dog = super::embed_text(&ctx, "a dog barking").await.unwrap();
         let again = super::embed_text(&ctx, "a dog barking").await.unwrap();
         let piano = super::embed_text(&ctx, "a calm piano melody")
@@ -2522,7 +2606,7 @@ mod tests {
             super::audio_provider(&ctx)
         );
         let runtime = super::runtime_now(&ctx).unwrap();
-        assert_eq!(runtime.session.capacity(), cpu.pool_size);
+        assert_eq!(runtime.session.get().unwrap().capacity(), cpu.pool_size);
         assert_eq!(super::effective_workers(&ctx), cpu.workers);
         let text = super::embed_text(&ctx, "a calm piano melody")
             .await
