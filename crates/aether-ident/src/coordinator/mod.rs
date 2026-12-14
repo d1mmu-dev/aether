@@ -732,6 +732,8 @@ pub const GENRE_BATCHES_PER_CYCLE: usize = 3;
 /// Batches of the discography pass per cycle ([`crate::discography::BATCH`] artists each), after
 /// the enrichment batches.
 pub const DISCOGRAPHY_BATCHES_PER_CYCLE: usize = 2;
+/// Batches of the tracklist pass per cycle ([`crate::tracklist::BATCH`] albums each), last.
+pub const TRACKLIST_BATCHES_PER_CYCLE: usize = 2;
 
 async fn artists_phase(
     ctx: &IdentCtx,
@@ -821,6 +823,31 @@ async fn artists_phase(
                         done = b.done,
                         unanswered = b.failed,
                         "artist discographies asked"
+                    );
+                }
+                if b.claimed == 0 {
+                    break;
+                }
+            }
+            Err(e) => {
+                out.errors += 1;
+                batch_failed(ctx, Phase::Artists, e).await;
+                break;
+            }
+        }
+    }
+    // Album tracklists after them: they use the stored discographies; only the album page reads them.
+    for _ in 0..TRACKLIST_BATCHES_PER_CYCLE {
+        if !network_may_run(ctx, cancel, stop) {
+            break;
+        }
+        match crate::tracklist::run_batch(ctx, cancel).await {
+            Ok(b) => {
+                if b.claimed > 0 {
+                    debug!(
+                        done = b.done,
+                        unanswered = b.failed,
+                        "album tracklists asked"
                     );
                 }
                 if b.claimed == 0 {

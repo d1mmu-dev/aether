@@ -20,6 +20,35 @@ pub struct AlbumDetail {
     pub tracks: Vec<Track>,
 }
 
+impl AlbumDetail {
+    /// The album's tracks the library lacks (`missingTracks`, upstream's key; D-402), by disc
+    /// and number; entries that do not read as one are left out.
+    pub fn missing_tracks(&self) -> Vec<MissingTrack> {
+        self.album
+            .missing_tracks
+            .iter()
+            .filter_map(|v| serde_json::from_value(v.clone()).ok())
+            .collect()
+    }
+}
+
+/// One entry of `missingTracks`: upstream's `title`/`trackNumber` plus the disc and length.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingTrack {
+    #[serde(default = "first_disc", rename = "discNumber")]
+    pub disc: i32,
+    #[serde(default, rename = "trackNumber")]
+    pub number: i32,
+    pub title: String,
+    #[serde(default)]
+    pub duration_secs: Option<i32>,
+}
+
+fn first_disc() -> i32 {
+    1
+}
+
 /// `GET /api/library/artists/{id}`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,6 +148,38 @@ pub(crate) mod tests {
         through(include_str!(
             "../../tests/fixtures/library_artist_detail_response.json"
         ))
+    }
+
+    #[test]
+    fn missing_tracks_read_upstream_and_aether_entries() {
+        assert!(album_fixture().missing_tracks().is_empty());
+        let mut v: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/library_album_detail_response.json"
+        ))
+        .unwrap();
+        v["missingTracks"] = serde_json::json!([
+            {"title": "Gone", "trackNumber": 2, "discNumber": 2, "durationSecs": 200, "previewUrl": null},
+            {"title": "Upstream", "trackNumber": 5, "previewUrl": null},
+            {"trackNumber": 6},
+        ]);
+        let detail: AlbumDetail = decode(value_to_js(v)).unwrap();
+        assert_eq!(
+            detail.missing_tracks(),
+            [
+                MissingTrack {
+                    disc: 2,
+                    number: 2,
+                    title: "Gone".into(),
+                    duration_secs: Some(200)
+                },
+                MissingTrack {
+                    disc: 1,
+                    number: 5,
+                    title: "Upstream".into(),
+                    duration_secs: None
+                },
+            ]
+        );
     }
 
     #[test]

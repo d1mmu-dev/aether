@@ -101,6 +101,29 @@ pub fn disc_headers(tracks: &[Track]) -> Vec<(usize, i32, Option<String>)> {
     headers
 }
 
+/// Where each missing track (D-402) goes among the present ones: before the first present track
+/// that sorts after it by (disc, number), disc 0 counting as 1, as the server orders them.
+pub fn missing_positions(
+    tracks: &[Track],
+    missing: &[crate::api::library::MissingTrack],
+) -> Vec<usize> {
+    let key = |t: &Track| {
+        (
+            t.disc_number.filter(|&d| d > 0).unwrap_or(1),
+            t.track_number.or(t.track_no).unwrap_or(0),
+        )
+    };
+    missing
+        .iter()
+        .map(|m| {
+            tracks
+                .iter()
+                .filter(|t| key(t) < (m.disc, m.number))
+                .count()
+        })
+        .collect()
+}
+
 /// The discography's order (upstream `useArtistData` `sortBy`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AlbumSort {
@@ -246,6 +269,23 @@ mod tests {
             t.disc_number = None;
         }
         assert!(disc_headers(&mixed).is_empty());
+    }
+
+    #[test]
+    fn missing_tracks_slot_in_by_disc_and_number() {
+        use crate::api::library::MissingTrack;
+        // Discs 1 and 2, three tracks each.
+        let tracks = album_fixture().tracks;
+        let m = |disc, number| MissingTrack {
+            disc,
+            number,
+            title: String::new(),
+            duration_secs: None,
+        };
+        assert_eq!(
+            missing_positions(&tracks, &[m(1, 0), m(1, 99), m(2, 2), m(3, 1)]),
+            [0, 3, 4, 6]
+        );
     }
 
     fn with_albums(years: &[Option<i32>]) -> ArtistDetail {

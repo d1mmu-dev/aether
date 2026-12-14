@@ -25,6 +25,7 @@ pub mod remote_ml;
 pub mod similar;
 pub mod stages;
 pub mod text;
+pub mod tracklist;
 pub mod wikidata;
 
 pub use aether_ml::input_snapshot::SnapshotLimits;

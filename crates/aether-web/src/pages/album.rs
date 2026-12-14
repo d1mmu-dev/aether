@@ -448,7 +448,7 @@ fn album_body(
             ctx.prefs.text(Msg::AlbumHasNoTracks),
         )
     } else {
-        let headers = disc_headers(&detail.tracks)
+        let mut headers: Vec<(usize, DomNode)> = disc_headers(&detail.tracks)
             .into_iter()
             .map(|(at, disc, subtitle)| {
                 let label = ctx.prefs.format(move |l| i18n::disc_label(l, disc, subtitle.as_deref()));
@@ -461,6 +461,15 @@ fn album_body(
                 (at, node)
             })
             .collect();
+        let missing = detail.missing_tracks();
+        let at = crate::pages::library_detail::missing_positions(&detail.tracks, &missing);
+        headers.extend(
+            at.into_iter()
+                .zip(&missing)
+                .map(|(at, m)| (at, missing_row(ctx, m))),
+        );
+        // Stable: a disc header stays before the missing tracks at its index.
+        headers.sort_by_key(|(at, _)| *at);
         library_rows_with(
             ctx,
             detail.tracks.clone(),
@@ -513,6 +522,27 @@ fn album_body(
         </div>
         });
     root.into()
+}
+
+/// A track of the album the library lacks (D-402): greyed, not playable.
+fn missing_row(ctx: &Ctx, m: &crate::api::library::MissingTrack) -> DomNode {
+    let number = m.number.to_string();
+    let title = m.title.clone();
+    let duration = m
+        .duration_secs
+        .map(|s| crate::ui::format_time(f64::from(s)))
+        .unwrap_or_default();
+    dom! {
+        <div data-testid="album-missing-track" title={ctx.prefs.text(Msg::AlbumTrackMissing)}
+            class="grid grid-cols-[auto_1fr_auto] items-center gap-3 px-4 py-3 rounded-lg border-2 border-dashed border-white/5 opacity-40 select-none">
+            <div class="w-8 text-center text-sm tabular-nums font-bold text-[var(--text-muted)]">{number}</div>
+            <div class="min-w-0">
+                <p class="text-sm font-bold truncate tracking-tight text-[var(--text-secondary)]">{title}</p>
+                <p class="text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::AlbumTrackMissing)}</p>
+            </div>
+            <div class="text-right pr-2 text-xs tabular-nums text-[var(--text-muted)]">{duration}</div>
+        </div>
+    }
 }
 
 #[cfg(test)]

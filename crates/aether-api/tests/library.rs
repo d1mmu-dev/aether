@@ -1492,3 +1492,48 @@ async fn artist_page_lists_the_albums_the_library_lacks(pool: PgPool) {
         ])
     );
 }
+
+/// D-402: the album page lists the stored MusicBrainz tracks no present track stands for (by
+/// recording or title), and nothing when none of them matches a present track.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn album_page_lists_the_tracks_the_library_lacks(pool: PgPool) {
+    let a = seed(&pool, Seed::new("Alpha", "Owned", Some(2001), "s1")).await;
+    let album: Uuid = sqlx::query_scalar("SELECT id FROM albums WHERE artist_id = $1")
+        .bind(a.artist)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let present: String =
+        sqlx::query_scalar("SELECT title FROM tracks WHERE album_id = $1 LIMIT 1")
+            .bind(album)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let e = |number: i32, title: &str| aether_db::tracklist::Entry {
+        disc: 1,
+        number,
+        title: title.into(),
+        length_secs: Some(200),
+        recording_mbid: None,
+    };
+    let shouted = present.to_uppercase();
+    assert!(
+        aether_db::tracklist::save(&pool, album, None, &[e(1, &shouted), e(2, "Gone")])
+            .await
+            .unwrap()
+    );
+    let env = env(pool.clone()).await;
+    let v = get(&env, &format!("/api/library/albums/{album}")).await;
+    assert_eq!(
+        v["missingTracks"],
+        json!([{"title": "Gone", "trackNumber": 2, "discNumber": 1, "durationSecs": 200,
+                "previewUrl": null}])
+    );
+    assert!(
+        aether_db::tracklist::save(&pool, album, None, &[e(1, "Other"), e(2, "Gone")])
+            .await
+            .unwrap()
+    );
+    let v = get(&env, &format!("/api/library/albums/{album}")).await;
+    assert_eq!(v["missingTracks"], json!([]));
+}

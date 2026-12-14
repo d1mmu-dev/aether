@@ -45,6 +45,7 @@ pub mod slskd_downloads;
 pub mod stages;
 pub mod stars;
 pub mod subsonic;
+pub mod tracklist;
 pub mod two_factor;
 pub mod unreadable;
 pub mod update_check;

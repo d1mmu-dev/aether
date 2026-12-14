@@ -1185,6 +1185,7 @@ catalogue! {
     ArtistAbout => ("About", "O wykonawcy"),
     Discography => ("Discography", "Dyskografia"),
     ArtistNotInLibrary => ("Not in your library", "Brak w bibliotece"),
+    AlbumTrackMissing => ("Not in your library", "Brak w bibliotece"),
     ArtistGrab => ("Download", "Pobierz"),
     ArtistGrabSearching => ("Searching Soulseek…", "Szukam w Soulseek…"),
     ArtistGrabNotFound => ("Not found on Soulseek", "Brak w Soulseek"),
