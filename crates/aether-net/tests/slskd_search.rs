@@ -253,8 +253,9 @@ async fn the_deadline_ends_an_unfinished_search_and_deletes_it() {
     assert_eq!(end, Ok(SearchEnd::TimedOut));
     assert!(started.elapsed() < Duration::from_millis(800 + 600));
     assert_eq!(stub.deletes().len(), 1);
-    // Polls are spaced, not a busy loop: at most deadline / interval rounds of two requests.
-    assert!(stub.seen().len() <= 2 + 2 * (800 / 20) + 1);
+    // Polls are spaced, not a busy loop: at most deadline / interval rounds of two requests,
+    // then the cancel and its status polls within one request timeout.
+    assert!(stub.seen().len() <= 2 + 2 * (800 / 20) + 1 + 1 + 500 / 20 + 1);
 }
 
 #[tokio::test]
@@ -1096,4 +1097,54 @@ async fn a_stop_during_the_create_waits_for_its_answer_then_cancels_and_deletes_
         "a stopped search is not polled"
     );
     assert_eq!(remote.methods("POST").len(), 1);
+}
+
+/// slskd 0.26.2 answers `/responses` with `[]` while a search runs. A search still running at the
+/// deadline is cancelled, and what it found is read once slskd reports it complete.
+#[tokio::test]
+async fn the_deadline_cancels_a_running_search_and_still_reads_its_responses() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let (put, get_responses, get_status) =
+        (cancelled.clone(), cancelled.clone(), cancelled.clone());
+    let app = Router::new().fallback(move |method: Method, uri: Uri| {
+        let (put, get_responses, get_status) =
+            (put.clone(), get_responses.clone(), get_status.clone());
+        async move {
+            match (method.as_str(), uri.path()) {
+                ("POST", _) => json_answer(200, json!({ "id": ID })),
+                ("PUT", _) => {
+                    put.store(true, Ordering::SeqCst);
+                    StatusCode::OK.into_response()
+                }
+                ("GET", p) if p.ends_with("/responses") => {
+                    if get_responses.load(Ordering::SeqCst) {
+                        json_answer(200, sample_responses())
+                    } else {
+                        json_answer(200, json!([]))
+                    }
+                }
+                ("GET", _) => json_answer(
+                    200,
+                    json!({ "id": ID, "isComplete": get_status.load(Ordering::SeqCst) }),
+                ),
+                ("DELETE", _) => StatusCode::NO_CONTENT.into_response(),
+                _ => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let stub = Stub {
+        seen: Arc::default(),
+        port,
+    };
+    let (end, got) = run(&stub, fast()).await;
+    assert!(cancelled.load(Ordering::SeqCst));
+    assert_eq!(end, Ok(SearchEnd::TimedOut));
+    assert_eq!(
+        got.iter().map(|r| r.username.as_str()).collect::<Vec<_>>(),
+        ["peer-a", "peer-b"]
+    );
 }
