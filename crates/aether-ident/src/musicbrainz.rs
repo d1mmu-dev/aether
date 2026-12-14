@@ -301,6 +301,14 @@ pub struct Artist {
     pub id: Mbid,
     #[serde(default, deserialize_with = "lenient_text")]
     pub name: String,
+    /// "Polish rapper", to tell same-named artists apart.
+    #[serde(default, deserialize_with = "lenient_opt_text")]
+    pub disambiguation: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt_text")]
+    pub country: Option<String>,
+    /// `Person`, `Group`, ...
+    #[serde(default, rename = "type", deserialize_with = "lenient_opt_text")]
+    pub kind: Option<String>,
     #[serde(default, deserialize_with = "lenient_text")]
     pub sort_name: String,
     #[serde(default, deserialize_with = "lenient_vec")]
@@ -722,6 +730,71 @@ pub async fn search_artists(net: &Net, query: &str) -> Outcome<Vec<Artist>> {
     net.get_json::<Artists>(get("/artist", &[("query", query), ("limit", "10")]))
         .await
         .map(|a| a.artists)
+}
+
+// ---- discovery: a person is waiting (D-403) ----
+
+/// The most pages [`discover_release_groups`] reads (500 groups).
+pub const DISCOVER_RELEASE_GROUP_PAGES: u32 = 5;
+
+/// Artists for the search page: `GET /artist?query=<escaped text>&limit=10`, ahead of the
+/// enrichment queue and past the identification switch (a person typed it).
+pub async fn discover_artists(net: &Net, text: &str) -> Outcome<Vec<Artist>> {
+    let query = crate::text::escape_lucene(text);
+    net.get_json_with_priority::<Artists>(
+        get("/artist", &[("query", &query), ("limit", "10")]).user_facing(),
+        &aether_net::gate::Priority::interactive(),
+    )
+    .await
+    .map(|a| a.artists)
+}
+
+/// One artist for its discovery page: `GET /artist/{id}`; unknown is `Absent`.
+pub async fn discover_artist(net: &Net, id: Mbid) -> Outcome<Artist> {
+    net.get_json_with_priority(
+        get(&format!("/artist/{id}"), &[])
+            .absent_on_404()
+            .user_facing(),
+        &aether_net::gate::Priority::interactive(),
+    )
+    .await
+}
+
+/// An artist's albums, EPs and singles for its discovery page, up to
+/// [`DISCOVER_RELEASE_GROUP_PAGES`] pages; any failed page is the answer.
+pub async fn discover_release_groups(net: &Net, artist: Mbid) -> Outcome<Vec<ReleaseGroup>> {
+    let id = artist.to_string();
+    let mut groups = Vec::new();
+    for page in 0..DISCOVER_RELEASE_GROUP_PAGES {
+        let offset = (page * 100).to_string();
+        let answer = net
+            .get_json_with_priority::<ReleaseGroups>(
+                get(
+                    "/release-group",
+                    &[
+                        ("artist", &id),
+                        ("type", "album|ep|single"),
+                        ("limit", "100"),
+                        ("offset", &offset),
+                    ],
+                )
+                .user_facing(),
+                &aether_net::gate::Priority::interactive(),
+            )
+            .await;
+        match answer {
+            Outcome::Answered(p) => {
+                let done = p.release_groups.is_empty()
+                    || groups.len() + p.release_groups.len() >= p.release_group_count as usize;
+                groups.extend(p.release_groups);
+                if done {
+                    break;
+                }
+            }
+            other => return retype(other),
+        }
+    }
+    Outcome::Answered(groups)
 }
 
 /// One page of an artist's albums, EPs and singles, with MusicBrainz's total:

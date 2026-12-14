@@ -5,6 +5,7 @@ pub mod albums;
 pub mod artist;
 pub mod artists;
 pub mod changelog;
+pub mod discover_artist;
 mod enrichment_events;
 pub mod full_player;
 pub mod home;

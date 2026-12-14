@@ -252,17 +252,7 @@ fn not_in_library(ctx: &Ctx, detail: &ArtistDetail, token: Option<&str>) -> DomN
         return dom! { <span class="hidden" /> };
     }
     let locale = ctx.prefs.locale.to_computed();
-    // Only an admin with Soulseek downloads gets `canAcquireSoulseek` (D-304).
-    let can_grab = Value::new(false);
-    get_driver().spawn(bind!(ctx, can_grab, async move {
-        if let Ok(cap) = ctx
-            .client
-            .get::<crate::api::soulseek::Capability>(crate::api::soulseek::PUBLIC_CONFIG_PATH)
-            .await
-        {
-            can_grab.set(cap.soulseek);
-        }
-    }));
+    let can_grab = grab_capability(ctx);
     let artist = detail.artist.name.clone();
     let cards: Vec<DomNode> = detail
         .available_albums
@@ -303,8 +293,24 @@ fn not_in_library(ctx: &Ctx, detail: &ArtistDetail, token: Option<&str>) -> DomN
     }
 }
 
+/// Whether this caller may grab albums: only an admin with Soulseek downloads gets
+/// `canAcquireSoulseek` (D-304). False until the server answers.
+pub(crate) fn grab_capability(ctx: &Ctx) -> Value<bool> {
+    let can_grab = Value::new(false);
+    get_driver().spawn(bind!(ctx, can_grab, async move {
+        if let Ok(cap) = ctx
+            .client
+            .get::<crate::api::soulseek::Capability>(crate::api::soulseek::PUBLIC_CONFIG_PATH)
+            .await
+        {
+            can_grab.set(cap.soulseek);
+        }
+    }));
+    can_grab
+}
+
 /// The "Download" button of a missing album (D-401) and the grab's answer after it.
-fn grab_action(ctx: &Ctx, can: &Value<bool>, artist: &str, album: &str) -> DomNode {
+pub(crate) fn grab_action(ctx: &Ctx, can: &Value<bool>, artist: &str, album: &str) -> DomNode {
     use crate::api::soulseek::{Grab, grab_album, grab_status};
     // `None`: not asked yet; `Some(None)`: the POST is out.
     let grab: Value<Option<Option<Grab>>> = Value::new(None);

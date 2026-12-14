@@ -92,6 +92,7 @@ use vertigo::{Computed, DomNode, Value, bind, dom, get_driver};
 use crate::api::client::load;
 use crate::components::{Card, Kind, media_card, media_grid};
 use crate::i18n::{Msg, album_count};
+use crate::icons::icon;
 use crate::route::Route;
 use crate::tracklist::compact_rows;
 use crate::ui::{Ctx, cover_url, empty_state, fixed_text, resource_view};
@@ -172,6 +173,51 @@ fn mode_bar(ctx: &Ctx, mode: &Value<Mode>) -> DomNode {
         }))
     }));
     dom! { <div role="group" aria-label={ctx.prefs.text(Msg::SearchModes)} class="page-shell flex flex-wrap gap-2 pt-6">{..buttons}{peer}</div> }
+}
+
+/// MusicBrainz artists (D-403): each opens its discovery page, or the library page when held.
+fn discover_artists(ctx: &Ctx, hits: &[crate::api::discover::ArtistHit]) -> DomNode {
+    if hits.is_empty() {
+        return dom! { <span class="hidden" /> };
+    }
+    let rows: Vec<DomNode> = hits
+        .iter()
+        .map(|h| {
+            let href = match &h.library_id {
+                Some(id) => Route::Artist { id: id.clone() }.to_string(),
+                None => Route::DiscoverArtist { mbid: h.mbid.clone() }.to_string(),
+            };
+            let name = h.name.clone();
+            let facts: String = [h.disambiguation.clone(), h.country.clone()]
+                .into_iter()
+                .flatten()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" • ");
+            let held = if h.library_id.is_some() {
+                dom! { <span class="shrink-0 text-micro font-semibold rounded px-1.5 py-px bg-brand/15 text-brand">{ctx.prefs.text(Msg::DiscoverInLibraryBadge)}</span> }
+            } else {
+                dom! { <span class="hidden" /> }
+            };
+            dom! {
+                <a data-testid="discover-artist-hit" href={href}
+                    class="flex items-center gap-3 px-3 py-2 rounded-lg border border-white/5 hover:border-brand/30 hover:bg-brand/5 transition">
+                    {icon("user", "w-5 h-5 shrink-0 text-[var(--text-muted)]")}
+                    <div class="min-w-0 flex-1">
+                        <p class="text-sm font-semibold text-white truncate">{name}</p>
+                        <p class="text-xs text-[var(--text-muted)] truncate">{facts}</p>
+                    </div>
+                    {held}
+                </a>
+            }
+        })
+        .collect();
+    dom! {
+        <section data-testid="discover-artists" class="space-y-2">
+            <h2 class="text-sm font-semibold text-[var(--text-secondary)]">{ctx.prefs.text(Msg::DiscoverArtists)}</h2>
+            <div class="grid gap-2 md:grid-cols-2">{..rows}</div>
+        </section>
+    }
 }
 
 fn discovery_results(
@@ -269,6 +315,19 @@ pub fn render(ctx: &Ctx) -> DomNode {
         // The query is the user's own text: shown as typed, never translated.
         let heading = fixed_text(q.clone());
         if mode == Mode::Discover {
+            let artists = {
+                let q = q.clone();
+                let found = load(bind!(ctx, async move {
+                    crate::api::discover::search_artists(&ctx.client, &q).await
+                }));
+                resource_view(
+                    &ctx.prefs,
+                    found,
+                    bind!(ctx, |hits: Rc<Vec<crate::api::discover::ArtistHit>>| {
+                        discover_artists(&ctx, &hits)
+                    }),
+                )
+            };
             let resource = load(bind!(ctx, async move {
                 crate::api::podcasts::search_shows(&ctx.client, &q).await
             }));
@@ -290,6 +349,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
                 dom! {
                     <div class="space-y-4">
                         <p class="t-meta">{ctx.prefs.text(Msg::SearchDiscoverHint)}</p>
+                        {artists}
                         {pill}{results}
                     </div>
                 },

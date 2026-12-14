@@ -83,6 +83,11 @@ pub enum Route {
     Artist {
         id: String,
     },
+    /// `/artist?mbid=<uuid>`: an artist found by the search, library or not (D-403; upstream
+    /// opens the same page by MBID).
+    DiscoverArtist {
+        mbid: String,
+    },
     /// `/changelog`: every release, newest first (upstream `app/changelog/page.tsx`). Its fragment
     /// (`/changelog#<version>`) is a deep link the page reads itself.
     Changelog,
@@ -157,8 +162,9 @@ impl Route {
                 Ok(Some(id)) => Route::Album { id },
                 _ => Route::NotFound,
             },
-            "/artist" => match param("id") {
-                Ok(Some(id)) => Route::Artist { id },
+            "/artist" => match (param("id"), param("mbid")) {
+                (Ok(Some(id)), _) => Route::Artist { id },
+                (Ok(None), Ok(Some(mbid))) => Route::DiscoverArtist { mbid },
                 _ => Route::NotFound,
             },
             "/podcasts/show" => match (param("id"), raw(query, "itunesId")) {
@@ -241,6 +247,7 @@ impl fmt::Display for Route {
             Route::Mix { id } => write!(f, "/mix?id={id}"),
             Route::Album { id } => write!(f, "/album?id={id}"),
             Route::Artist { id } => write!(f, "/artist?id={id}"),
+            Route::DiscoverArtist { mbid } => write!(f, "/artist?mbid={mbid}"),
             Route::Changelog => f.write_str("/changelog"),
             Route::NotFound => f.write_str("/404"),
         }
@@ -495,6 +502,10 @@ mod tests {
         assert_eq!(album.to_string(), format!("/album?id={ID}"));
         assert_eq!(Route::new(&format!("/album?id={ID}")), album);
         assert_eq!(Route::new(&format!("/album/?id={ID}#x")), album);
+        let found = Route::DiscoverArtist { mbid: ID.into() };
+        assert_eq!(found.to_string(), format!("/artist?mbid={ID}"));
+        assert_eq!(Route::new(&found.to_string()), found);
+        assert_eq!(Route::new("/artist?mbid=../x"), Route::NotFound);
         let artist = Route::Artist { id: ID.into() };
         assert_eq!(artist.to_string(), format!("/artist?id={ID}"));
         assert_eq!(Route::new(&format!("/artist?x=1&id={ID}")), artist);

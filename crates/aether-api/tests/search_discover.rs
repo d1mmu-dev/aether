@@ -69,17 +69,16 @@ async fn discover_empty_q(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
-async fn discover_music_is_empty_until_m7(pool: PgPool) {
+async fn discover_music_asks_musicbrainz_not_apple(pool: PgPool) {
     let env = env(pool).await;
     let res = env.get("/api/search/discover?q=dungeons").await;
     res.assert_status_ok();
     let body: Value = res.json();
+    // The recording has no MusicBrainz answer: an empty section.
     assert_eq!(body["results"].as_array().unwrap().len(), 0);
     assert!(body["aliasInfo"].is_null());
-    assert!(
-        env.replay.asked().is_empty(),
-        "music search must not ask Apple"
-    );
+    let asked = env.replay.asked();
+    assert!(asked.iter().all(|a| a.contains("/artist?")), "{asked:?}");
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]

@@ -7,6 +7,7 @@ use crate::state::AppState;
 mod api_keys;
 mod auth;
 mod cover_art;
+mod discover_artist;
 mod enrichment;
 mod events;
 mod health;
@@ -55,6 +56,7 @@ pub fn router(state: AppState) -> Router {
         .merge(soulseek::routes())
         .merge(soulseek_downloads::routes())
         .merge(soulseek_albums::routes())
+        .merge(discover_artist::routes())
         .merge(soulseek_network::routes())
         .merge(soulseek_account_routes())
         .merge(events::routes())

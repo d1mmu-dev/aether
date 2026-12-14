@@ -8,6 +8,7 @@
 use std::time::Duration;
 
 use aether_db::http_cache::{self, CacheOutcome};
+use aether_net::Outcome;
 use axum::extract::{Query, RawQuery, State};
 use axum::http::HeaderMap;
 use axum::routing::get;
@@ -78,15 +79,69 @@ fn to_item(r: &Value) -> Value {
     })
 }
 
+/// One MusicBrainz artist as a discover item (upstream's `type: "music"` entry).
+fn artist_item(a: &aether_ident::musicbrainz::Artist) -> Value {
+    json!({
+        "type": "music",
+        "id": a.id,
+        "mbid": a.id,
+        "name": a.name,
+        "disambiguation": a.disambiguation,
+        "country": a.country,
+        "kind": a.kind,
+        "url": format!("https://musicbrainz.org/artist/{}", a.id),
+        "image": Value::Null,
+    })
+}
+
+/// Sets `libraryId` on each artist item whose MBID a library artist has (after the cache, so
+/// the library's current state shows).
+async fn with_library_ids(state: &AppState, payload: &mut Value) -> Result<(), ApiError> {
+    let Some(items) = payload["results"].as_array_mut() else {
+        return Ok(());
+    };
+    let mbids: Vec<uuid::Uuid> = items
+        .iter()
+        .filter(|i| i["type"] == "music")
+        .filter_map(|i| i["mbid"].as_str()?.parse().ok())
+        .collect();
+    if mbids.is_empty() {
+        return Ok(());
+    }
+    let owned: std::collections::HashMap<uuid::Uuid, uuid::Uuid> = sqlx::query_as::<
+        _,
+        (uuid::Uuid, uuid::Uuid),
+    >(
+        "SELECT DISTINCT ON (mbid) mbid, id FROM artists WHERE mbid = ANY($1) ORDER BY mbid, id",
+    )
+    .bind(&mbids)
+    .fetch_all(&state.pool)
+    .await?
+    .into_iter()
+    .collect();
+    for item in items.iter_mut().filter(|i| i["type"] == "music") {
+        let id = item["mbid"].as_str().and_then(|m| m.parse().ok());
+        item["libraryId"] = json!(id.and_then(|m: uuid::Uuid| owned.get(&m)));
+    }
+    Ok(())
+}
+
 /// Labels the podcast results (D-207, spec S3) and applies the AI filter.
 async fn labelled(
     state: &AppState,
     mut payload: Value,
     filter: AiFilter,
 ) -> Result<(HeaderMap, Json<Value>), ApiError> {
-    let results = payload["results"].as_array().cloned().unwrap_or_default();
-    let (results, hidden) = label_apple_items(state, &results, "id", filter).await?;
-    payload["results"] = json!(results);
+    with_library_ids(state, &mut payload).await?;
+    // Only the podcasts carry AI labels; artists come first, as upstream.
+    let (artists, podcasts): (Vec<Value>, Vec<Value>) = payload["results"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .partition(|i| i["type"] == "music");
+    let (podcasts, hidden) = label_apple_items(state, &podcasts, "id", filter).await?;
+    payload["results"] = json!(artists.into_iter().chain(podcasts).collect::<Vec<_>>());
     Ok((filter.headers(hidden), Json(payload)))
 }
 
@@ -128,8 +183,15 @@ async fn discover(
 
     let mut results = Vec::new();
     let mut cacheable = true;
-    // The music part (artists/tracks) answers empty until M7 (D-209), for both "music" and
-    // the music half of "all".
+    // Artists from MusicBrainz (D-403; upstream also lists library tracks here, which the
+    // library search already shows).
+    if kind == "music" || kind == "all" {
+        match aether_ident::musicbrainz::discover_artists(&state.net, &q).await {
+            Outcome::Answered(found) => results.extend(found.iter().map(artist_item)),
+            Outcome::Absent(_) => {}
+            _ => cacheable = false,
+        }
+    }
     if kind == "podcasts" || kind == "all" {
         match state.podcast_catalog.search(&q, limit as u32).await {
             Ok(items) => results.extend(items.iter().map(to_item)),
