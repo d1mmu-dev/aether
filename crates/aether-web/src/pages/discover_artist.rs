@@ -7,7 +7,7 @@ use std::rc::Rc;
 use vertigo::{Computed, DomElement, DomNode, bind, dom, get_driver};
 
 use super::album::{Hero, Loader, SMALL_BUTTON, hero, loading_view, page_message, retry_button};
-use super::artist::{grab_action, grab_capability};
+use super::artist::{grab_action, grab_capability, grab_quality_picker};
 use crate::api::discover::{self, Artist};
 use crate::components::{Card, Kind, media_card, media_grid, section_header};
 use crate::i18n::{self, Msg};
@@ -136,7 +136,10 @@ fn body(ctx: &Ctx, artist: &Rc<Artist>) -> DomNode {
         .child(dom! {
             <div class="page-shell page-end py-6 space-y-10">
                 <section data-testid="discover-artist-albums">
-                    {section_header(Kind::Album, ctx.prefs.text(Msg::Discography), count)}
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        {section_header(Kind::Album, ctx.prefs.text(Msg::Discography), count)}
+                        {grab_quality_picker(ctx, &can_grab)}
+                    </div>
                     {albums}
                 </section>
             </div>

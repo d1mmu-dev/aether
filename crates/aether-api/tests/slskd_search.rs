@@ -953,3 +953,76 @@ async fn an_album_grab_queues_the_best_folder(pool: PgPool) {
         .await;
     assert_eq!(other.status_code(), StatusCode::FORBIDDEN);
 }
+
+/// D-404: one song of an album, MP3 asked: the matching MP3 file, into `<artist>/<album>/`.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_track_grab_queues_one_file_of_the_asked_quality(pool: PgPool) {
+    let answers = json!([
+        { "username": "mp3-peer", "hasFreeUploadSlot": false, "uploadSpeed": 9000, "queueLength": 0,
+          "files": [
+            { "filename": "M\\Daft Punk\\RAM\\08 - Get Lucky.mp3", "size": 9600000, "length": 240 },
+            { "filename": "M\\Daft Punk\\RAM\\09 - Beyond.mp3", "size": 9600000, "length": 240 }
+          ] },
+        { "username": "flac-peer", "hasFreeUploadSlot": true, "uploadSpeed": 100, "queueLength": 0,
+          "files": [
+            { "filename": "M\\Daft Punk\\RAM\\08 - Get Lucky.flac", "size": 30000000, "length": 240 }
+          ] }
+    ]);
+    let slskd = stub(answers, true).await;
+    let mut state: AppState = common::state(pool.clone())
+        .with_slskd_search_limits(fast(Duration::from_secs(2)))
+        .with_slskd_downloads(true);
+    state = state.with_net(net(&pool));
+    let (_, admin) = common::user_with_token(&state, "ana").await;
+    let server = TestServer::new(aether_api::router(state)).unwrap();
+    configure(
+        &server,
+        &admin,
+        json!({ "soulseekEnabled": true, "slskdUrl": slskd.url() }),
+    )
+    .await;
+    let bad = server
+        .post("/api/soulseek/albums")
+        .authorization_bearer(&admin)
+        .json(&json!({ "artist": "Daft Punk", "album": "RAM", "track": " " }))
+        .await;
+    assert_eq!(bad.status_code(), StatusCode::BAD_REQUEST);
+    let res = server
+        .post("/api/soulseek/albums")
+        .authorization_bearer(&admin)
+        .json(
+            &json!({ "artist": "Daft Punk", "album": "Random Access Memories",
+                       "track": "Get Lucky (feat. Pharrell Williams)", "quality": "mp3" }),
+        )
+        .await;
+    assert_eq!(res.status_code(), StatusCode::ACCEPTED, "{}", res.text());
+    let id = res.json::<Value>()["id"].as_str().unwrap().to_string();
+    let mut status = Value::Null;
+    for _ in 0..200 {
+        status = server
+            .get(&format!("/api/soulseek/albums/{id}"))
+            .authorization_bearer(&admin)
+            .await
+            .json();
+        if status["state"] != "searching" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        status,
+        json!({ "state": "queued", "files": 1, "skipped": 0 })
+    );
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT remote_username, dest_rel FROM slskd_downloads")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        [(
+            "mp3-peer".to_string(),
+            "Daft Punk/Random Access Memories/08 - Get Lucky.mp3".to_string()
+        )]
+    );
+}

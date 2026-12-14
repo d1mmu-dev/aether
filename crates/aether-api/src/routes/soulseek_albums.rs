@@ -2,6 +2,8 @@
 //! Soulseek once in the background, picks one folder (`soulseek_album::pick_folder`) and queues
 //! its audio files through the same durable downloads as `POST /soulseek/downloads`.
 //! `GET /soulseek/albums/{id}` answers where the grab is. Peer names and paths never leave here.
+//! With `track`, one song of the album instead (`soulseek_album::pick_file`); `quality`
+//! narrows the files (D-404).
 
 use std::time::Duration;
 
@@ -20,7 +22,7 @@ use uuid::Uuid;
 
 use crate::auth::AdminUser;
 use crate::error::ApiError;
-use crate::soulseek_album::{Status, pick_folder};
+use crate::soulseek_album::{Quality, Status, pick_file, pick_folder};
 use crate::state::AppState;
 
 /// A whole album search: peers answer over tens of seconds, the plain search stops at 10.
@@ -39,6 +41,11 @@ pub fn routes() -> Router<AppState> {
 struct GrabBody {
     artist: String,
     album: String,
+    /// One song of the album instead of the whole album.
+    #[serde(default)]
+    track: Option<String>,
+    #[serde(default)]
+    quality: Quality,
 }
 
 const DISABLED: &str = "Soulseek downloads are not enabled";
@@ -56,6 +63,14 @@ async fn grab(
             .map_err(|_| ApiError::BadRequest("Invalid artist or album name".into()))
     };
     let (artist, album) = (part(&body.artist)?, part(&body.album)?);
+    let track = match body.track.as_deref().map(str::trim) {
+        None => None,
+        Some(t) if t.is_empty() || t.chars().count() > 200 => {
+            return Err(ApiError::BadRequest("Invalid track title".into()));
+        }
+        Some(t) => Some(t.to_owned()),
+    };
+    let quality = body.quality;
     let kv = state.settings.get().await?;
     let url = kv
         .soulseek_enabled
@@ -73,7 +88,11 @@ async fn grab(
         }
         _ => ApiError::Conflict("Outbound connections are turned off"),
     })?;
-    let query = format!("{} {}", artist.as_str(), album.as_str());
+    let query = format!(
+        "{} {}",
+        artist.as_str(),
+        track.as_deref().unwrap_or(album.as_str())
+    );
     let grabs = state.soulseek.grabs.clone();
     let id = grabs.open(user.profile);
     let mut limits = (*state.soulseek.limits).clone();
@@ -105,7 +124,11 @@ async fn grab(
             grabs.set(id, Status::Failed);
             return;
         }
-        let Some(folder) = pick_folder(&answers, artist.as_str(), album.as_str()) else {
+        let picked = match &track {
+            Some(t) => pick_file(&answers, artist.as_str(), t, quality),
+            None => pick_folder(&answers, artist.as_str(), album.as_str(), quality),
+        };
+        let Some(folder) = picked else {
             grabs.set(id, Status::NotFound);
             return;
         };

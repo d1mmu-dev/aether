@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use aether_core::profile::ProfileId;
 use aether_net::slskd::{SearchFile, SearchResponse};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Folders with more audio files than this are collections or discographies, not an album.
@@ -66,20 +66,69 @@ fn is_lossless(path: &str) -> bool {
     p.ends_with(".flac") || p.ends_with(".alac") || p.ends_with(".wav") || p.ends_with(".aiff")
 }
 
-/// Lossless, clean, free slot, files, shorter queue, upload speed.
+/// The quality a grab asks for (D-404).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Quality {
+    /// Lossless when a peer has it, else the best lossy.
+    #[default]
+    Best,
+    /// FLAC, ALAC, WAV or AIFF only.
+    Lossless,
+    /// MP3 only, 320 kbit/s first (smaller files).
+    Mp3,
+}
+
+/// The lowest bit rate counted as a 320 kbit/s MP3 (sizes and lengths are rounded).
+const MP3_HIGH_KBPS: u64 = 300;
+
+fn is_mp3(path: &str) -> bool {
+    path.to_lowercase().ends_with(".mp3")
+}
+
+impl Quality {
+    /// Whether this quality accepts the file at all.
+    fn accepts(self, f: &SearchFile) -> bool {
+        match self {
+            Quality::Best => true,
+            Quality::Lossless => is_lossless(&f.filename),
+            Quality::Mp3 => is_mp3(&f.filename),
+        }
+    }
+
+    /// Whether these files are the preferred kind of this quality.
+    fn preferred(self, files: &[&SearchFile]) -> bool {
+        match self {
+            Quality::Best | Quality::Lossless => files.iter().all(|f| is_lossless(&f.filename)),
+            Quality::Mp3 => files.iter().all(|f| f.bitrate >= MP3_HIGH_KBPS),
+        }
+    }
+}
+
+/// Preferred quality, clean, free slot, files, shorter queue, upload speed.
 type Rank = (bool, bool, bool, usize, std::cmp::Reverse<u64>, u64);
 
 /// The best folder for `album` by `artist`: its last path part names the album (edition
-/// markers aside), its whole path names the artist, it holds 2 to [`MAX_FILES`] audio files.
-/// Lossless only when the folder has any. Ranked by lossless, no repeated track number
-/// ([`is_clean`]), a free upload slot, more files, a shorter queue, then upload speed.
-pub fn pick_folder(responses: &[SearchResponse], artist: &str, album: &str) -> Option<Folder> {
+/// markers aside), its whole path names the artist, it holds 2 to [`MAX_FILES`] audio files
+/// that `quality` accepts. With [`Quality::Best`], lossless only when the folder has any.
+/// Ranked by the preferred quality, no repeated track number ([`is_clean`]), a free upload
+/// slot, more files, a shorter queue, then upload speed.
+pub fn pick_folder(
+    responses: &[SearchResponse],
+    artist: &str,
+    album: &str,
+    quality: Quality,
+) -> Option<Folder> {
     let album = aether_ident::text::strip_album_edition(album);
     let mut best: Option<(Rank, Folder)> = None;
     for r in responses {
         let mut folders: HashMap<&str, Vec<&SearchFile>> = HashMap::new();
         for f in &r.files {
-            if f.size == 0 || f.size > MAX_FILE_BYTES || !is_audio(&f.filename) {
+            if f.size == 0
+                || f.size > MAX_FILE_BYTES
+                || !is_audio(&f.filename)
+                || !quality.accepts(f)
+            {
                 continue;
             }
             let dir = f
@@ -103,7 +152,7 @@ pub fn pick_folder(responses: &[SearchResponse], artist: &str, album: &str) -> O
                 continue;
             }
             let rank = (
-                lossless,
+                quality.preferred(&files.iter().collect::<Vec<_>>()),
                 is_clean(&files),
                 r.has_free_upload_slot,
                 files.len(),
@@ -116,6 +165,68 @@ pub fn pick_folder(responses: &[SearchResponse], artist: &str, album: &str) -> O
                     Folder {
                         username: r.username.clone(),
                         files,
+                    },
+                ));
+            }
+        }
+    }
+    best.map(|(_, f)| f)
+}
+
+/// Words that mark another version of a song when the wanted title lacks them.
+const OTHER_VERSION: [&str; 7] = [
+    "remix",
+    "live",
+    "instrumental",
+    "karaoke",
+    "acoustic",
+    "demo",
+    "edit",
+];
+
+/// The best single file for the track `title` by `artist` (D-404): its file name names the
+/// title (bracketed parts such as "(feat. X)" aside) and the same version words
+/// ([`OTHER_VERSION`]: a remix only for a remix), its whole path names the artist, `quality` accepts it. Ranked by the
+/// preferred quality, a free upload slot, a shorter queue, then upload speed.
+pub fn pick_file(
+    responses: &[SearchResponse],
+    artist: &str,
+    title: &str,
+    quality: Quality,
+) -> Option<Folder> {
+    let wanted = words(title);
+    let bare = title.split(['(', '[']).next().unwrap_or(title).trim();
+    let title = if words(bare).is_empty() { title } else { bare };
+    type FileRank = (bool, bool, std::cmp::Reverse<u64>, u64);
+    let mut best: Option<(FileRank, Folder)> = None;
+    for r in responses {
+        for f in &r.files {
+            if f.size == 0
+                || f.size > MAX_FILE_BYTES
+                || !is_audio(&f.filename)
+                || !quality.accepts(f)
+            {
+                continue;
+            }
+            let leaf = words(f.filename.rsplit(['\\', '/']).next().unwrap_or(""));
+            let other = OTHER_VERSION
+                .iter()
+                .any(|w| leaf.iter().any(|l| l == w) != wanted.iter().any(|t| t == w));
+            if other || !names(&leaf, title) || !names(&words(&f.filename), artist) {
+                continue;
+            }
+            let rank = (
+                quality.preferred(&[f]),
+                r.has_free_upload_slot,
+                std::cmp::Reverse(r.queue_length),
+                r.upload_speed,
+            );
+            if best.as_ref().is_none_or(|(b, _)| rank > *b) {
+                best = Some((
+                    rank,
+                    Folder {
+                        username: r.username.clone(),
+                        files: vec![f.clone()],
                     },
                 ));
             }
@@ -246,7 +357,7 @@ mod tests {
                 "x/Bathory - Hammerheart/03.flac",
             ],
         );
-        let pick = pick_folder(&[mp3, wrong, flac], "Bathory", "Octagon").unwrap();
+        let pick = pick_folder(&[mp3, wrong, flac], "Bathory", "Octagon", Quality::Best).unwrap();
         assert_eq!(pick.username, "flac");
         assert_eq!(
             pick.files
@@ -274,7 +385,10 @@ mod tests {
                 ],
             ),
         ];
-        assert_eq!(pick_folder(&peers, "Bathory", "Octagon"), None);
+        assert_eq!(
+            pick_folder(&peers, "Bathory", "Octagon", Quality::Best),
+            None
+        );
         let words = [peer(
             "e",
             true,
@@ -284,9 +398,14 @@ mod tests {
             ],
         )];
         assert_eq!(
-            pick_folder(&words, "Perturbator", "Dangerous Days (Deluxe Edition)")
-                .unwrap()
-                .username,
+            pick_folder(
+                &words,
+                "Perturbator",
+                "Dangerous Days (Deluxe Edition)",
+                Quality::Best
+            )
+            .unwrap()
+            .username,
             "e"
         );
         let nested = [peer(
@@ -295,7 +414,9 @@ mod tests {
             &["Bathory/Octagon/01.flac", "Bathory/Octagon/02.flac"],
         )];
         assert_eq!(
-            pick_folder(&nested, "Bathory", "Octagon").unwrap().username,
+            pick_folder(&nested, "Bathory", "Octagon", Quality::Best)
+                .unwrap()
+                .username,
             "d"
         );
         let twice = peer(
@@ -313,11 +434,91 @@ mod tests {
             &["Bathory/Octagon/01 A.flac", "Bathory/Octagon/02 B.flac"],
         );
         assert_eq!(
-            pick_folder(&[twice, once], "Bathory", "Octagon")
+            pick_folder(&[twice, once], "Bathory", "Octagon", Quality::Best)
                 .unwrap()
                 .username,
             "once"
         );
+    }
+
+    fn rated(path: &str, kbps: u64) -> SearchFile {
+        SearchFile {
+            bitrate: kbps,
+            ..file(path)
+        }
+    }
+
+    #[test]
+    fn the_quality_choice_filters_and_ranks_the_folders() {
+        let flac = peer(
+            "flac",
+            false,
+            &["Bathory/Octagon/01.flac", "Bathory/Octagon/02.flac"],
+        );
+        let mut low = peer("low", true, &[]);
+        low.files = vec![
+            rated("Bathory/Octagon/01.mp3", 192),
+            rated("Bathory/Octagon/02.mp3", 192),
+        ];
+        let mut high = peer("high", false, &[]);
+        high.files = vec![
+            rated("Bathory/Octagon/01.mp3", 320),
+            rated("Bathory/Octagon/02.mp3", 319),
+        ];
+        let all = [low.clone(), flac.clone(), high.clone()];
+        let pick = |peers: &[SearchResponse], q| {
+            pick_folder(peers, "Bathory", "Octagon", q).map(|f| f.username)
+        };
+        assert_eq!(pick(&all, Quality::Best).as_deref(), Some("flac"));
+        assert_eq!(pick(&all, Quality::Lossless).as_deref(), Some("flac"));
+        assert_eq!(pick(&all, Quality::Mp3).as_deref(), Some("high"));
+        assert_eq!(pick(&[low.clone(), high], Quality::Lossless), None);
+        // Best without any lossless: the free slot of the 192 kbit/s peer still counts.
+        assert_eq!(pick(&[low], Quality::Best).as_deref(), Some("low"));
+    }
+
+    #[test]
+    fn a_track_grab_picks_one_file_naming_the_title_and_artist() {
+        let peers = [
+            peer("remix", true, &["Daft Punk/RAM/08 Get Lucky (Remix).flac"]),
+            peer("other", true, &["Pharrell/08 Get Lucky.flac"]),
+            peer(
+                "mp3",
+                true,
+                &["Daft Punk - Random Access Memories/08 - Get Lucky.mp3"],
+            ),
+            peer(
+                "flac",
+                false,
+                &[
+                    "Music/Daft Punk/Random Access Memories/08 - Get Lucky.flac",
+                    "Music/Daft Punk/Random Access Memories/09 - Beyond.flac",
+                ],
+            ),
+        ];
+        let pick = pick_file(
+            &peers,
+            "Daft Punk",
+            "Get Lucky (feat. Pharrell Williams)",
+            Quality::Best,
+        )
+        .unwrap();
+        assert_eq!(pick.username, "flac");
+        assert_eq!(pick.files.len(), 1);
+        assert!(pick.files[0].filename.ends_with("08 - Get Lucky.flac"));
+        assert_eq!(
+            pick_file(&peers, "Daft Punk", "Get Lucky", Quality::Mp3)
+                .unwrap()
+                .username,
+            "mp3"
+        );
+        assert_eq!(
+            pick_file(&peers, "Daft Punk", "Get Lucky (Remix)", Quality::Best)
+                .unwrap()
+                .username,
+            "remix"
+        );
+        assert_eq!(pick_file(&peers, "Daft Punk", "Touch", Quality::Best), None);
     }
 
     #[test]

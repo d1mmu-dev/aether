@@ -13,8 +13,10 @@ use vertigo::{DomElement, DomNode, DropResource, Value, bind, dom, get_driver};
 
 use crate::api::library::{self, AlbumDetail};
 use crate::api::playlists::{self, AddBatchAnswer};
+use crate::api::soulseek::GrabRequest;
 use crate::i18n::{self, Msg};
 use crate::icons::icon;
+use crate::pages::artist::{grab_button, grab_quality_picker};
 use crate::pages::identification::present::Fence;
 use crate::pages::library_detail::{DetailState, album_title, album_year, disc_headers};
 use crate::player::queue_item;
@@ -441,6 +443,9 @@ fn album_body(
         </div>
     };
 
+    // Soulseek grabs of what the album lacks (D-404): the whole album and each missing song.
+    let can_grab = crate::pages::artist::grab_capability(ctx);
+    let lacks = !detail.missing_tracks().is_empty();
     let list = if detail.tracks.is_empty() {
         empty_state(
             "music",
@@ -463,11 +468,17 @@ fn album_body(
             .collect();
         let missing = detail.missing_tracks();
         let at = crate::pages::library_detail::missing_positions(&detail.tracks, &missing);
-        headers.extend(
-            at.into_iter()
-                .zip(&missing)
-                .map(|(at, m)| (at, missing_row(ctx, m))),
-        );
+        headers.extend(at.into_iter().zip(&missing).map(|(at, m)| {
+            let request = GrabRequest {
+                artist: album.artist.name.clone(),
+                album: title.clone(),
+                track: Some(m.title.clone()),
+            };
+            (
+                at,
+                missing_row(ctx, m, grab_button(ctx, &can_grab, request, None)),
+            )
+        }));
         // Stable: a disc header stays before the missing tracks at its index.
         headers.sort_by_key(|(at, _)| *at);
         library_rows_with(
@@ -483,6 +494,21 @@ fn album_body(
         dom! { <span class="hidden" /> }
     } else {
         add_album_button(ctx, &detail.tracks, alive)
+    };
+    let grabs = if lacks {
+        let request = GrabRequest {
+            artist: album.artist.name.clone(),
+            album: title.clone(),
+            track: None,
+        };
+        dom! {
+            <div data-testid="album-grab" class="flex flex-wrap items-center gap-3">
+                {grab_button(ctx, &can_grab, request, Some(Msg::GrabAlbum))}
+                {grab_quality_picker(ctx, &can_grab)}
+            </div>
+        }
+    } else {
+        dom! { <span class="hidden" /> }
     };
     let cover = cover_url(
         album.cover_art.as_deref().unwrap_or_default(),
@@ -514,9 +540,10 @@ fn album_body(
         // Upstream's faint palette wash under the hero.
         <div class="relative flex-1">
             <div aria-hidden="true" data-testid="page-tint" class="absolute inset-0 pointer-events-none [background:var(--page-tint,none)]"></div>
-            <div class="relative page-shell py-4 flex items-center gap-4">
+            <div class="relative page-shell py-4 flex flex-wrap items-center gap-4">
                 {play_buttons(ctx, &title, &detail.tracks, "album-play", crate::player::QueueSource::Album(album.id.to_string()))}
                 {actions}
+                {grabs}
             </div>
             <div class="relative page-shell page-end" data-testid="album-tracks">{list}</div>
         </div>
@@ -524,8 +551,9 @@ fn album_body(
     root.into()
 }
 
-/// A track of the album the library lacks (D-402): greyed, not playable.
-fn missing_row(ctx: &Ctx, m: &crate::api::library::MissingTrack) -> DomNode {
+/// A track of the album the library lacks (D-402): greyed, not playable; `grab` is its
+/// Soulseek button (D-404), outside the grey.
+fn missing_row(ctx: &Ctx, m: &crate::api::library::MissingTrack, grab: DomNode) -> DomNode {
     let number = m.number.to_string();
     let title = m.title.clone();
     let duration = m
@@ -534,13 +562,14 @@ fn missing_row(ctx: &Ctx, m: &crate::api::library::MissingTrack) -> DomNode {
         .unwrap_or_default();
     dom! {
         <div data-testid="album-missing-track" title={ctx.prefs.text(Msg::AlbumTrackMissing)}
-            class="grid grid-cols-[auto_1fr_auto] items-center gap-3 px-4 py-3 rounded-lg border-2 border-dashed border-white/5 opacity-40 select-none">
-            <div class="w-8 text-center text-sm tabular-nums font-bold text-[var(--text-muted)]">{number}</div>
-            <div class="min-w-0">
+            class="grid grid-cols-[auto_1fr_auto_auto] items-center gap-3 px-4 py-3 rounded-lg border-2 border-dashed border-white/5 select-none">
+            <div class="w-8 text-center text-sm tabular-nums font-bold text-[var(--text-muted)] opacity-40">{number}</div>
+            <div class="min-w-0 opacity-40">
                 <p class="text-sm font-bold truncate tracking-tight text-[var(--text-secondary)]">{title}</p>
                 <p class="text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::AlbumTrackMissing)}</p>
             </div>
-            <div class="text-right pr-2 text-xs tabular-nums text-[var(--text-muted)]">{duration}</div>
+            <div class="text-right pr-2 text-xs tabular-nums text-[var(--text-muted)] opacity-40">{duration}</div>
+            <div class="flex justify-end">{grab}</div>
         </div>
     }
 }

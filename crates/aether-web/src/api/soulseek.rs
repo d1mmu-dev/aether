@@ -151,10 +151,61 @@ struct GrabStarted {
     id: String,
 }
 
-/// Asks the server to find and queue `album` by `artist`; answers the grab's id.
-pub async fn grab_album(client: &ApiClient, artist: &str, album: &str) -> Result<String, ApiError> {
+/// The quality a grab asks for (D-404); the server's `quality` names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GrabQuality {
+    /// Lossless when found, else the best lossy.
+    #[default]
+    Best,
+    Lossless,
+    Mp3,
+}
+
+impl GrabQuality {
+    pub const ALL: [GrabQuality; 3] = [GrabQuality::Best, GrabQuality::Lossless, GrabQuality::Mp3];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GrabQuality::Best => "best",
+            GrabQuality::Lossless => "lossless",
+            GrabQuality::Mp3 => "mp3",
+        }
+    }
+
+    /// An unknown name is [`GrabQuality::Best`].
+    pub fn parse(name: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|q| q.name() == name)
+            .unwrap_or_default()
+    }
+}
+
+/// What one grab asks for: an album, or one song of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrabRequest {
+    pub artist: String,
+    pub album: String,
+    pub track: Option<String>,
+}
+
+pub fn grab_body(request: &GrabRequest, quality: GrabQuality) -> Value {
+    let mut body =
+        json!({ "artist": request.artist, "album": request.album, "quality": quality.name() });
+    if let Some(track) = &request.track {
+        body["track"] = json!(track);
+    }
+    body
+}
+
+/// Asks the server to find and queue an album or a song; answers the grab's id.
+pub async fn grab(
+    client: &ApiClient,
+    request: &GrabRequest,
+    quality: GrabQuality,
+) -> Result<String, ApiError> {
     let started: GrabStarted = client
-        .post(ALBUMS_PATH, &json!({ "artist": artist, "album": album }))
+        .post(ALBUMS_PATH, &grab_body(request, quality))
         .await?;
     Ok(started.id)
 }
@@ -419,6 +470,25 @@ pub async fn reconcile(client: &ApiClient, id: &str, cancelled: bool) -> Result<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_grab_body_names_the_quality_and_the_optional_track() {
+        use super::{GrabQuality, GrabRequest, grab_body};
+        let mut r = GrabRequest {
+            artist: "Daft Punk".into(),
+            album: "RAM".into(),
+            track: None,
+        };
+        assert_eq!(
+            grab_body(&r, GrabQuality::default()),
+            serde_json::json!({"artist": "Daft Punk", "album": "RAM", "quality": "best"})
+        );
+        r.track = Some("Get Lucky".into());
+        assert_eq!(grab_body(&r, GrabQuality::Mp3)["track"], "Get Lucky");
+        assert_eq!(grab_body(&r, GrabQuality::Mp3)["quality"], "mp3");
+        assert_eq!(GrabQuality::parse("lossless"), GrabQuality::Lossless);
+        assert_eq!(GrabQuality::parse("??"), GrabQuality::Best);
+    }
+
     #[test]
     fn grab_states_decode() {
         use super::Grab;
