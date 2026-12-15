@@ -18,6 +18,14 @@ fn main() -> anyhow::Result<()> {
     {
         std::process::exit(aether_library::sandbox::exec_main(args));
     }
+    // `aether precompile-ssr`: the SSR module, compiled in a process of its own (D-407).
+    let mut args = std::env::args_os().skip(1);
+    if args
+        .next()
+        .is_some_and(|a| a == aether_server::web_ssr::PRECOMPILE_SUBCOMMAND)
+    {
+        std::process::exit(aether_server::web_ssr::precompile_main(args));
+    }
     hub()
 }
 
@@ -76,7 +84,8 @@ async fn hub() -> anyhow::Result<()> {
     // First, so a bad build or a busy port fails the start with nothing else running. The
     // server and the SSR task are one unit: see `web_ssr` for the crash-and-restart policy.
     let mut web_ssr = match &config.web_build_dir {
-        Some(dir) => Some(
+        Some(dir) => Some({
+            aether_server::web_ssr::precompile(dir, &config.data_dir.join("cache/ssr")).await;
             aether_server::web_ssr::WebSsr::start(
                 dir,
                 config.web_ssr_port,
@@ -84,8 +93,8 @@ async fn hub() -> anyhow::Result<()> {
                 stop.clone(),
             )
             .await
-            .context("starting the embedded aether-web SSR server")?,
-        ),
+            .context("starting the embedded aether-web SSR server")?
+        }),
         None => None,
     };
 

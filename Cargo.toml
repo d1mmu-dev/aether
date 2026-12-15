@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "tools/record-fixtures"]
+# A patched vertigo-cli (D-407, see its AETHER-PATCH.md): a dependency, not a member.
+exclude = ["vendor/vertigo-cli"]
 
 [workspace.package]
 version = "0.3.0"
@@ -165,3 +167,6 @@ opt-level = 3
 
 [profile.dev.package.sha2]
 opt-level = 3
+
+[patch.crates-io]
+vertigo-cli = { path = "vendor/vertigo-cli" }

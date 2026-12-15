@@ -584,10 +584,12 @@ dependencies = [
  "axum-test",
  "base64 0.22.1",
  "futures",
+ "hex",
  "hyper",
  "hyper-util",
  "reqwest",
  "serde_json",
+ "sha2 0.11.0",
  "sqlx",
  "subtle",
  "tempfile",
@@ -6036,8 +6038,6 @@ dependencies = [
 [[package]]
 name = "vertigo-cli"
 version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "55e5dac554740d84e43bfb2386a221e9abcc3f5f5637aab0b34fe16723b85fcd"
 dependencies = [
  "actix-cors",
  "actix-files",
