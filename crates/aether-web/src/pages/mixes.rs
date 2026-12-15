@@ -127,6 +127,14 @@ fn page_message(ctx: &Ctx, title: Msg, text: Msg, action: DomNode) -> DomNode {
 
 fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
     let mix = &detail.mix;
+    crate::breadcrumbs::set(
+        ctx,
+        Route::Mix { id: id.to_owned() },
+        vec![crate::breadcrumbs::Crumb::name(
+            &crate::server_names::server_text(ctx.prefs.current(), &mix.name),
+            None,
+        )],
+    );
     let token = ctx.session.media_token();
     let queue: Vec<_> = detail.tracks.iter().map(mix_item).collect();
     let source = crate::player::QueueSource::Mix(id.to_owned());

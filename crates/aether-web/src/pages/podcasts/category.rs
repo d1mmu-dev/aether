@@ -85,6 +85,17 @@ fn chart_list(ctx: &Ctx, id: u32, show_ai: bool) -> DomNode {
 }
 
 pub fn render(ctx: &Ctx, id: u32) -> DomNode {
+    get_driver().spawn(bind!(ctx, async move {
+        if let Ok(all) = api::categories(&ctx.client).await
+            && let Some(cat) = all.iter().find(|cat| cat.id as u32 == id)
+        {
+            crate::breadcrumbs::set(
+                &ctx,
+                crate::route::Route::PodcastCategory { id },
+                vec![crate::breadcrumbs::Crumb::name(&cat.name, None)],
+            );
+        }
+    }));
     let names = load(bind!(
         ctx,
         async move { api::categories(&ctx.client).await }

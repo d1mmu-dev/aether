@@ -4,6 +4,7 @@
 use vertigo::{Computed, DomNode, Value, bind, dom, get_driver};
 
 use crate::i18n::Msg;
+use crate::icons::icon;
 use crate::route::Route;
 use crate::ui::Ctx;
 
@@ -85,7 +86,7 @@ pub fn base(route: &Route) -> Vec<Crumb> {
         Route::Settings => vec![C::here(Msg::SettingsTitle)],
         Route::Changelog => vec![C::here(Msg::ChangelogTitle)],
         Route::Identification { .. } => vec![C::here(Msg::IdentTitle)],
-        Route::Mix { .. } => vec![C::link(Msg::Home, Route::Home), C::here(Msg::MixEyebrow)],
+        Route::Mix { .. } => vec![C::here(Msg::MixEyebrow)],
         Route::Home
         | Route::Login
         | Route::Setup
@@ -96,10 +97,16 @@ pub fn base(route: &Route) -> Vec<Crumb> {
     }
 }
 
-/// The whole trail of `route`: its own steps, then the page's when they are for this page.
+/// The whole trail of `route`: Home, its own steps, then the page's when they are for this
+/// page. Empty on Home and the pages outside the app.
 pub fn trail(route: &Route, tail: &(Route, Vec<Crumb>)) -> Vec<Crumb> {
-    let mut steps = base(route);
-    if !steps.is_empty() && tail.0 == route.page() {
+    let own = base(route);
+    if own.is_empty() {
+        return own;
+    }
+    let mut steps = vec![Crumb::link(Msg::Home, Route::Home)];
+    steps.extend(own);
+    if tail.0 == route.page() {
         steps.extend(tail.1.iter().cloned());
     }
     steps
@@ -117,21 +124,29 @@ pub fn view(ctx: &Ctx, route: Computed<Route>) -> DomNode {
             .into_iter()
             .enumerate()
             .map(|(i, step)| {
+                if i == 0 {
+                    // Home, as the house of the navigation.
+                    let href = step.href.unwrap_or_default();
+                    return dom! {
+                        <li class="flex items-center shrink-0">
+                            <a href={href} data-testid="breadcrumbs-home" aria-label={ctx.prefs.text(Msg::Home)} title={ctx.prefs.text(Msg::Home)}
+                                class="rounded p-0.5 hover:text-white focus-visible:ring-2 focus-visible:ring-brand/60">
+                                {icon("house", "w-3.5 h-3.5")}
+                            </a>
+                        </li>
+                    };
+                }
                 let text = match step.label {
                     Label::Msg(m) => ctx.prefs.text(m),
                     Label::Text(t) => Computed::from(move |_| t.clone()),
                 };
-                let sep = if i == 0 {
-                    dom! { <span class="hidden" /> }
-                } else {
-                    dom! { <span aria-hidden="true" class="opacity-50">"›"</span> }
-                };
+                let sep = icon("chevron-right", "w-3 h-3 shrink-0 opacity-50");
                 let step = match step.href {
                     Some(href) => dom! {
-                        <a href={href} class="hover:text-white hover:underline truncate">{text}</a>
+                        <a href={href} class="hover:text-white hover:underline truncate max-w-[12rem] md:max-w-[20rem]">{text}</a>
                     },
                     None if i == last => dom! {
-                        <span aria-current="page" class="text-[var(--text-secondary)] truncate">{text}</span>
+                        <span aria-current="page" class="font-medium text-[var(--text-secondary)] truncate max-w-[16rem] md:max-w-[28rem]">{text}</span>
                     },
                     None => dom! { <span class="truncate">{text}</span> },
                 };
@@ -158,11 +173,12 @@ mod tests {
         let album = Route::DiscoverAlbum { mbid: ID.into() };
         let names = vec![Crumb::name("Mrozu", None)];
         let steps = trail(&album, &(album.clone(), names.clone()));
-        assert_eq!(steps.len(), 3);
-        assert_eq!(steps[0].href.as_deref(), Some("/search"));
-        assert_eq!(steps[2].label, Label::Text("Mrozu".into()));
+        assert_eq!(steps.len(), 4);
+        assert_eq!(steps[0].href.as_deref(), Some("/"));
+        assert_eq!(steps[1].href.as_deref(), Some("/search"));
+        assert_eq!(steps[3].label, Label::Text("Mrozu".into()));
         // A name set by the page before is not this page's.
-        assert_eq!(trail(&album, &(Route::Search, names)).len(), 2);
+        assert_eq!(trail(&album, &(Route::Search, names)).len(), 3);
     }
 
     #[test]

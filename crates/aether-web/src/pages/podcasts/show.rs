@@ -290,6 +290,13 @@ fn similar(ctx: &Ctx, id: String, show_ai: &ShowAi) -> DomNode {
 }
 
 fn show_page(ctx: &Ctx, detail: Rc<ShowDetail>, show_ai: &ShowAi, reload: &Value<u32>) -> DomNode {
+    crate::breadcrumbs::set(
+        ctx,
+        Route::PodcastShow {
+            id: detail.id.to_string(),
+        },
+        vec![crate::breadcrumbs::Crumb::name(&detail.title, None)],
+    );
     let token = ctx.session.media_token();
     let following = Value::new(detail.is_subscribed);
     let busy = Value::new(false);
@@ -413,6 +420,13 @@ pub fn render(ctx: &Ctx, id: String) -> DomNode {
 }
 
 fn preview_page(ctx: &Ctx, p: Rc<Preview>) -> DomNode {
+    crate::breadcrumbs::set(
+        ctx,
+        Route::PodcastPreview {
+            itunes_id: p.itunes_id.clone(),
+        },
+        vec![crate::breadcrumbs::Crumb::name(&p.title, None)],
+    );
     if let Some(id) = p.subscribed_podcast_id {
         // Already followed: open its page in place of the preview (upstream `router.replace`).
         // Deferred: a route write is not allowed while this view renders.
