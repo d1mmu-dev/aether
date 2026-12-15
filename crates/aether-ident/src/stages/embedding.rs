@@ -561,20 +561,29 @@ pub enum TextEmbeddingError {
     Invalid(String),
     /// The blocking worker panicked or was cancelled.
     Worker(String),
-    /// The interactive vibe search exceeded its 15-second inference budget.
+    /// The interactive vibe search exceeded its budget (15 s, 60 s while the encoder loads).
     Timeout,
 }
 
-/// Interactive text embedding deadline, including lazy model initialization. This does not
-/// normalize again: `embed_text` already returns a unit vector. Blocking inference retains
-/// its runtime/session reservation even if the waiting request times out.
+/// Interactive text embedding deadline: 15 s, or 60 s when the encoder is not in memory
+/// (D-408: building it takes seconds, longer on a small CPU). This does not normalize again:
+/// `embed_text` already returns a unit vector. Blocking inference retains its runtime/session
+/// reservation even if the waiting request times out.
 pub async fn vibe_embed_text(
     ctx: &IdentCtx,
     text: &str,
     provider: &dyn TextEmbedder,
 ) -> Result<[f32; 512], TextEmbeddingError> {
+    let cold = ctx
+        .embedding_runtime
+        .text_runtime
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|r| r.as_ref().is_ok_and(|t| !t.is_loaded()));
+    let budget = if cold { 60 } else { 15 };
     tokio::time::timeout(
-        std::time::Duration::from_secs(15),
+        std::time::Duration::from_secs(budget),
         provider.embed(ctx, text),
     )
     .await
