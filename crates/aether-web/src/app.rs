@@ -65,6 +65,7 @@ pub fn render() -> DomNode {
         refresh: Value::new(0),
         playlists_rev: Value::new(0),
         profiles_rev: Value::new(0),
+        crumbs: crate::breadcrumbs::tail(),
         query: Value::new(String::new()),
         refine: Value::new(Refine::default()),
         refine_open: Value::new(false),
@@ -220,6 +221,7 @@ pub fn render() -> DomNode {
                 Route::Album { id } => pages::album::render(&ctx, id),
                 Route::Artist { id } => pages::artist::render(&ctx, id),
                 Route::DiscoverArtist { mbid } => pages::discover_artist::render(&ctx, mbid),
+                Route::DiscoverAlbum { mbid } => pages::discover_album::render(&ctx, mbid),
                 Route::Changelog => pages::changelog::render(&ctx.prefs, &ctx.client),
                 Route::NotFound => pages::not_found(&ctx.prefs),
             }

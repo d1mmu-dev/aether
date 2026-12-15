@@ -760,6 +760,50 @@ pub async fn discover_artist(net: &Net, id: Mbid) -> Outcome<Artist> {
     .await
 }
 
+/// An album for its discovery page (D-406): the release group with its credit and releases.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct DiscoverGroup {
+    pub id: Mbid,
+    #[serde(default, deserialize_with = "lenient_text")]
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient_opt_text")]
+    pub primary_type: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt_text")]
+    pub first_release_date: Option<String>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub artist_credit: Vec<Credit>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub releases: Vec<ReleaseSummary>,
+}
+
+/// One album for its discovery page: `GET /release-group/{id}?inc=releases+artist-credits`;
+/// unknown is `Absent`.
+pub async fn discover_release_group(net: &Net, id: Mbid) -> Outcome<DiscoverGroup> {
+    net.get_json_with_priority(
+        get(
+            &format!("/release-group/{id}"),
+            &[("inc", "releases+artist-credits")],
+        )
+        .absent_on_404()
+        .user_facing(),
+        &aether_net::gate::Priority::interactive(),
+    )
+    .await
+}
+
+/// The tracklist of an album's discovery page: [`release`]'s lookup, a person waiting. A
+/// release with no tracks is answered as is.
+pub async fn discover_release(net: &Net, id: Mbid) -> Outcome<Release> {
+    net.get_json_with_priority(
+        get(&format!("/release/{id}"), &[("inc", RELEASE_INC)])
+            .absent_on_404()
+            .user_facing(),
+        &aether_net::gate::Priority::interactive(),
+    )
+    .await
+}
+
 /// An artist's albums, EPs and singles for its discovery page, up to
 /// [`DISCOVER_RELEASE_GROUP_PAGES`] pages; any failed page is the answer.
 pub async fn discover_release_groups(net: &Net, artist: Mbid) -> Outcome<Vec<ReleaseGroup>> {

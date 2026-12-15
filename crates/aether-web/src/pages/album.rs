@@ -424,6 +424,21 @@ fn album_body(
     }
     .to_string();
     let artist_name = album.artist.name.clone();
+    crate::breadcrumbs::set(
+        ctx,
+        Route::Album {
+            id: album.id.to_string(),
+        },
+        vec![
+            crate::breadcrumbs::Crumb::name(
+                &artist_name,
+                Some(Route::Artist {
+                    id: album.artist.id.to_string(),
+                }),
+            ),
+            crate::breadcrumbs::Crumb::name(&title, None),
+        ],
+    );
     let (year, songs, seconds) = (album_year(album), album.track_count, album.duration);
     let facts = ctx
         .prefs
@@ -553,7 +568,11 @@ fn album_body(
 
 /// A track of the album the library lacks (D-402): greyed, not playable; `grab` is its
 /// Soulseek button (D-404), outside the grey.
-fn missing_row(ctx: &Ctx, m: &crate::api::library::MissingTrack, grab: DomNode) -> DomNode {
+pub(crate) fn missing_row(
+    ctx: &Ctx,
+    m: &crate::api::library::MissingTrack,
+    grab: DomNode,
+) -> DomNode {
     let number = m.number.to_string();
     let title = m.title.clone();
     let duration = m

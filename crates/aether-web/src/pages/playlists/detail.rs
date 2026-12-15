@@ -53,6 +53,11 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
         &detail.summary.playlist.name,
         vertigo::transaction(|c| ctx.prefs.locale.get(c)),
     );
+    crate::breadcrumbs::set(
+        ctx,
+        crate::route::Route::Playlist { id: id.clone() },
+        vec![crate::breadcrumbs::Crumb::name(&playlist_name, None)],
+    );
     let is_public = detail.summary.playlist.is_public;
     let is_owner = detail.summary.is_owner;
     let is_hidden = detail.summary.is_hidden;

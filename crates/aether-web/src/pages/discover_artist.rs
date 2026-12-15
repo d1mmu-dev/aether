@@ -1,6 +1,7 @@
 //! `/artist?mbid=<uuid>` (D-403): an artist found by the search, library or not. Its
 //! MusicBrainz albums and EPs: the ones the library holds open their album page, the others are
-//! dimmed with Soulseek's Download button (admin with Soulseek downloads only).
+//! dimmed with Soulseek's Download button (admin with Soulseek downloads only) and open their
+//! MusicBrainz tracklist (D-406).
 
 use std::rc::Rc;
 
@@ -48,6 +49,13 @@ pub fn render(ctx: &Ctx, mbid: String) -> DomNode {
 }
 
 fn body(ctx: &Ctx, artist: &Rc<Artist>) -> DomNode {
+    crate::breadcrumbs::set(
+        ctx,
+        Route::DiscoverArtist {
+            mbid: artist.mbid.clone(),
+        },
+        vec![crate::breadcrumbs::Crumb::name(&artist.name, None)],
+    );
     let token = ctx.session.media_token();
     let art = dom! {
         <div class="relative flex items-center justify-center w-[160px] h-[160px] md:w-[220px] md:h-[220px] bg-(--bg-hover) rounded-full shrink-0 overflow-hidden">
@@ -85,11 +93,11 @@ fn body(ctx: &Ctx, artist: &Rc<Artist>) -> DomNode {
             let card = media_card(
                 locale.clone(),
                 Card {
-                    href: a
-                        .library_album_id
-                        .clone()
-                        .map(|id| Route::Album { id }.to_string())
-                        .unwrap_or_default(),
+                    href: match &a.library_album_id {
+                        Some(id) => Route::Album { id: id.clone() },
+                        None => Route::DiscoverAlbum { mbid: a.rg_mbid.clone() },
+                    }
+                    .to_string(),
                     covers: crate::pages::podcasts::image_url(a.cover_url.as_deref(), 300, token.as_deref())
                         .into_iter()
                         .collect(),

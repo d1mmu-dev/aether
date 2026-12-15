@@ -88,6 +88,11 @@ pub enum Route {
     DiscoverArtist {
         mbid: String,
     },
+    /// `/album?mbid=<release group uuid>`: a MusicBrainz album with its tracklist, to grab songs
+    /// from (D-406).
+    DiscoverAlbum {
+        mbid: String,
+    },
     /// `/changelog`: every release, newest first (upstream `app/changelog/page.tsx`). Its fragment
     /// (`/changelog#<version>`) is a deep link the page reads itself.
     Changelog,
@@ -158,8 +163,9 @@ impl Route {
                 param("album").map_or(Route::NotFound, |album| Route::Identification { album })
             }
             "/vibe" => param("track").map_or(Route::NotFound, |track| Route::Vibe { track }),
-            "/album" => match param("id") {
-                Ok(Some(id)) => Route::Album { id },
+            "/album" => match (param("id"), param("mbid")) {
+                (Ok(Some(id)), _) => Route::Album { id },
+                (Ok(None), Ok(Some(mbid))) => Route::DiscoverAlbum { mbid },
                 _ => Route::NotFound,
             },
             "/artist" => match (param("id"), param("mbid")) {
@@ -248,6 +254,7 @@ impl fmt::Display for Route {
             Route::Album { id } => write!(f, "/album?id={id}"),
             Route::Artist { id } => write!(f, "/artist?id={id}"),
             Route::DiscoverArtist { mbid } => write!(f, "/artist?mbid={mbid}"),
+            Route::DiscoverAlbum { mbid } => write!(f, "/album?mbid={mbid}"),
             Route::Changelog => f.write_str("/changelog"),
             Route::NotFound => f.write_str("/404"),
         }
@@ -506,6 +513,10 @@ mod tests {
         assert_eq!(found.to_string(), format!("/artist?mbid={ID}"));
         assert_eq!(Route::new(&found.to_string()), found);
         assert_eq!(Route::new("/artist?mbid=../x"), Route::NotFound);
+        let found = Route::DiscoverAlbum { mbid: ID.into() };
+        assert_eq!(found.to_string(), format!("/album?mbid={ID}"));
+        assert_eq!(Route::new(&found.to_string()), found);
+        assert_eq!(Route::new(&format!("/album?mbid={ID}&id={ID}")), album);
         let artist = Route::Artist { id: ID.into() };
         assert_eq!(artist.to_string(), format!("/artist?id={ID}"));
         assert_eq!(Route::new(&format!("/artist?x=1&id={ID}")), artist);

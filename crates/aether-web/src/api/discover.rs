@@ -1,5 +1,6 @@
 //! Artists outside the library (D-403): `GET /api/search/discover?type=music` and
-//! `GET /api/discover/artists/{mbid}`.
+//! `GET /api/discover/artists/{mbid}`; albums outside the library (D-406):
+//! `GET /api/discover/albums/{rgMbid}`.
 
 use serde::Deserialize;
 
@@ -93,6 +94,50 @@ pub async fn artist(client: &ApiClient, mbid: &str) -> Result<Artist, ApiError> 
     client.get(&artist_path(mbid)).await
 }
 
+/// The lead artist of an album page.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumArtist {
+    pub mbid: String,
+    pub name: String,
+    /// The library artist with this MBID.
+    #[serde(default)]
+    pub library_id: Option<String>,
+}
+
+/// One MusicBrainz album with its tracklist.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Album {
+    pub rg_mbid: String,
+    pub title: String,
+    #[serde(rename = "type", default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub year: Option<i32>,
+    #[serde(default)]
+    pub cover_url: Option<String>,
+    /// Every credited name, "A, B".
+    #[serde(default)]
+    pub credit: String,
+    #[serde(default)]
+    pub artist: Option<AlbumArtist>,
+    /// The library album that holds it.
+    #[serde(default)]
+    pub library_album_id: Option<String>,
+    /// By disc and number; none when MusicBrainz lists no songs.
+    #[serde(default)]
+    pub tracks: Vec<crate::api::library::MissingTrack>,
+}
+
+pub fn album_path(mbid: &str) -> String {
+    format!("/api/discover/albums/{mbid}")
+}
+
+pub async fn album(client: &ApiClient, mbid: &str) -> Result<Album, ApiError> {
+    client.get(&album_path(mbid)).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,5 +160,18 @@ mod tests {
         .unwrap();
         assert_eq!(a.albums[0].library_album_id.as_deref(), Some("a"));
         assert_eq!(a.albums[0].kind, "EP");
+    }
+
+    #[test]
+    fn an_album_page_decodes() {
+        let a: Album = serde_json::from_value(serde_json::json!({
+            "rgMbid": "r", "title": "Złote bloki", "type": "Album", "year": 2019, "coverUrl": null,
+            "credit": "Mrozu", "artist": {"mbid": "m", "name": "Mrozu", "libraryId": null},
+            "libraryAlbumId": null,
+            "tracks": [{"discNumber": 1, "trackNumber": 2, "title": "Nic", "durationSecs": null}]
+        }))
+        .unwrap();
+        assert_eq!(a.artist.unwrap().name, "Mrozu");
+        assert_eq!((a.tracks[0].disc, a.tracks[0].number), (1, 2));
     }
 }

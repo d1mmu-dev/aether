@@ -5,6 +5,7 @@ mod api;
 mod app;
 mod auth;
 mod brand;
+mod breadcrumbs;
 mod carousel;
 mod components;
 mod country;

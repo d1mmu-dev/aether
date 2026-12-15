@@ -1,0 +1,174 @@
+//! The trail at the top of every signed-in page (D-406): the section from the route, then the
+//! names only the page knows (an artist's, an album's) once it has loaded them.
+
+use vertigo::{Computed, DomNode, Value, bind, dom, get_driver};
+
+use crate::i18n::Msg;
+use crate::route::Route;
+use crate::ui::Ctx;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Label {
+    Msg(Msg),
+    Text(String),
+}
+
+/// One step; without `href` it is plain text (the page itself, or a group with no page).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Crumb {
+    pub label: Label,
+    pub href: Option<String>,
+}
+
+impl Crumb {
+    pub fn link(msg: Msg, route: Route) -> Self {
+        Crumb {
+            label: Label::Msg(msg),
+            href: Some(route.to_string()),
+        }
+    }
+
+    pub fn here(msg: Msg) -> Self {
+        Crumb {
+            label: Label::Msg(msg),
+            href: None,
+        }
+    }
+
+    pub fn name(text: &str, route: Option<Route>) -> Self {
+        Crumb {
+            label: Label::Text(text.to_owned()),
+            href: route.map(|r| r.to_string()),
+        }
+    }
+}
+
+/// The page's own steps, kept with the page they belong to so a stale page's names never show.
+pub type Tail = Value<(Route, Vec<Crumb>)>;
+
+pub fn tail() -> Tail {
+    Value::new((Route::NotFound, Vec::new()))
+}
+
+/// Called by a page once it knows its names.
+pub fn set(ctx: &Ctx, route: Route, crumbs: Vec<Crumb>) {
+    let tail = ctx.crumbs.clone();
+    get_driver().spawn(async move { tail.set((route.page(), crumbs)) });
+}
+
+/// The route's own steps.
+pub fn base(route: &Route) -> Vec<Crumb> {
+    use Crumb as C;
+    let collection = || C::link(Msg::NavCollection, Route::Artists);
+    let search = || C::link(Msg::NavSearch, Route::Search);
+    match route {
+        Route::Artists => vec![C::here(Msg::NavCollection)],
+        Route::Albums { .. } => vec![collection(), C::here(Msg::TabAlbums)],
+        Route::Tracks { .. } => vec![collection(), C::here(Msg::TabTracks)],
+        Route::Artist { .. } | Route::Album { .. } => vec![collection()],
+        Route::Search => vec![C::here(Msg::NavSearch)],
+        Route::DiscoverArtist { .. } | Route::DiscoverAlbum { .. } => {
+            vec![search(), C::here(Msg::SearchDiscoverMode)]
+        }
+        Route::Playlists => vec![C::here(Msg::NavPlaylists)],
+        Route::Playlist { .. } => vec![C::link(Msg::NavPlaylists, Route::Playlists)],
+        Route::Podcasts => vec![C::here(Msg::NavPodcasts)],
+        Route::PodcastShow { .. }
+        | Route::PodcastPreview { .. }
+        | Route::PodcastCategory { .. } => {
+            vec![C::link(Msg::NavPodcasts, Route::Podcasts)]
+        }
+        Route::Vibe { .. } => vec![C::here(Msg::NavVibe)],
+        Route::Radio => vec![C::here(Msg::NavRadio)],
+        Route::Stats => vec![C::here(Msg::NavStats)],
+        Route::Soulseek => vec![C::here(Msg::NavSoulseek)],
+        Route::Settings => vec![C::here(Msg::SettingsTitle)],
+        Route::Changelog => vec![C::here(Msg::ChangelogTitle)],
+        Route::Identification { .. } => vec![C::here(Msg::IdentTitle)],
+        Route::Mix { .. } => vec![C::link(Msg::Home, Route::Home), C::here(Msg::MixEyebrow)],
+        Route::Home
+        | Route::Login
+        | Route::Setup
+        | Route::Onboarding
+        | Route::Sync
+        | Route::Profiles
+        | Route::NotFound => Vec::new(),
+    }
+}
+
+/// The whole trail of `route`: its own steps, then the page's when they are for this page.
+pub fn trail(route: &Route, tail: &(Route, Vec<Crumb>)) -> Vec<Crumb> {
+    let mut steps = base(route);
+    if !steps.is_empty() && tail.0 == route.page() {
+        steps.extend(tail.1.iter().cloned());
+    }
+    steps
+}
+
+pub fn view(ctx: &Ctx, route: Computed<Route>) -> DomNode {
+    let tail = ctx.crumbs.clone();
+    let steps = Computed::from(move |c| trail(&route.get(c), &tail.get(c)));
+    steps.render_value(bind!(ctx, |steps: Vec<Crumb>| {
+        if steps.is_empty() {
+            return dom! { <span class="hidden" /> };
+        }
+        let last = steps.len() - 1;
+        let items: Vec<DomNode> = steps
+            .into_iter()
+            .enumerate()
+            .map(|(i, step)| {
+                let text = match step.label {
+                    Label::Msg(m) => ctx.prefs.text(m),
+                    Label::Text(t) => Computed::from(move |_| t.clone()),
+                };
+                let sep = if i == 0 {
+                    dom! { <span class="hidden" /> }
+                } else {
+                    dom! { <span aria-hidden="true" class="opacity-50">"›"</span> }
+                };
+                let step = match step.href {
+                    Some(href) => dom! {
+                        <a href={href} class="hover:text-white hover:underline truncate">{text}</a>
+                    },
+                    None if i == last => dom! {
+                        <span aria-current="page" class="text-[var(--text-secondary)] truncate">{text}</span>
+                    },
+                    None => dom! { <span class="truncate">{text}</span> },
+                };
+                dom! { <li class="flex items-center gap-1.5 min-w-0">{sep}{step}</li> }
+            })
+            .collect();
+        dom! {
+            <nav data-testid="breadcrumbs" aria-label={ctx.prefs.text(Msg::Breadcrumbs)}
+                class="relative z-(--z-raised) page-shell pt-3 text-xs text-[var(--text-muted)]">
+                <ol class="flex flex-wrap items-center gap-1.5">{..items}</ol>
+            </nav>
+        }
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: &str = "0f2c0a11-1111-4111-8111-111111111111";
+
+    #[test]
+    fn a_page_name_follows_its_section_only_on_its_own_page() {
+        let album = Route::DiscoverAlbum { mbid: ID.into() };
+        let names = vec![Crumb::name("Mrozu", None)];
+        let steps = trail(&album, &(album.clone(), names.clone()));
+        assert_eq!(steps.len(), 3);
+        assert_eq!(steps[0].href.as_deref(), Some("/search"));
+        assert_eq!(steps[2].label, Label::Text("Mrozu".into()));
+        // A name set by the page before is not this page's.
+        assert_eq!(trail(&album, &(Route::Search, names)).len(), 2);
+    }
+
+    #[test]
+    fn home_and_sign_in_have_no_trail() {
+        for route in [Route::Home, Route::Login, Route::NotFound] {
+            assert!(trail(&route, &(route.clone(), vec![Crumb::name("x", None)])).is_empty());
+        }
+    }
+}

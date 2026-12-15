@@ -60,6 +60,13 @@ pub fn render(ctx: &Ctx, id: String) -> DomNode {
 fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> DomNode {
     let token = ctx.session.media_token();
     let name = artist_name(detail).to_owned();
+    crate::breadcrumbs::set(
+        ctx,
+        Route::Artist {
+            id: detail.artist.id.to_string(),
+        },
+        vec![crate::breadcrumbs::Crumb::name(&name, None)],
+    );
     let image = detail
         .artist
         .cover_art

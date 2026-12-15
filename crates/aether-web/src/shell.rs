@@ -200,6 +200,7 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
                         <div class="absolute inset-0 bg-gradient-to-t from-purple-950/15 via-purple-950/5 to-transparent"></div>
                         <div class="absolute inset-0 bg-gradient-to-t from-black/40 via-black/10 to-transparent"></div>
                     </div>
+                    {crate::breadcrumbs::view(ctx, route.clone())}
                     <div class="tablet:h-full">{page}</div>
                 </main>
                 {side_panel(ctx, panel_open, clearing.clone())}
@@ -1196,6 +1197,7 @@ mod side_panel_tests {
             refresh: Value::new(0),
             playlists_rev: Value::new(0),
             profiles_rev: Value::new(0),
+            crumbs: crate::breadcrumbs::tail(),
             query: Value::new(String::new()),
             refine: Value::new(Refine::default()),
             refine_open: Value::new(false),

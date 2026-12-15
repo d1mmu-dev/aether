@@ -175,8 +175,28 @@ fn mode_bar(ctx: &Ctx, mode: &Value<Mode>) -> DomNode {
     dom! { <div role="group" aria-label={ctx.prefs.text(Msg::SearchModes)} class="page-shell flex flex-wrap gap-2 pt-6">{..buttons}{peer}</div> }
 }
 
+/// MusicBrainz artists the library lacks, under the library results (D-406). Quiet: nothing
+/// shows while MusicBrainz is asked, or when it fails.
+fn outside_library(ctx: &Ctx, q: &str) -> DomNode {
+    let hits: Value<Vec<crate::api::discover::ArtistHit>> = Value::new(Vec::new());
+    let q = q.to_owned();
+    get_driver().spawn(bind!(ctx, hits, async move {
+        if let Ok(found) = crate::api::discover::search_artists(&ctx.client, &q).await {
+            hits.set(
+                found
+                    .into_iter()
+                    .filter(|h| h.library_id.is_none())
+                    .collect(),
+            );
+        }
+    }));
+    hits.render_value(bind!(ctx, |hits: Vec<crate::api::discover::ArtistHit>| {
+        discover_artists(&ctx, &hits, Msg::SearchOutsideLibrary)
+    }))
+}
+
 /// MusicBrainz artists (D-403): each opens its discovery page, or the library page when held.
-fn discover_artists(ctx: &Ctx, hits: &[crate::api::discover::ArtistHit]) -> DomNode {
+fn discover_artists(ctx: &Ctx, hits: &[crate::api::discover::ArtistHit], heading: Msg) -> DomNode {
     if hits.is_empty() {
         return dom! { <span class="hidden" /> };
     }
@@ -214,7 +234,7 @@ fn discover_artists(ctx: &Ctx, hits: &[crate::api::discover::ArtistHit]) -> DomN
         .collect();
     dom! {
         <section data-testid="discover-artists" class="space-y-2">
-            <h2 class="text-sm font-semibold text-[var(--text-secondary)]">{ctx.prefs.text(Msg::DiscoverArtists)}</h2>
+            <h2 class="text-sm font-semibold text-[var(--text-secondary)]">{ctx.prefs.text(heading)}</h2>
             <div class="grid gap-2 md:grid-cols-2">{..rows}</div>
         </section>
     }
@@ -324,7 +344,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
                     &ctx.prefs,
                     found,
                     bind!(ctx, |hits: Rc<Vec<crate::api::discover::ArtistHit>>| {
-                        discover_artists(&ctx, &hits)
+                        discover_artists(&ctx, &hits, Msg::DiscoverArtists)
                     }),
                 )
             };
@@ -355,23 +375,25 @@ pub fn render(ctx: &Ctx) -> DomNode {
                 },
             );
         }
+        let outside = outside_library(&ctx, &q);
         let resource = load(bind!(ctx, async move {
             ctx.client
                 .get::<SearchResponse>(&format!("/api/search?q={}&limit={LIMIT}", encode_query(&q)))
                 .await
         }));
+        let library = resource_view(
+            &ctx.prefs,
+            resource,
+            bind!(ctx, selected, |found: Rc<SearchResponse>| {
+                let bar = filters(&ctx, &found, selected.clone());
+                let content =
+                    selected.render_value(bind!(ctx, found, |group| groups(&ctx, &found, group)));
+                dom! { <div>{bar}{content}</div> }
+            }),
+        );
         page(
             heading,
-            resource_view(
-                &ctx.prefs,
-                resource,
-                bind!(ctx, selected, |found: Rc<SearchResponse>| {
-                    let bar = filters(&ctx, &found, selected.clone());
-                    let content = selected
-                        .render_value(bind!(ctx, found, |group| groups(&ctx, &found, group)));
-                    dom! { <div>{bar}{content}</div> }
-                }),
-            ),
+            dom! { <div class="space-y-10">{library}{outside}</div> },
         )
     }));
 

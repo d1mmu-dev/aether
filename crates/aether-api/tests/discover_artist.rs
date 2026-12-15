@@ -18,6 +18,9 @@ use uuid::Uuid;
 
 const MROZU: &str = "0f2c0a11-1111-4111-8111-111111111111";
 const OTHER: &str = "0f2c0a11-2222-4222-8222-222222222222";
+const BLOKI: &str = "00000000-0000-4000-8000-000000000002";
+const OFFICIAL: &str = "0f2c0a11-3333-4333-8333-333333333333";
+const BOOTLEG: &str = "0f2c0a11-4444-4444-8444-444444444444";
 
 fn reply(url: &str, body: Value) -> Entry {
     Entry {
@@ -59,6 +62,27 @@ fn musicbrainz() -> Recording {
                 rg(3, "Aura", "Single", &[], "2016-01-01"),
                 rg(4, "Live w Stodole", "Album", &["Live"], "2020-01-01"),
             ]}),
+        ),
+        reply(
+            &format!("/release-group/{BLOKI}?inc=releases+artist-credits&fmt=json"),
+            json!({"id": BLOKI, "title": "Złote bloki", "primary-type": "Album",
+            "first-release-date": "2019-11-08",
+            "artist-credit": [{"name": "Mrozu", "joinphrase": "", "artist": {"id": MROZU, "name": "Mrozu"}}],
+            "releases": [
+                {"id": BOOTLEG, "status": "Bootleg", "date": "2019-01-01"},
+                {"id": OFFICIAL, "status": "Official", "date": "2019-11-08"}
+            ]}),
+        ),
+        reply(
+            &format!(
+                "/release/{OFFICIAL}?inc=recordings%2Bartist-credits%2Brelease-groups%2Blabels%2Bisrcs%2Bmedia%2Bgenres&fmt=json"
+            ),
+            json!({"id": OFFICIAL, "title": "Złote bloki", "media": [{"position": 1, "tracks": [
+                {"id": "0f2c0a11-5555-4555-8555-000000000001", "position": 1, "title": "Złote bloki", "length": 201000,
+                 "recording": {"id": "0f2c0a11-6666-4666-8666-000000000001", "title": "Złote bloki"}},
+                {"id": "0f2c0a11-5555-4555-8555-000000000002", "position": 2, "title": "", "length": null,
+                 "recording": {"id": "0f2c0a11-6666-4666-8666-000000000002", "title": "Nic do stracenia"}}
+            ]}]}),
         ),
     ])
 }
@@ -164,6 +188,34 @@ async fn an_artist_page_lists_albums_and_eps_newest_first_with_the_held_ones(poo
     // Not an MBID: 404, nothing asked.
     let res = server
         .get("/api/discover/artists/nope")
+        .authorization_bearer(&token)
+        .await;
+    assert_eq!(res.status_code(), axum::http::StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn an_album_page_lists_the_official_release_tracks(pool: PgPool) {
+    let (artist, _) = library_mrozu(&pool).await;
+    let (server, token, _replay) = env(pool).await;
+    let body: Value = server
+        .get(&format!("/api/discover/albums/{BLOKI}"))
+        .authorization_bearer(&token)
+        .await
+        .json();
+    assert_eq!(body["title"], "Złote bloki");
+    assert_eq!(body["year"], 2019);
+    assert_eq!(body["artist"]["name"], "Mrozu");
+    assert_eq!(body["artist"]["libraryId"], json!(artist));
+    assert_eq!(body["libraryAlbumId"], Value::Null);
+    assert_eq!(
+        body["tracks"],
+        json!([
+            {"discNumber": 1, "trackNumber": 1, "title": "Złote bloki", "durationSecs": 201},
+            {"discNumber": 1, "trackNumber": 2, "title": "Nic do stracenia", "durationSecs": null}
+        ])
+    );
+    let res = server
+        .get("/api/discover/albums/nope")
         .authorization_bearer(&token)
         .await;
     assert_eq!(res.status_code(), axum::http::StatusCode::NOT_FOUND);
