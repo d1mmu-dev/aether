@@ -287,7 +287,106 @@ fn initialize_config(
 /// Verified text components retained independently from the audio encoder.
 pub struct TextRuntime {
     tokenizer: aether_ml::text_tokenizer::ClapTextTokenizer,
-    session: aether_ml::onnx::ClapTextSession,
+    model_dir: std::path::PathBuf,
+    /// The text encoder (~700 MB in memory), built on the first search and dropped after
+    /// [`TEXT_IDLE`] without one (D-408): the vibe search is occasional, the hub always on.
+    session: std::sync::Mutex<Option<aether_ml::onnx::ClapTextSession>>,
+    last_used: std::sync::Mutex<std::time::Instant>,
+}
+
+/// How long the text encoder stays in memory after its last search.
+pub const TEXT_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+impl TextRuntime {
+    /// Runs `f` on the text encoder, built first when it is not in memory.
+    fn with_session<T>(
+        &self,
+        f: impl FnOnce(&aether_ml::onnx::ClapTextSession) -> T,
+    ) -> Result<T, String> {
+        let mut slot = self
+            .session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let session = match slot.take() {
+            Some(session) => session,
+            None => {
+                tracing::info!("loading the CLAP text model");
+                build_text_session(&self.model_dir)?
+            }
+        };
+        let out = f(&session);
+        *slot = Some(session);
+        *self
+            .last_used
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = std::time::Instant::now();
+        Ok(out)
+    }
+
+    /// Drops the text encoder when unused for `idle`; true when it did. A search running now
+    /// keeps it.
+    pub fn unload_if_idle(&self, idle: std::time::Duration) -> bool {
+        let Ok(mut slot) = self.session.try_lock() else {
+            return false;
+        };
+        let idle_for = self
+            .last_used
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .elapsed();
+        if slot.is_none() || idle_for < idle {
+            return false;
+        }
+        *slot = None;
+        release_freed_heap();
+        true
+    }
+
+    /// Whether the text encoder is in memory.
+    pub fn is_loaded(&self) -> bool {
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+}
+
+/// Hands the heap freed so far back to the system: glibc keeps the encoder's freed weights
+/// mapped otherwise (measured ~150 MB back of ~700 MB without this).
+fn release_freed_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim` only releases free memory of glibc's own arenas; it takes no
+    // pointers and is thread-safe.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// Builds the text encoder from `model_dir`, verifying the file again.
+fn build_text_session(model_dir: &Path) -> Result<aether_ml::onnx::ClapTextSession, String> {
+    let cap = Capability::ClapTextEmbedding;
+    let mut session = None;
+    let requirements = BTreeMap::from([(cap, vec![OnnxModel::ClapText.descriptor()])]);
+    let report = evaluate_capabilities_with_loader(
+        model_dir,
+        &CapabilityConfig::default(),
+        &requirements,
+        |_, bytes| {
+            // One session: interactive, and the host budget holds the audio pool too.
+            session = Some(
+                aether_ml::onnx::ClapTextSession::from_verified_bytes(&bytes, 1, None)
+                    .map_err(|e| e.to_string())?,
+            );
+            Ok::<(), String>(())
+        },
+    );
+    match session {
+        Some(session) if report.is_available(cap) => Ok(session),
+        _ => Err(format!(
+            "the CLAP text model did not load: {:?}",
+            report.status(cap)
+        )),
+    }
 }
 
 fn initialize_text_config(
@@ -307,7 +406,6 @@ fn initialize_text_config(
         ));
     };
     let mut tokenizer = None;
-    let mut session = None;
     let requirements = BTreeMap::from([(
         cap,
         vec![
@@ -320,25 +418,23 @@ fn initialize_text_config(
         &CapabilityConfig::default(),
         &requirements,
         |_, bytes| {
+            // The encoder is verified here and built on the first search (D-408).
             if bytes.id() == aether_ml::text_tokenizer::artifact_id() {
                 tokenizer = Some(
                     aether_ml::text_tokenizer::ClapTextTokenizer::from_verified_bytes(&bytes)
-                        .map_err(|e| e.to_string())?,
-                );
-            } else {
-                session = Some(
-                    // One session: interactive, and the host budget holds the audio pool too.
-                    aether_ml::onnx::ClapTextSession::from_verified_bytes(&bytes, 1, None)
                         .map_err(|e| e.to_string())?,
                 );
             }
             Ok::<(), String>(())
         },
     );
-    match (tokenizer, session) {
-        (Some(tokenizer), Some(session)) if report.is_available(cap) => {
-            Ok(Arc::new(TextRuntime { tokenizer, session }))
-        }
+    match tokenizer {
+        Some(tokenizer) if report.is_available(cap) => Ok(Arc::new(TextRuntime {
+            tokenizer,
+            model_dir: model_dir.to_path_buf(),
+            session: std::sync::Mutex::new(None),
+            last_used: std::sync::Mutex::new(std::time::Instant::now()),
+        })),
         _ => Err(report),
     }
 }
@@ -426,12 +522,32 @@ pub async fn initialize(
     ctx: &IdentCtx,
 ) -> Result<CapabilityEvaluationReport, tokio::task::JoinError> {
     let ctx = ctx.clone();
-    tokio::task::spawn_blocking(move || {
+    let (report, text) = tokio::task::spawn_blocking(move || {
         let _ = runtime_now(&ctx);
-        let _ = text_runtime_now(&ctx);
-        cached_status(&ctx).expect("both capabilities initialized")
+        let text = text_runtime_now(&ctx).ok();
+        (
+            cached_status(&ctx).expect("both capabilities initialized"),
+            text,
+        )
     })
-    .await
+    .await?;
+    if let Some(text) = text {
+        spawn_text_unloader(Arc::downgrade(&text));
+    }
+    Ok(report)
+}
+
+/// Drops the text encoder after [`TEXT_IDLE`] without a search, until the runtime is gone.
+fn spawn_text_unloader(text: std::sync::Weak<TextRuntime>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            let Some(text) = text.upgrade() else { break };
+            if text.unload_if_idle(TEXT_IDLE) {
+                tracing::info!("unloaded the idle CLAP text model");
+            }
+        }
+    });
 }
 
 /// Why a text embedding could not be produced.
@@ -525,8 +641,8 @@ pub(crate) fn embed_text_blocking(
         .encode_padded(text)
         .map_err(|e| TextEmbeddingError::Tokenize(e.to_string()))?;
     let outputs = runtime
-        .session
-        .infer(&ids, &mask, 1)
+        .with_session(|session| session.infer(&ids, &mask, 1))
+        .map_err(TextEmbeddingError::Inference)?
         .map_err(|e| TextEmbeddingError::Inference(e.to_string()))?;
     let raw = outputs
         .first()
@@ -2551,7 +2667,14 @@ mod tests {
         assert!(!runtime.session.is_loaded());
         assert!(runtime.session.get().is_ok());
         assert!(runtime.session.is_loaded());
+        // D-408: the text encoder too, until the first search, and again once idle.
+        let text = super::text_runtime_now(&ctx).unwrap();
+        assert!(!text.is_loaded());
         let dog = super::embed_text(&ctx, "a dog barking").await.unwrap();
+        assert!(text.is_loaded());
+        assert!(!text.unload_if_idle(super::TEXT_IDLE));
+        assert!(text.unload_if_idle(std::time::Duration::ZERO));
+        assert!(!text.is_loaded());
         let again = super::embed_text(&ctx, "a dog barking").await.unwrap();
         let piano = super::embed_text(&ctx, "a calm piano melody")
             .await
