@@ -191,7 +191,11 @@ fn outside_library(ctx: &Ctx, q: &str) -> DomNode {
         }
     }));
     hits.render_value(bind!(ctx, |hits: Vec<crate::api::discover::ArtistHit>| {
-        discover_artists(&ctx, &hits, Msg::SearchOutsideLibrary)
+        if hits.is_empty() {
+            return dom! { <span class="hidden" /> };
+        }
+        let list = discover_artists(&ctx, &hits, Msg::SearchOutsideLibrary);
+        dom! { <div data-testid="search-outside-library" class="my-8">{list}</div> }
     }))
 }
 
@@ -375,7 +379,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
                 },
             );
         }
-        let outside = outside_library(&ctx, &q);
+        let asked = q.clone();
         let resource = load(bind!(ctx, async move {
             ctx.client
                 .get::<SearchResponse>(&format!("/api/search?q={}&limit={LIMIT}", encode_query(&q)))
@@ -384,17 +388,20 @@ pub fn render(ctx: &Ctx) -> DomNode {
         let library = resource_view(
             &ctx.prefs,
             resource,
-            bind!(ctx, selected, |found: Rc<SearchResponse>| {
+            bind!(ctx, selected, asked, |found: Rc<SearchResponse>| {
                 let bar = filters(&ctx, &found, selected.clone());
+                let outside = outside_library(&ctx, &asked);
                 let content =
                     selected.render_value(bind!(ctx, found, |group| groups(&ctx, &found, group)));
-                dom! { <div>{bar}{content}</div> }
+                // Nothing held: the artists outside the library come before the empty state.
+                if Group::All.count(&found) == 0 {
+                    dom! { <div>{bar}{outside}{content}</div> }
+                } else {
+                    dom! { <div>{bar}{content}{outside}</div> }
+                }
             }),
         );
-        page(
-            heading,
-            dom! { <div class="space-y-10">{library}{outside}</div> },
-        )
+        page(heading, library)
     }));
 
     // Keep peer searches mounted across global-query changes. Only an explicit mode switch
