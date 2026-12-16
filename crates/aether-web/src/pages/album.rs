@@ -491,7 +491,11 @@ fn album_body(
             };
             (
                 at,
-                missing_row(ctx, m, grab_button(ctx, &can_grab, request, None)),
+                missing_row(
+                    ctx,
+                    m,
+                    grab_button(ctx, &can_grab, request, None, Some(reload.clone())),
+                ),
             )
         }));
         // Stable: a disc header stays before the missing tracks at its index.
@@ -518,7 +522,7 @@ fn album_body(
         };
         dom! {
             <div data-testid="album-grab" class="flex flex-wrap items-center gap-3">
-                {grab_button(ctx, &can_grab, request, Some(Msg::GrabAlbum))}
+                {grab_button(ctx, &can_grab, request, Some(Msg::GrabAlbum), Some(reload.clone()))}
                 {grab_quality_picker(ctx, &can_grab)}
             </div>
         }

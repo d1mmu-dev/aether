@@ -17,8 +17,9 @@ use uuid::Uuid;
 const MAX_FILES: usize = 60;
 /// The most one file may weigh (the download route's limit).
 const MAX_FILE_BYTES: u64 = 1 << 30;
-/// How long a grab's status is kept for its owner.
-const STATUS_TTL: Duration = Duration::from_secs(30 * 60);
+/// How long a grab's status is kept for its owner: long enough to follow a slow album's
+/// downloads to the end.
+const STATUS_TTL: Duration = Duration::from_secs(6 * 3600);
 /// The most statuses kept; the oldest go first.
 const MAX_GRABS: usize = 50;
 
@@ -240,10 +241,17 @@ pub fn pick_file(
 #[serde(rename_all = "camelCase", tag = "state")]
 pub enum Status {
     Searching,
-    /// `files` downloads were queued (`skipped` were already held by another request).
+    /// `files` downloads were queued (`skipped` were already held by another request). Of the
+    /// downloads followed (`ids`), `done` are in the library, `failed` gave up and `pending`
+    /// still run; the status route counts them when asked.
     Queued {
         files: usize,
         skipped: usize,
+        #[serde(skip)]
+        ids: Vec<Uuid>,
+        done: usize,
+        failed: usize,
+        pending: usize,
     },
     /// No folder named the album.
     NotFound,
@@ -536,11 +544,15 @@ mod tests {
             Status::Queued {
                 files: 3,
                 skipped: 1,
+                ids: vec![Uuid::new_v4()],
+                done: 0,
+                failed: 0,
+                pending: 1,
             },
         );
         assert_eq!(
             serde_json::to_value(grabs.status(id, ana).unwrap()).unwrap(),
-            serde_json::json!({"state": "queued", "files": 3, "skipped": 1})
+            serde_json::json!({"state": "queued", "files": 3, "skipped": 1, "done": 0, "failed": 0, "pending": 1})
         );
     }
 }

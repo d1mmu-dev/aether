@@ -2532,11 +2532,18 @@ pub fn album_card_line(locale: Locale, year: Option<i32>, tracks: i64) -> String
     dot_joined(year, (tracks > 0).then(|| track_count(locale, tracks)))
 }
 
-/// An album grab's answer: how many files went to the download queue.
-pub fn grab_queued(locale: Locale, files: u32) -> String {
-    match locale {
-        Locale::En => format!("Queued: {files} files"),
-        Locale::Pl => format!("W kolejce: {files} plików"),
+/// Where a grab's downloads are: queued (none followed), downloading, or all settled.
+pub fn grab_progress(locale: Locale, files: u32, done: u32, failed: u32, pending: u32) -> String {
+    let total = done + failed + pending;
+    match (locale, total, pending, failed) {
+        (Locale::En, 0, ..) => format!("Queued: {files} files"),
+        (Locale::Pl, 0, ..) => format!("W kolejce: {files} plików"),
+        (Locale::En, _, 1.., _) => format!("Downloading: {done}/{total}"),
+        (Locale::Pl, _, 1.., _) => format!("Pobieranie: {done}/{total}"),
+        (Locale::En, _, _, 0) => format!("Downloaded: {done}/{total}"),
+        (Locale::Pl, _, _, 0) => format!("Pobrano: {done}/{total}"),
+        (Locale::En, ..) => format!("Downloaded: {done}/{total}, failed: {failed}"),
+        (Locale::Pl, ..) => format!("Pobrano: {done}/{total}, nieudane: {failed}"),
     }
 }
 
@@ -3648,6 +3655,19 @@ pub fn time_ago(locale: Locale, secs: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_grab_reads_queued_then_its_download_progress() {
+        use super::{Locale::Pl, grab_progress};
+        assert_eq!(grab_progress(Pl, 7, 0, 0, 0), "W kolejce: 7 plików");
+        assert_eq!(grab_progress(Pl, 7, 3, 0, 4), "Pobieranie: 3/7");
+        assert_eq!(grab_progress(Pl, 7, 7, 0, 0), "Pobrano: 7/7");
+        assert_eq!(grab_progress(Pl, 7, 6, 1, 0), "Pobrano: 6/7, nieudane: 1");
+        assert_eq!(
+            grab_progress(super::Locale::En, 7, 3, 0, 4),
+            "Downloading: 3/7"
+        );
+    }
+
     use super::*;
 
     #[test]

@@ -134,7 +134,7 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
     let title_extra = dom! {
         <div class="flex items-center gap-2 shrink-0">
             {edited_mark(ctx, detail.has_user_overrides)}
-            {artist_editor(ctx, detail, reload)}
+            {artist_editor(ctx, detail, reload.clone())}
             {crate::library_delete::button(ctx, &ctx.is_admin(), crate::library_delete::Item { kind: crate::library_delete::Kind::Artist, id: detail.artist.id.to_string(), title: name.clone() }, crate::library_delete::HERO_BUTTON)}
             {crate::kids_allow::chips(ctx, "artist", detail.artist.id)}
         </div>
@@ -169,7 +169,7 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
                     </div>
                     {discography}
                 </section>
-                {not_in_library(ctx, detail, token.as_deref())}
+                {not_in_library(ctx, detail, token.as_deref(), &reload)}
                 {similar_artists(ctx, &detail.similar_artists, token.as_deref())}
             </div>
         </div>
@@ -254,7 +254,12 @@ fn similar_artists(ctx: &Ctx, similar: &[SimilarArtist], token: Option<&str>) ->
 
 /// The discography grid in `sort` order.
 /// The artist's MusicBrainz albums and EPs the library lacks (D-399), dimmed and without a page.
-fn not_in_library(ctx: &Ctx, detail: &ArtistDetail, token: Option<&str>) -> DomNode {
+fn not_in_library(
+    ctx: &Ctx,
+    detail: &ArtistDetail,
+    token: Option<&str>,
+    reload: &Rc<dyn Fn()>,
+) -> DomNode {
     if detail.available_albums.is_empty() {
         return dom! { <span class="hidden" /> };
     }
@@ -282,7 +287,7 @@ fn not_in_library(ctx: &Ctx, detail: &ArtistDetail, token: Option<&str>) -> DomN
                 },
             );
             let rg = a.rg_mbid.clone();
-            let action = grab_action(ctx, &can_grab, &artist, &a.title);
+            let action = grab_action(ctx, &can_grab, &artist, &a.title, Some(reload.clone()));
             dom! {
                 <div data-testid="artist-missing-album" data-rg={rg} class="flex flex-col gap-1">
                     <div class="opacity-55 grayscale hover:opacity-100 hover:grayscale-0 transition duration-200">{card}</div>
@@ -375,13 +380,30 @@ pub(crate) fn grab_quality_picker(ctx: &Ctx, can: &Value<bool>) -> DomNode {
 
 /// The "Download" button of a missing album (D-401) or song (D-404) and the grab's answer
 /// after it. Without a `label`, the icon-only button of a track row.
-pub(crate) fn grab_action(ctx: &Ctx, can: &Value<bool>, artist: &str, album: &str) -> DomNode {
+pub(crate) fn grab_action(
+    ctx: &Ctx,
+    can: &Value<bool>,
+    artist: &str,
+    album: &str,
+    on_done: Option<Rc<dyn Fn()>>,
+) -> DomNode {
     let request = crate::api::soulseek::GrabRequest {
         artist: artist.to_owned(),
         album: album.to_owned(),
         track: None,
     };
-    grab_button(ctx, can, request, Some(Msg::ArtistGrab))
+    grab_button(ctx, can, request, Some(Msg::ArtistGrab), on_done)
+}
+
+/// Runs `reload` once the downloads settled, and again later: the library takes the new files
+/// in shortly after they land.
+fn reload_after_import(reload: Rc<dyn Fn()>) {
+    get_driver().spawn(async move {
+        for wait in [3_000, 30_000] {
+            get_driver().sleep(wait).await;
+            reload();
+        }
+    });
 }
 
 pub(crate) fn grab_button(
@@ -389,37 +411,56 @@ pub(crate) fn grab_button(
     can: &Value<bool>,
     request: crate::api::soulseek::GrabRequest,
     label: Option<Msg>,
+    on_done: Option<Rc<dyn Fn()>>,
 ) -> DomNode {
     use crate::api::soulseek::{Grab, grab, grab_status};
     // `None`: not asked yet; `Some(None)`: the POST is out.
     let state: Value<Option<Option<Grab>>> = Value::new(None);
-    can.render_value(bind!(ctx, state, request, |can| {
+    can.render_value(bind!(ctx, state, request, on_done, |can| {
         if !can {
             return dom! { <span class="hidden" /> };
         }
-        state.render_value(bind!(ctx, state, request, |now| {
+        state.render_value(bind!(ctx, state, request, on_done, |now| {
             let note = |msg: Computed<String>| dom! {
                 <p data-testid="artist-grab-state" class="px-1 text-xs text-white/60">{msg}</p>
             };
             match now {
                 None => {
-                    let start = bind!(ctx, state, request, |_| {
+                    let start = bind!(ctx, state, request, on_done, |_| {
                         state.set(Some(None));
-                        get_driver().spawn(bind!(ctx, state, request, async move {
+                        get_driver().spawn(bind!(ctx, state, request, on_done, async move {
                             let Ok(id) = grab(&ctx.client, &request, grab_quality()).await else {
                                 state.set(Some(Some(Grab::Failed)));
                                 return;
                             };
-                            // A search runs up to 30 s, then the files are queued.
-                            for _ in 0..40 {
-                                get_driver().sleep(2000).await;
+                            // A search runs up to 30 s (2 s apart), then the files download:
+                            // followed 5 s apart until all settled, within the server's 6 h.
+                            let (mut searching, mut searches) = (true, 0);
+                            loop {
+                                if searching && searches == 40 {
+                                    return state.set(Some(Some(Grab::Failed)));
+                                }
+                                searches += 1;
+                                get_driver().sleep(if searching { 2000 } else { 5000 }).await;
                                 match grab_status(&ctx.client, &id).await {
                                     Ok(Grab::Searching) => {}
-                                    Ok(done) => return state.set(Some(Some(done))),
-                                    Err(_) => break,
+                                    Ok(g @ Grab::Queued { pending: 1.., .. }) => {
+                                        searching = false;
+                                        state.set(Some(Some(g)));
+                                    }
+                                    Ok(end) => {
+                                        let settled = matches!(end, Grab::Queued { done: 1.., .. });
+                                        state.set(Some(Some(end)));
+                                        if let (true, Some(reload)) = (settled, on_done.clone()) {
+                                            reload_after_import(reload);
+                                        }
+                                        return;
+                                    }
+                                    // Expired or unreachable: the last answer stays shown.
+                                    Err(_) if !searching => return,
+                                    Err(_) => return state.set(Some(Some(Grab::Failed))),
                                 }
                             }
-                            state.set(Some(Some(Grab::Failed)));
                         }));
                     });
                     if let Some(label) = label {
@@ -440,9 +481,12 @@ pub(crate) fn grab_button(
                     }
                 }
                 Some(None | Some(Grab::Searching)) => note(ctx.prefs.text(Msg::ArtistGrabSearching)),
-                Some(Some(Grab::Queued { files, .. })) => {
-                    note(ctx.prefs.locale.to_computed().map(move |l| i18n::grab_queued(l, files)))
-                }
+                Some(Some(Grab::Queued { files, done, failed, pending, .. })) => note(
+                    ctx.prefs
+                        .locale
+                        .to_computed()
+                        .map(move |l| i18n::grab_progress(l, files, done, failed, pending)),
+                ),
                 Some(Some(Grab::NotFound)) => note(ctx.prefs.text(Msg::ArtistGrabNotFound)),
                 Some(Some(Grab::Failed)) => note(ctx.prefs.text(Msg::ArtistGrabFailed)),
             }

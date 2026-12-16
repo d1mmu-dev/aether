@@ -45,7 +45,7 @@ pub fn render(ctx: &Ctx, mbid: String) -> DomNode {
             });
             page_message(&ctx, "error", Msg::AlbumLoadFailed, Msg::ServerNoAnswer, retry_button(&ctx, message, again))
         }
-        DetailState::Ready(album) => body(&ctx, &mbid, &album),
+        DetailState::Ready(album) => body(&ctx, &mbid, &album, load.clone()),
     }));
     loader.root("discover-album-page").child(body).into()
 }
@@ -60,7 +60,7 @@ fn artist_route(a: &discover::AlbumArtist) -> Route {
     }
 }
 
-fn body(ctx: &Ctx, mbid: &str, album: &Rc<Album>) -> DomNode {
+fn body(ctx: &Ctx, mbid: &str, album: &Rc<Album>, reload: Rc<dyn Fn()>) -> DomNode {
     let mut crumbs = Vec::new();
     if let Some(a) = &album.artist {
         crumbs.push(Crumb::name(&a.name, Some(artist_route(a))));
@@ -151,7 +151,7 @@ fn body(ctx: &Ctx, mbid: &str, album: &Rc<Album>) -> DomNode {
         rows.push(missing_row(
             ctx,
             t,
-            grab_button(ctx, &can_grab, request, None),
+            grab_button(ctx, &can_grab, request, None, Some(reload.clone())),
         ));
     }
     let list = if rows.is_empty() {
@@ -181,7 +181,7 @@ fn body(ctx: &Ctx, mbid: &str, album: &Rc<Album>) -> DomNode {
         .child(dom! {
             <div class="page-shell page-end py-6 space-y-6">
                 <div data-testid="album-grab" class="flex flex-wrap items-center gap-3">
-                    {grab_button(ctx, &can_grab, request, Some(Msg::GrabAlbum))}
+                    {grab_button(ctx, &can_grab, request, Some(Msg::GrabAlbum), Some(reload.clone()))}
                     {grab_quality_picker(ctx, &can_grab)}
                 </div>
                 {list}

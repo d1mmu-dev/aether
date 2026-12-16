@@ -43,12 +43,12 @@ pub fn render(ctx: &Ctx, mbid: String) -> DomNode {
             });
             page_message(&ctx, "error", Msg::ArtistLoadFailed, Msg::ServerNoAnswer, retry_button(&ctx, message, again))
         }
-        DetailState::Ready(artist) => body(&ctx, &artist),
+        DetailState::Ready(artist) => body(&ctx, &artist, load.clone()),
     }));
     loader.root("discover-artist-page").child(body).into()
 }
 
-fn body(ctx: &Ctx, artist: &Rc<Artist>) -> DomNode {
+fn body(ctx: &Ctx, artist: &Rc<Artist>, reload: Rc<dyn Fn()>) -> DomNode {
     crate::breadcrumbs::set(
         ctx,
         Route::DiscoverArtist {
@@ -112,7 +112,7 @@ fn body(ctx: &Ctx, artist: &Rc<Artist>) -> DomNode {
             if a.library_album_id.is_some() {
                 return dom! { <div data-testid="discover-album" data-rg={rg} data-held="true">{card}</div> };
             }
-            let action = grab_action(ctx, &can_grab, &artist.name, &a.title);
+            let action = grab_action(ctx, &can_grab, &artist.name, &a.title, Some(reload.clone()));
             dom! {
                 <div data-testid="discover-album" data-rg={rg} data-held="false" class="flex flex-col gap-1">
                     <div class="opacity-55 grayscale hover:opacity-100 hover:grayscale-0 transition duration-200">{card}</div>

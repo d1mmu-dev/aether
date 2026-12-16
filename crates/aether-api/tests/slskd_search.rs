@@ -927,7 +927,7 @@ async fn an_album_grab_queues_the_best_folder(pool: PgPool) {
     }
     assert_eq!(
         status,
-        json!({ "state": "queued", "files": 2, "skipped": 0 })
+        json!({ "state": "queued", "files": 2, "skipped": 0, "done": 0, "failed": 0, "pending": 2 })
     );
     let rows: Vec<(String, String)> =
         sqlx::query_as("SELECT remote_username, dest_rel FROM slskd_downloads ORDER BY dest_rel")
@@ -952,6 +952,26 @@ async fn an_album_grab_queues_the_best_folder(pool: PgPool) {
         .authorization_bearer(&member)
         .await;
     assert_eq!(other.status_code(), StatusCode::FORBIDDEN);
+    // The status follows the downloads: one cancelled, one settled and pruned (gone).
+    sqlx::query(
+        "UPDATE slskd_downloads SET state = 'cancelled', finished_at = now() WHERE dest_rel LIKE '%01 - A.flac'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM slskd_downloads WHERE dest_rel LIKE '%02 - B.flac'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let status: Value = server
+        .get(&format!("/api/soulseek/albums/{id}"))
+        .authorization_bearer(&admin)
+        .await
+        .json();
+    assert_eq!(
+        status,
+        json!({ "state": "queued", "files": 2, "skipped": 0, "done": 1, "failed": 1, "pending": 0 })
+    );
 }
 
 /// D-404: one song of an album, MP3 asked: the matching MP3 file, into `<artist>/<album>/`.
@@ -1011,7 +1031,7 @@ async fn a_track_grab_queues_one_file_of_the_asked_quality(pool: PgPool) {
     }
     assert_eq!(
         status,
-        json!({ "state": "queued", "files": 1, "skipped": 0 })
+        json!({ "state": "queued", "files": 1, "skipped": 0, "done": 0, "failed": 0, "pending": 1 })
     );
     let rows: Vec<(String, String)> =
         sqlx::query_as("SELECT remote_username, dest_rel FROM slskd_downloads")

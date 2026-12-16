@@ -133,7 +133,14 @@ async fn grab(
             return;
         };
         let status = match queue(&pool, &cipher, profile, &artist, &album, folder).await {
-            Ok((files, skipped)) if files + skipped > 0 => Status::Queued { files, skipped },
+            Ok((files, skipped, ids)) if files + skipped > 0 => Status::Queued {
+                files,
+                skipped,
+                pending: ids.len(),
+                ids,
+                done: 0,
+                failed: 0,
+            },
             Ok(_) => Status::NotFound,
             Err(e) => {
                 tracing::warn!(error = %e, "queueing an album grab failed");
@@ -145,7 +152,8 @@ async fn grab(
     Ok((StatusCode::ACCEPTED, Json(json!({ "id": id }))).into_response())
 }
 
-/// Queues the folder's files into `<artist>/<album>/`; answers (queued, already held).
+/// Queues the folder's files into `<artist>/<album>/`; answers (queued, already held, the
+/// downloads of this profile to follow).
 async fn queue(
     pool: &sqlx::PgPool,
     cipher: &aether_core::cipher::Cipher,
@@ -153,12 +161,12 @@ async fn queue(
     artist: &FileName,
     album: &FileName,
     folder: crate::soulseek_album::Folder,
-) -> Result<(usize, usize), ApiError> {
+) -> Result<(usize, usize, Vec<Uuid>), ApiError> {
     let live = settings_kv::slskd_connection(pool, cipher).await?;
     let Some(origin) = live.url.as_deref().filter(|_| live.enabled) else {
         return Err(ApiError::Forbidden(DISABLED));
     };
-    let (mut files, mut skipped) = (0, 0);
+    let (mut files, mut skipped, mut ids) = (0, 0, Vec::new());
     for f in folder.files {
         let Ok(name) = remote_file_name(&f.filename) else {
             continue;
@@ -184,15 +192,22 @@ async fn queue(
             continue;
         };
         match aether_library::slskd::enqueue(pool, &new).await {
-            Ok(CreateOutcome::Created(_)) => files += 1,
-            Ok(CreateOutcome::Existing(_) | CreateOutcome::Conflict) => skipped += 1,
+            Ok(CreateOutcome::Created(id)) => {
+                files += 1;
+                ids.push(id);
+            }
+            Ok(CreateOutcome::Existing(id)) => {
+                skipped += 1;
+                ids.push(id);
+            }
+            Ok(CreateOutcome::Conflict) => skipped += 1,
             Err(aether_db::slskd_downloads::CreateError::ProfileGone) => {
                 return Err(ApiError::Conflict("Profile not found"));
             }
             Err(aether_db::slskd_downloads::CreateError::Db(e)) => return Err(e.into()),
         }
     }
-    Ok((files, skipped))
+    Ok((files, skipped, ids))
 }
 
 async fn status(
@@ -200,10 +215,30 @@ async fn status(
     AdminUser(user): AdminUser,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Status>, ApiError> {
-    state
+    let mut status = state
         .soulseek
         .grabs
         .status(id, user.profile)
-        .map(Json)
-        .ok_or(ApiError::NotFound("Album request not found or expired"))
+        .ok_or(ApiError::NotFound("Album request not found or expired"))?;
+    if let Status::Queued {
+        ids,
+        done,
+        failed,
+        pending,
+        ..
+    } = &mut status
+    {
+        // A row gone (pruned once settled) no longer runs.
+        let (f, p): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE state IN ('failed', 'cancelled')),
+                    count(*) FILTER (WHERE state NOT IN ('published', 'published_not_durable', 'failed', 'cancelled'))
+             FROM slskd_downloads WHERE id = ANY($1)",
+        )
+        .bind(&*ids)
+        .fetch_one(&state.pool)
+        .await?;
+        (*failed, *pending) = (f as usize, p as usize);
+        *done = ids.len() - *failed - *pending;
+    }
+    Ok(Json(status))
 }

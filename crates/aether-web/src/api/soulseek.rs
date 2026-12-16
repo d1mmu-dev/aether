@@ -141,7 +141,17 @@ pub struct NewDownload {
 #[serde(rename_all = "camelCase", tag = "state")]
 pub enum Grab {
     Searching,
-    Queued { files: u32, skipped: u32 },
+    /// `done`/`failed`/`pending`: the followed downloads, counted when asked.
+    Queued {
+        files: u32,
+        skipped: u32,
+        #[serde(default)]
+        done: u32,
+        #[serde(default)]
+        failed: u32,
+        #[serde(default)]
+        pending: u32,
+    },
     NotFound,
     Failed,
 }
@@ -498,10 +508,15 @@ mod tests {
             Grab::Searching
         );
         assert_eq!(
-            g(serde_json::json!({"state": "queued", "files": 9, "skipped": 1})),
+            g(
+                serde_json::json!({"state": "queued", "files": 9, "skipped": 1, "done": 2, "failed": 1, "pending": 7})
+            ),
             Grab::Queued {
                 files: 9,
-                skipped: 1
+                skipped: 1,
+                done: 2,
+                failed: 1,
+                pending: 7,
             }
         );
         assert_eq!(g(serde_json::json!({"state": "notFound"})), Grab::NotFound);
