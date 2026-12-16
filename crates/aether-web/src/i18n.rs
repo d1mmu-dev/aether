@@ -1188,6 +1188,8 @@ catalogue! {
     DiscoverInLibrary => ("Open in your library", "Otwórz w bibliotece"),
     DiscoverNoAlbums => ("MusicBrainz lists no albums or EPs for this artist.", "MusicBrainz nie zna albumów ani EP tego wykonawcy."),
     DiscoverArtists => ("Artists", "Wykonawcy"),
+    DiscoverAlbums => ("Albums", "Albumy"),
+    DiscoverSongs => ("Songs", "Utwory"),
     DiscoverInLibraryBadge => ("In library", "W bibliotece"),
     AlbumTrackMissing => ("Not in your library", "Brak w bibliotece"),
     ArtistGrab => ("Download", "Pobierz"),

@@ -749,6 +749,157 @@ pub async fn discover_artists(net: &Net, text: &str) -> Outcome<Vec<Artist>> {
     .map(|a| a.artists)
 }
 
+/// Every word of `text`, lowercased and escaped, required in one of `fields` (D-410), the first
+/// weighing most: `+(recording:w^3 OR artist:w OR release:w)` each, so "daft punk get lucky"
+/// finds the song.
+pub fn words_query(fields: &[&str], text: &str) -> String {
+    text.split_whitespace()
+        .map(|w| crate::text::escape_lucene(&w.to_lowercase()))
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let any: Vec<String> = fields
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    if i == 0 {
+                        format!("{f}:{w}^3")
+                    } else {
+                        format!("{f}:{w}")
+                    }
+                })
+                .collect();
+            format!("+({})", any.join(" OR "))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The credit as printed: each name with its join phrase ("A feat. B & C").
+pub fn credit_text(credits: &[Credit]) -> String {
+    credits
+        .iter()
+        .map(|c| format!("{}{}", c.name, c.joinphrase))
+        .collect()
+}
+
+/// A release group of the album search (D-410).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct FoundGroup {
+    pub id: Mbid,
+    #[serde(default, deserialize_with = "lenient_text")]
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient_opt_text")]
+    pub primary_type: Option<String>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub secondary_types: Vec<String>,
+    #[serde(default, deserialize_with = "lenient_opt_text")]
+    pub first_release_date: Option<String>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub artist_credit: Vec<Credit>,
+    /// Its releases: how many hints at how known it is.
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub releases: Vec<ReleaseSummary>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct FoundGroups {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    release_groups: Vec<FoundGroup>,
+}
+
+/// Albums for the search page (D-410): `GET /release-group?query=…&limit=25`, the words in the
+/// title or the artist's name.
+pub async fn discover_groups(net: &Net, text: &str) -> Outcome<Vec<FoundGroup>> {
+    let query = words_query(&["releasegroup", "artist"], text);
+    net.get_json_with_priority::<FoundGroups>(
+        get("/release-group", &[("query", &query), ("limit", "25")]).user_facing(),
+        &aether_net::gate::Priority::interactive(),
+    )
+    .await
+    .map(|g| g.release_groups)
+}
+
+/// The release group a found release belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct GroupRef {
+    pub id: Mbid,
+    #[serde(default, deserialize_with = "lenient_opt_text")]
+    pub primary_type: Option<String>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub secondary_types: Vec<String>,
+}
+
+/// A release a found recording is on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct FoundRelease {
+    pub id: Mbid,
+    #[serde(default, deserialize_with = "lenient_text")]
+    pub title: String,
+    #[serde(default, deserialize_with = "lenient_opt_text")]
+    pub status: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt_text")]
+    pub date: Option<String>,
+    pub release_group: GroupRef,
+}
+
+/// A recording of the song search (D-410).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct FoundRecording {
+    pub id: Mbid,
+    #[serde(default, deserialize_with = "lenient_text")]
+    pub title: String,
+    /// Milliseconds.
+    #[serde(default, deserialize_with = "lenient_opt_u32")]
+    pub length: Option<u32>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub artist_credit: Vec<Credit>,
+    #[serde(default, deserialize_with = "lenient_vec")]
+    pub releases: Vec<FoundRelease>,
+}
+
+#[derive(Deserialize)]
+struct FoundRecordings {
+    #[serde(default, deserialize_with = "lenient_vec")]
+    recordings: Vec<FoundRecording>,
+}
+
+/// Songs for the search page (D-410): `GET /recording?query=…&limit=50`, the words in the
+/// title, the artist's name or the album's. 50: a known song has many versions to sort.
+pub async fn discover_recordings(net: &Net, text: &str) -> Outcome<Vec<FoundRecording>> {
+    let query = words_query(&["recording", "artist", "release"], text);
+    net.get_json_with_priority::<FoundRecordings>(
+        get("/recording", &[("query", &query), ("limit", "50")]).user_facing(),
+        &aether_net::gate::Priority::interactive(),
+    )
+    .await
+    .map(|r| r.recordings)
+}
+
+/// The release to show a found song on: official first, then a plain album, EP or single (no
+/// live, compilation or remix), then the earliest.
+pub fn song_release(rs: &[FoundRelease]) -> Option<&FoundRelease> {
+    rs.iter().min_by_key(|r| {
+        (
+            r.status.as_deref() != Some("Official"),
+            !is_plain_group(
+                r.release_group.primary_type.as_deref(),
+                &r.release_group.secondary_types,
+            ),
+            sortable_date(r.date.as_deref()),
+        )
+    })
+}
+
+/// An album, EP or single with no secondary type.
+pub fn is_plain_group(primary: Option<&str>, secondary: &[String]) -> bool {
+    matches!(primary, Some("Album" | "EP" | "Single")) && secondary.is_empty()
+}
+
 /// One artist for its discovery page: `GET /artist/{id}`; unknown is `Absent`.
 pub async fn discover_artist(net: &Net, id: Mbid) -> Outcome<Artist> {
     net.get_json_with_priority(
@@ -887,6 +1038,48 @@ pub async fn all_artist_release_groups(net: &Net, artist: Mbid) -> Outcome<Vec<R
         return absent(json!({"artistMbid": artist, "hits": 0}));
     }
     Outcome::Answered(groups)
+}
+
+#[cfg(test)]
+mod discover_search_tests {
+    use super::*;
+
+    #[test]
+    fn each_word_is_in_one_field_the_first_weighing_most() {
+        assert_eq!(
+            words_query(&["recording", "artist"], "Daft  Punk OR"),
+            "+(recording:daft^3 OR artist:daft) +(recording:punk^3 OR artist:punk) +(recording:or^3 OR artist:or)"
+        );
+        assert_eq!(
+            words_query(&["recording", "artist"], "a:b"),
+            "+(recording:a\\:b^3 OR artist:a\\:b)"
+        );
+    }
+
+    #[test]
+    fn a_song_shows_on_its_earliest_plain_official_release() {
+        let r =
+            |id: u128, status: &str, date: &str, primary: &str, secondary: &[&str]| FoundRelease {
+                id: Mbid(uuid::Uuid::from_u128(id)),
+                title: String::new(),
+                status: Some(status.into()),
+                date: Some(date.into()),
+                release_group: GroupRef {
+                    id: Mbid(uuid::Uuid::from_u128(id)),
+                    primary_type: Some(primary.into()),
+                    secondary_types: secondary.iter().map(|s| s.to_string()).collect(),
+                },
+            };
+        let rs = [
+            r(1, "Bootleg", "2001", "Album", &[]),
+            r(2, "Official", "2002", "Album", &["Compilation"]),
+            r(3, "Official", "2013-05-17", "Album", &[]),
+            r(4, "Official", "2013-04-19", "Single", &[]),
+        ];
+        assert_eq!(song_release(&rs).map(|r| r.id), Some(rs[3].id));
+        assert_eq!(song_release(&rs[..2]).map(|r| r.id), Some(rs[1].id));
+        assert_eq!(song_release(&[]), None);
+    }
 }
 
 #[cfg(test)]

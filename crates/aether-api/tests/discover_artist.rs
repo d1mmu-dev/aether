@@ -49,6 +49,34 @@ fn musicbrainz() -> Recording {
             ]}),
         ),
         reply(
+            "/release-group?query=%2B%28releasegroup%3Amrozu%5E3%20OR%20artist%3Amrozu%29%20%2B%28releasegroup%3Az%C5%82ote%5E3%20OR%20artist%3Az%C5%82ote%29&limit=25&fmt=json",
+            json!({"release-groups": [
+                {"id": "00000000-0000-4000-8000-000000000004", "title": "Live w Stodole", "primary-type": "Album",
+                 "secondary-types": ["Live"], "first-release-date": "2020-01-01",
+                 "artist-credit": [{"name": "Mrozu", "joinphrase": "", "artist": {"id": MROZU, "name": "Mrozu"}}]},
+                {"id": BLOKI, "title": "Złote bloki", "primary-type": "Album", "first-release-date": "2019-11-08",
+                 "artist-credit": [{"name": "Mrozu", "joinphrase": "", "artist": {"id": MROZU, "name": "Mrozu"}}]}
+            ]}),
+        ),
+        reply(
+            "/recording?query=%2B%28recording%3Amrozu%5E3%20OR%20artist%3Amrozu%20OR%20release%3Amrozu%29%20%2B%28recording%3Az%C5%82ote%5E3%20OR%20artist%3Az%C5%82ote%20OR%20release%3Az%C5%82ote%29&limit=50&fmt=json",
+            json!({"recordings": [
+                {"id": "0f2c0a11-6666-4666-8666-000000000001", "title": "Złote bloki", "length": 201000,
+                 "artist-credit": [{"name": "Mrozu", "joinphrase": "", "artist": {"id": MROZU, "name": "Mrozu"}}],
+                 "releases": [
+                    {"id": BOOTLEG, "title": "Hity", "status": "Bootleg", "date": "2019-01-01",
+                     "release-group": {"id": "00000000-0000-4000-8000-000000000009", "primary-type": "Album"}},
+                    {"id": OFFICIAL, "title": "Złote bloki", "status": "Official", "date": "2019-11-08",
+                     "release-group": {"id": BLOKI, "primary-type": "Album"}}
+                 ]},
+                {"id": "0f2c0a11-6666-4666-8666-000000000009", "title": "Złote Bloki", "length": 200000,
+                 "artist-credit": [{"name": "Mrozu", "joinphrase": "", "artist": {"id": MROZU, "name": "Mrozu"}}],
+                 "releases": [{"id": OFFICIAL, "title": "Złote bloki", "status": "Official", "date": "2019-11-08",
+                     "release-group": {"id": BLOKI, "primary-type": "Album"}}]},
+                {"id": "0f2c0a11-6666-4666-8666-000000000008", "title": "Bez wydania", "releases": []}
+            ]}),
+        ),
+        reply(
             &format!("/artist/{MROZU}?fmt=json"),
             json!({"id": MROZU, "name": "Mrozu", "country": "PL"}),
         ),
@@ -148,6 +176,49 @@ async fn the_search_lists_musicbrainz_artists_and_marks_the_library_one(pool: Pg
     assert_eq!(results[0]["disambiguation"], "Polish singer");
     assert_eq!(results[0]["libraryId"], json!(artist));
     assert_eq!(results[1]["libraryId"], Value::Null);
+}
+
+/// D-410: albums and songs outside the library, plain albums first, one song per title.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn the_search_lists_musicbrainz_albums_and_songs(pool: PgPool) {
+    let (_, album) = library_mrozu(&pool).await;
+    sqlx::query("UPDATE albums SET release_group_mbid = $1 WHERE id = $2")
+        .bind(Uuid::parse_str(BLOKI).unwrap())
+        .bind(album)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (server, token, _replay) = env(pool).await;
+    let get = |kind: &'static str| {
+        let (server, token) = (&server, &token);
+        async move {
+            let body: Value = server
+                .get(&format!(
+                    "/api/search/discover?q=Mrozu%20z%C5%82ote&type={kind}"
+                ))
+                .authorization_bearer(token)
+                .await
+                .json();
+            body["results"].as_array().unwrap().clone()
+        }
+    };
+    let albums = get("albums").await;
+    assert_eq!(albums.len(), 2);
+    assert_eq!(albums[0]["type"], "album");
+    assert_eq!(albums[0]["title"], "Złote bloki");
+    assert_eq!(albums[0]["artist"], "Mrozu");
+    assert_eq!(albums[0]["year"], 2019);
+    assert_eq!(albums[0]["libraryAlbumId"], json!(album));
+    assert_eq!(albums[1]["title"], "Live w Stodole");
+    assert_eq!(albums[1]["libraryAlbumId"], Value::Null);
+    let songs = get("songs").await;
+    assert_eq!(songs.len(), 1, "{songs:?}");
+    assert_eq!(songs[0]["type"], "song");
+    assert_eq!(songs[0]["title"], "Złote bloki");
+    assert_eq!(songs[0]["album"], "Złote bloki");
+    assert_eq!(songs[0]["rgMbid"], BLOKI);
+    assert_eq!(songs[0]["durationSecs"], 201);
+    assert_eq!(songs[0]["libraryTrackId"], Value::Null);
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]

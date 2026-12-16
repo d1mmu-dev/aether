@@ -178,25 +178,175 @@ fn mode_bar(ctx: &Ctx, mode: &Value<Mode>) -> DomNode {
 /// MusicBrainz artists the library lacks, under the library results (D-406). Quiet: nothing
 /// shows while MusicBrainz is asked, or when it fails.
 fn outside_library(ctx: &Ctx, q: &str) -> DomNode {
-    let hits: Value<Vec<crate::api::discover::ArtistHit>> = Value::new(Vec::new());
+    use crate::api::discover::{
+        AlbumHit, ArtistHit, SongHit, search_albums, search_artists, search_songs,
+    };
+    let artists: Value<Vec<ArtistHit>> = Value::new(Vec::new());
+    let albums: Value<Vec<AlbumHit>> = Value::new(Vec::new());
+    let songs: Value<Vec<SongHit>> = Value::new(Vec::new());
+    // Three MusicBrainz searches, each shown when it answers (the artists usually first). A few
+    // of each here, under the library's results; the Discover tab lists them all.
     let q = q.to_owned();
-    get_driver().spawn(bind!(ctx, hits, async move {
-        if let Ok(found) = crate::api::discover::search_artists(&ctx.client, &q).await {
-            hits.set(
+    get_driver().spawn(bind!(ctx, artists, q, async move {
+        if let Ok(found) = search_artists(&ctx.client, &q).await {
+            artists.set(
                 found
                     .into_iter()
                     .filter(|h| h.library_id.is_none())
+                    .take(4)
                     .collect(),
             );
         }
     }));
-    hits.render_value(bind!(ctx, |hits: Vec<crate::api::discover::ArtistHit>| {
-        if hits.is_empty() {
-            return dom! { <span class="hidden" /> };
+    get_driver().spawn(bind!(ctx, albums, q, async move {
+        if let Ok(found) = search_albums(&ctx.client, &q).await {
+            albums.set(
+                found
+                    .into_iter()
+                    .filter(|h| h.library_album_id.is_none())
+                    .take(6)
+                    .collect(),
+            );
         }
-        let list = discover_artists(&ctx, &hits, Msg::SearchOutsideLibrary);
-        dom! { <div data-testid="search-outside-library" class="my-8">{list}</div> }
-    }))
+    }));
+    get_driver().spawn(bind!(ctx, songs, q, async move {
+        if let Ok(found) = search_songs(&ctx.client, &q).await {
+            songs.set(
+                found
+                    .into_iter()
+                    .filter(|h| h.library_track_id.is_none())
+                    .take(6)
+                    .collect(),
+            );
+        }
+    }));
+    let any = Computed::from(bind!(artists, albums, songs, |c| {
+        !artists.get(c).is_empty() || !albums.get(c).is_empty() || !songs.get(c).is_empty()
+    }));
+    let heading = any.render_value(bind!(ctx, |any| if any {
+        dom! { <h2 class="text-base font-semibold text-white">{ctx.prefs.text(Msg::SearchOutsideLibrary)}</h2> }
+    } else {
+        dom! { <span class="hidden" /> }
+    }));
+    let artists = artists.render_value(bind!(ctx, |hits: Vec<ArtistHit>| {
+        discover_artists(&ctx, &hits, Msg::DiscoverArtists)
+    }));
+    let albums = albums.render_value(bind!(ctx, |hits: Vec<AlbumHit>| {
+        discover_albums(&ctx, &hits)
+    }));
+    let songs = songs.render_value(bind!(ctx, |hits: Vec<SongHit>| {
+        discover_songs(&ctx, &hits)
+    }));
+    dom! {
+        <div data-testid="search-outside-library" class="my-8 space-y-5">
+            {heading}{artists}{albums}{songs}
+        </div>
+    }
+}
+
+/// A small cover, or the kind's icon while none.
+fn thumb(ctx: &Ctx, url: Option<&str>, fallback: &'static str) -> DomNode {
+    let token = ctx.session.media_token();
+    // A background, not an `<img>`: a missing cover leaves the icon, not a broken image.
+    let style = crate::pages::podcasts::image_url(url, 100, token.as_deref())
+        .map(|src| format!("background-image: url(\"{src}\")"))
+        .unwrap_or_default();
+    dom! {
+        <div class="relative w-10 h-10 shrink-0 rounded bg-(--bg-hover) overflow-hidden flex items-center justify-center">
+            {icon(fallback, "w-5 h-5 text-[var(--text-muted)]")}
+            <div class="absolute inset-0 bg-cover bg-center" style={style} />
+        </div>
+    }
+}
+
+/// MusicBrainz albums (D-410): each opens its album page, or the library album when held.
+fn discover_albums(ctx: &Ctx, hits: &[crate::api::discover::AlbumHit]) -> DomNode {
+    if hits.is_empty() {
+        return dom! { <span class="hidden" /> };
+    }
+    let rows: Vec<DomNode> = hits
+        .iter()
+        .map(|h| {
+            let href = match &h.library_album_id {
+                Some(id) => Route::Album { id: id.clone() }.to_string(),
+                None => Route::DiscoverAlbum { mbid: h.rg_mbid.clone() }.to_string(),
+            };
+            let line = [Some(h.artist.clone()), h.year.map(|y| y.to_string()), h.kind.clone()]
+                .into_iter()
+                .flatten()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" • ");
+            let title = h.title.clone();
+            dom! {
+                <a data-testid="discover-album-hit" href={href}
+                    class="min-w-0 flex items-center gap-3 px-3 py-2 rounded-lg border border-white/5 hover:border-brand/30 hover:bg-brand/5 transition">
+                    {thumb(ctx, h.cover_url.as_deref(), "list-music")}
+                    <div class="min-w-0 flex-1">
+                        <p class="text-sm font-semibold text-white truncate">{title}</p>
+                        <p class="text-xs text-[var(--text-muted)] truncate">{line}</p>
+                    </div>
+                </a>
+            }
+        })
+        .collect();
+    dom! {
+        <section data-testid="discover-albums" class="space-y-2">
+            <h2 class="text-sm font-semibold text-[var(--text-secondary)]">{ctx.prefs.text(Msg::DiscoverAlbums)}</h2>
+            <div class="grid gap-2 md:grid-cols-2">{..rows}</div>
+        </section>
+    }
+}
+
+/// MusicBrainz songs (D-410): each opens its album page and has Soulseek's Download button
+/// for that one song.
+fn discover_songs(ctx: &Ctx, hits: &[crate::api::discover::SongHit]) -> DomNode {
+    if hits.is_empty() {
+        return dom! { <span class="hidden" /> };
+    }
+    let can_grab = crate::pages::artist::grab_capability(ctx);
+    let rows: Vec<DomNode> = hits
+        .iter()
+        .map(|h| {
+            let href = Route::DiscoverAlbum { mbid: h.rg_mbid.clone() }.to_string();
+            let line = [Some(h.artist.clone()), Some(h.album.clone()), h.year.map(|y| y.to_string())]
+                .into_iter()
+                .flatten()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" • ");
+            let title = h.title.clone();
+            let grab = if h.library_track_id.is_some() {
+                dom! { <span class="shrink-0 text-micro font-semibold rounded px-1.5 py-px bg-brand/15 text-brand">{ctx.prefs.text(Msg::DiscoverInLibraryBadge)}</span> }
+            } else {
+                let request = crate::api::soulseek::GrabRequest {
+                    artist: h.artist.clone(),
+                    album: h.album.clone(),
+                    track: Some(h.title.clone()),
+                };
+                crate::pages::artist::grab_button(ctx, &can_grab, request, None, None)
+            };
+            dom! {
+                <div data-testid="discover-song-hit"
+                    class="min-w-0 flex items-center gap-3 px-3 py-2 rounded-lg border border-white/5 hover:border-brand/30 hover:bg-brand/5 transition">
+                    <a href={href} class="flex min-w-0 flex-1 items-center gap-3">
+                        {thumb(ctx, h.cover_url.as_deref(), "music")}
+                        <div class="min-w-0 flex-1">
+                            <p class="text-sm font-semibold text-white truncate">{title}</p>
+                            <p class="text-xs text-[var(--text-muted)] truncate">{line}</p>
+                        </div>
+                    </a>
+                    <div class="shrink-0 flex items-center">{grab}</div>
+                </div>
+            }
+        })
+        .collect();
+    dom! {
+        <section data-testid="discover-songs" class="space-y-2">
+            <h2 class="text-sm font-semibold text-[var(--text-secondary)]">{ctx.prefs.text(Msg::DiscoverSongs)}</h2>
+            <div class="grid gap-2 md:grid-cols-2">{..rows}</div>
+        </section>
+    }
 }
 
 /// MusicBrainz artists (D-403): each opens its discovery page, or the library page when held.
@@ -352,6 +502,32 @@ pub fn render(ctx: &Ctx) -> DomNode {
                     }),
                 )
             };
+            let albums = {
+                let q = q.clone();
+                let found = load(bind!(ctx, async move {
+                    crate::api::discover::search_albums(&ctx.client, &q).await
+                }));
+                resource_view(
+                    &ctx.prefs,
+                    found,
+                    bind!(ctx, |hits: Rc<Vec<crate::api::discover::AlbumHit>>| {
+                        discover_albums(&ctx, &hits)
+                    }),
+                )
+            };
+            let songs = {
+                let q = q.clone();
+                let found = load(bind!(ctx, async move {
+                    crate::api::discover::search_songs(&ctx.client, &q).await
+                }));
+                resource_view(
+                    &ctx.prefs,
+                    found,
+                    bind!(ctx, |hits: Rc<Vec<crate::api::discover::SongHit>>| {
+                        discover_songs(&ctx, &hits)
+                    }),
+                )
+            };
             let resource = load(bind!(ctx, async move {
                 crate::api::podcasts::search_shows(&ctx.client, &q).await
             }));
@@ -373,7 +549,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
                 dom! {
                     <div class="space-y-4">
                         <p class="t-meta">{ctx.prefs.text(Msg::SearchDiscoverHint)}</p>
-                        {artists}
+                        {artists}{albums}{songs}
                         {pill}{results}
                     </div>
                 },
