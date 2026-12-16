@@ -33,12 +33,12 @@ tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 libc.workspace = true
+sha2.workspace = true
 unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 libc.workspace = true
-sha2.workspace = true
 aether-net = { workspace = true, features = ["testing"] }
 aether-test-support.workspace = true
 tempfile.workspace = true

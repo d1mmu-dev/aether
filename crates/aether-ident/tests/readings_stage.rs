@@ -102,7 +102,7 @@ async fn readings_wait_for_text_model(pool: PgPool) {
 }
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn prompt_cache_is_single_flight_and_invalidates_on_model_identity_change(pool: PgPool) {
-    let (ctx, _dir) = context(&pool);
+    let (ctx, dir) = context(&pool);
     embedded(&pool).await;
     let calls = Arc::new(AtomicUsize::new(0));
     let p = Provider {
@@ -131,6 +131,11 @@ async fn prompt_cache_is_single_flight_and_invalidates_on_model_identity_change(
     };
     embedded(&pool).await;
     readings::run_with(&ctx, &p, &cancel).await.unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 48);
+    // D-409: the next process reads the vectors from disk instead of loading the text model.
+    let next = common::ident_ctx(&pool, dir.path(), common::dead_bases());
+    embedded(&pool).await;
+    readings::run_with(&next, &p, &cancel).await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 48);
 }
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
