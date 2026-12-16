@@ -188,6 +188,9 @@ fn outside_library(ctx: &Ctx, q: &str) -> DomNode {
     // of each here, under the library's results; the Discover tab lists them all.
     let q = q.to_owned();
     get_driver().spawn(bind!(ctx, artists, q, async move {
+        if !still_asked(&ctx, &q).await {
+            return;
+        }
         if let Ok(found) = search_artists(&ctx.client, &q).await {
             artists.set(
                 found
@@ -199,6 +202,9 @@ fn outside_library(ctx: &Ctx, q: &str) -> DomNode {
         }
     }));
     get_driver().spawn(bind!(ctx, albums, q, async move {
+        if !still_asked(&ctx, &q).await {
+            return;
+        }
         if let Ok(found) = search_albums(&ctx.client, &q).await {
             albums.set(
                 found
@@ -210,6 +216,9 @@ fn outside_library(ctx: &Ctx, q: &str) -> DomNode {
         }
     }));
     get_driver().spawn(bind!(ctx, songs, q, async move {
+        if !still_asked(&ctx, &q).await {
+            return;
+        }
         if let Ok(found) = search_songs(&ctx.client, &q).await {
             songs.set(
                 found
@@ -244,17 +253,24 @@ fn outside_library(ctx: &Ctx, q: &str) -> DomNode {
     }
 }
 
-/// A small cover, or the kind's icon while none.
-fn thumb(ctx: &Ctx, url: Option<&str>, fallback: &'static str) -> DomNode {
-    let token = ctx.session.media_token();
-    // A background, not an `<img>`: a missing cover leaves the icon, not a broken image.
-    let style = crate::pages::podcasts::image_url(url, 100, token.as_deref())
-        .map(|src| format!("background-image: url(\"{src}\")"))
-        .unwrap_or_default();
+/// How long the library's answer stands alone before MusicBrainz is asked (D-411).
+const OUTSIDE_DELAY_MS: u32 = 700;
+
+/// Waits [`OUTSIDE_DELAY_MS`], then whether the top bar still asks `q`. MusicBrainz answers in a
+/// second or more, one request at a time: asked for every pause in the typing, the stale
+/// searches held the browser's connections and delayed the next library answer.
+async fn still_asked(ctx: &Ctx, q: &str) -> bool {
+    get_driver().sleep(OUTSIDE_DELAY_MS).await;
+    let typed = vertigo::transaction(|c| ctx.query.get(c));
+    normalize(&typed).as_deref() == Some(q)
+}
+
+/// The kind's icon. No cover: each would be a cover-art request to the hub, and slow ones held
+/// the browser's few connections the next library search needs (D-411).
+fn thumb(fallback: &'static str) -> DomNode {
     dom! {
-        <div class="relative w-10 h-10 shrink-0 rounded bg-(--bg-hover) overflow-hidden flex items-center justify-center">
+        <div class="w-10 h-10 shrink-0 rounded bg-(--bg-hover) flex items-center justify-center">
             {icon(fallback, "w-5 h-5 text-[var(--text-muted)]")}
-            <div class="absolute inset-0 bg-cover bg-center" style={style} />
         </div>
     }
 }
@@ -281,7 +297,7 @@ fn discover_albums(ctx: &Ctx, hits: &[crate::api::discover::AlbumHit]) -> DomNod
             dom! {
                 <a data-testid="discover-album-hit" href={href}
                     class="min-w-0 flex items-center gap-3 px-3 py-2 rounded-lg border border-white/5 hover:border-brand/30 hover:bg-brand/5 transition">
-                    {thumb(ctx, h.cover_url.as_deref(), "list-music")}
+                    {thumb("list-music")}
                     <div class="min-w-0 flex-1">
                         <p class="text-sm font-semibold text-white truncate">{title}</p>
                         <p class="text-xs text-[var(--text-muted)] truncate">{line}</p>
@@ -330,7 +346,7 @@ fn discover_songs(ctx: &Ctx, hits: &[crate::api::discover::SongHit]) -> DomNode 
                 <div data-testid="discover-song-hit"
                     class="min-w-0 flex items-center gap-3 px-3 py-2 rounded-lg border border-white/5 hover:border-brand/30 hover:bg-brand/5 transition">
                     <a href={href} class="flex min-w-0 flex-1 items-center gap-3">
-                        {thumb(ctx, h.cover_url.as_deref(), "music")}
+                        {thumb("music")}
                         <div class="min-w-0 flex-1">
                             <p class="text-sm font-semibold text-white truncate">{title}</p>
                             <p class="text-xs text-[var(--text-muted)] truncate">{line}</p>
