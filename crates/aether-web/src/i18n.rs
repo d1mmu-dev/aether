@@ -1586,6 +1586,43 @@ catalogue! {
     OrgRowDone => ("Done", "Gotowe"),
     OrgRowSkipped => ("Skipped", "Pominięto"),
     OrgRowStaged => ("In progress", "W toku"),
+    // duplicate songs and albums (admin on the main profile only; D-416)
+    DupTitle => ("Duplicates", "Duplikaty"),
+    DupIntro => (
+        "Songs and albums you have more than once. The suggested copy to keep is marked; nothing is deleted unless you confirm it twice.",
+        "Utwory i albumy, które masz więcej niż raz. Proponowana kopia do zostawienia jest oznaczona; nic nie zostanie usunięte bez podwójnego potwierdzenia.",
+    ),
+    DupAdminOnly => (
+        "Only the administrator's main profile can manage duplicates.",
+        "Duplikatami może zarządzać tylko główny profil administratora.",
+    ),
+    DupSettingsRow => ("Duplicate songs and albums", "Zduplikowane utwory i albumy"),
+    DupSettingsHint => (
+        "Find copies, see which one to keep and delete the rest.",
+        "Znajdź kopie, zobacz, którą zostawić, i usuń pozostałe.",
+    ),
+    DupOpen => ("Find duplicates", "Znajdź duplikaty"),
+    DupTabTracks => ("Songs", "Utwory"),
+    DupTabAlbums => ("Albums", "Albumy"),
+    DupNone => ("No duplicates found.", "Nie znaleziono duplikatów."),
+    DupKeep => ("Keep", "Zostaw"),
+    DupLossless => ("Lossless", "Bezstratny"),
+    DupFolderCopy => ("One folder of the album", "Jeden folder albumu"),
+    DupMatchRecording => ("Same recording (MusicBrainz)", "To samo nagranie (MusicBrainz)"),
+    DupMatchSong => ("Same artist, title and length", "Ten sam wykonawca, tytuł i długość"),
+    DupMatchReleaseGroup => ("Same release group (MusicBrainz)", "Ta sama grupa wydań (MusicBrainz)"),
+    DupMatchRelease => ("Same release (MusicBrainz)", "To samo wydanie (MusicBrainz)"),
+    DupMatchAlbum => ("Same album artist and title", "Ten sam wykonawca albumu i tytuł"),
+    DupDeleteNote => (
+        "Delete removes that copy's files from disk for good.",
+        "Usuń kasuje pliki tej kopii z dysku na zawsze.",
+    ),
+    DupMore => ("Show more groups", "Pokaż więcej grup"),
+    DupDeleted => ("Deleted. The list was refreshed.", "Usunięto. Lista została odświeżona."),
+    DupQueued => (
+        "The delete is waiting behind other library work; refresh later.",
+        "Usuwanie czeka na inne zadania biblioteki; odśwież później.",
+    ),
     // metadata identification (admin on the main profile only; D-315 review, D-415 actions)
     IdentTitle => ("Metadata identification", "Identyfikacja metadanych"),
     IdentIntro => (
@@ -3639,6 +3676,53 @@ pub fn ident_undo(locale: Locale, armed: bool) -> String {
         (Locale::Pl, false) => "Cofnij".into(),
         (Locale::En, true) => "Undo this apply? Click again".into(),
         (Locale::Pl, true) => "Cofnąć to zastosowanie? Kliknij ponownie".into(),
+    }
+}
+
+/// A duplicate copy's delete button: `Delete` / `Delete the file from disk? Click again` (an album copy
+/// counts its files).
+pub fn dup_delete(locale: Locale, files: usize, armed: bool) -> String {
+    match (locale, armed, files) {
+        (Locale::En, false, _) => "Delete".into(),
+        (Locale::Pl, false, _) => "Usuń".into(),
+        (Locale::En, true, 1) => "Delete the file from disk? Click again".into(),
+        (Locale::Pl, true, 1) => "Usunąć plik z dysku? Kliknij ponownie".into(),
+        (Locale::En, true, n) => format!("Delete {n} files from disk? Click again"),
+        (Locale::Pl, true, n) => format!("Usunąć pliki z dysku ({n})? Kliknij ponownie"),
+    }
+}
+
+/// A group's button for every copy but the suggested one.
+pub fn dup_delete_rest(locale: Locale, files: usize, armed: bool) -> String {
+    match (locale, armed) {
+        (Locale::En, false) => "Delete the others in the group".into(),
+        (Locale::Pl, false) => "Usuń pozostałe w grupie".into(),
+        (Locale::En, true) => format!("Delete {files} other files from disk? Click again"),
+        (Locale::Pl, true) => format!("Usunąć pozostałe pliki z dysku ({files})? Kliknij ponownie"),
+    }
+}
+
+/// How often a copy was played: `3 plays` / `Odtworzenia: 3`.
+pub fn dup_plays(locale: Locale, plays: i64) -> String {
+    match locale {
+        Locale::En => format!("{plays} {}", if plays == 1 { "play" } else { "plays" }),
+        Locale::Pl => format!("Odtworzenia: {plays}"),
+    }
+}
+
+/// An album copy's size: `12 songs` / `Utwory: 12`.
+pub fn dup_songs(locale: Locale, songs: i64) -> String {
+    match locale {
+        Locale::En => format!("{songs} {}", if songs == 1 { "song" } else { "songs" }),
+        Locale::Pl => format!("Utwory: {songs}"),
+    }
+}
+
+/// How many groups there are: `4 groups` / `Grupy: 4`.
+pub fn dup_groups(locale: Locale, groups: i64) -> String {
+    match locale {
+        Locale::En => format!("{groups} {}", if groups == 1 { "group" } else { "groups" }),
+        Locale::Pl => format!("Grupy: {groups}"),
     }
 }
 

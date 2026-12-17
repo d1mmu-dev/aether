@@ -209,6 +209,7 @@ const ADMIN_ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/library/organizer/runs/{id}/switch-root"),
     ("POST", "/api/library/organizer/runs/{id}/undo"),
     ("POST", "/api/library/organizer/template-preview"),
+    ("GET", "/api/library/duplicates"),
     ("POST", "/api/library/refile"),
     ("GET", "/api/library/removals"),
     ("DELETE", "/api/library/tracks/{id}"),

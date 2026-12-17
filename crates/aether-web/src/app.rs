@@ -218,6 +218,7 @@ pub fn render() -> DomNode {
                 Route::Soulseek => pages::soulseek::render(&ctx),
                 Route::Identification { .. } => pages::identification::render(&ctx),
                 Route::Organizer => pages::organizer::render(&ctx),
+                Route::Duplicates => pages::duplicates::render(&ctx),
                 Route::Mix { id } => pages::mixes::mix_page(&ctx, id),
                 Route::Album { id } => pages::album::render(&ctx, id),
                 Route::Artist { id } => pages::artist::render(&ctx, id),

@@ -4,6 +4,7 @@ pub mod app_tokens;
 pub mod client;
 pub mod codec;
 pub mod discover;
+pub mod duplicates;
 pub mod home;
 pub mod identification;
 pub mod library;

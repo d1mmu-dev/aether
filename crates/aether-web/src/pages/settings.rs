@@ -78,7 +78,7 @@ enum Tab {
 impl Tab {
     fn initial(hash: &str) -> Self {
         match hash.trim_start_matches('#') {
-            "library" | "identification" | "organizer" => Self::Library,
+            "library" | "identification" | "organizer" | "duplicates" => Self::Library,
             "sources" | "soulseek" => Self::Sources,
             "people" | "users" => Self::People,
             "server" | "artwork" => Self::Server,
@@ -146,7 +146,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
     // Mount only the selected panel, so hidden sources cannot keep polling in the background.
     let body = effective.render_value(bind!(ctx, me, |tab| match tab {
         Tab::You => personal(&ctx),
-        Tab::Library => dom! { <div class="section-stack">{library::render(&ctx, me.clone())}{identification_section(&ctx, me.clone())}{organizer_section(&ctx, me.clone())}</div> },
+        Tab::Library => dom! { <div class="section-stack">{library::render(&ctx, me.clone())}{identification_section(&ctx, me.clone())}{organizer_section(&ctx, me.clone())}{duplicates_section(&ctx, me.clone())}</div> },
         Tab::Sources => soulseek::section(&ctx, me.clone()),
         Tab::People => users::render(&ctx, me.clone()),
         Tab::Server => server::render(&ctx, me.clone()),
@@ -334,6 +334,38 @@ fn organizer_section(
                         ctx.prefs.text(Msg::OrgSettingsRow),
                         dom! { <p class="text-xs text-[var(--text-muted)] mt-0.5">{ctx.prefs.text(Msg::OrgSettingsHint)}</p> },
                         dom! { <a href={href} class={BUTTON} data-testid="settings-organizer-link">{ctx.prefs.text(Msg::OrgOpen)}</a> },
+                    )}
+                    <div class="border-t border-white/5 mt-8 mb-8"></div>
+                </section>
+            }
+        }))
+}
+
+/// The entry to the duplicates page (D-416), after the organizer: admin role AND the main profile only,
+/// never while unknown. The page checks again and the server's route is admin-only.
+fn duplicates_section(
+    ctx: &Ctx,
+    me: vertigo::Computed<vertigo::Resource<std::rc::Rc<MeResponse>>>,
+) -> DomNode {
+    me.map(|me| soulseek::visible(&me))
+        .render_value(bind!(ctx, |shown: bool| {
+            if !shown {
+                return dom! { <span class="hidden" /> };
+            }
+            let href = crate::route::Route::Duplicates.to_string();
+            dom! {
+                <section id="duplicates" class="scroll-mt-24 animate-rise" data-settings="duplicates">
+                    <div class="mb-4">
+                        <div class="flex items-center gap-3 mb-1">
+                            <span aria-hidden="true" class="w-1 rounded-full shrink-0 h-6 bg-brand"></span>
+                            <h2 class="font-bold tracking-tight text-white text-lg">{ctx.prefs.text(Msg::DupTitle)}</h2>
+                            <span class="flex-1 border-t border-white/10"></span>
+                        </div>
+                    </div>
+                    {row(
+                        ctx.prefs.text(Msg::DupSettingsRow),
+                        dom! { <p class="text-xs text-[var(--text-muted)] mt-0.5">{ctx.prefs.text(Msg::DupSettingsHint)}</p> },
+                        dom! { <a href={href} class={BUTTON} data-testid="settings-duplicates-link">{ctx.prefs.text(Msg::DupOpen)}</a> },
                     )}
                     <div class="border-t border-white/5 mt-8 mb-8"></div>
                 </section>
@@ -570,6 +602,7 @@ mod tests {
     fn settings_tabs_keep_legacy_fragments_and_guard_administrative_panels() {
         assert_eq!(Tab::initial("#identification"), Tab::Library);
         assert_eq!(Tab::initial("#organizer"), Tab::Library);
+        assert_eq!(Tab::initial("#duplicates"), Tab::Library);
         assert_eq!(Tab::initial("soulseek"), Tab::Sources);
         assert_eq!(Tab::initial("#podcasts"), Tab::You);
         assert_eq!(Tab::Sources.allowed(false), Tab::You);

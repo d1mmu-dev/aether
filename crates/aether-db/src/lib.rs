@@ -16,6 +16,7 @@ pub mod autotag;
 pub mod bookmarks;
 pub mod browse;
 pub mod discography;
+pub mod duplicates;
 pub mod enrichment;
 pub mod exclusions;
 pub mod genres;

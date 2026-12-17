@@ -7,6 +7,7 @@ pub mod artists;
 pub mod changelog;
 pub mod discover_album;
 pub mod discover_artist;
+pub mod duplicates;
 mod enrichment_events;
 pub mod full_player;
 pub mod home;
