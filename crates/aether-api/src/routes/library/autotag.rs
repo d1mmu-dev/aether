@@ -1,4 +1,5 @@
-//! Admin-only, offline reads of stored autotag proposals and history (spec §16.5).
+//! Admin-only autotag review (spec §16.5): stored proposals and history, plus the search, apply,
+//! skip and undo actions the identification page sends (D-415).
 use std::collections::BTreeSet;
 
 use aether_db::{attention, autotag as db};
@@ -441,6 +442,7 @@ async fn album(
         })
         .collect::<Vec<_>>();
     let now = OffsetDateTime::now_utc();
+    let last_run = db::latest_run(&s.pool, id).await?;
     Ok(Json(json!({
         "album": {"id": local.id, "artist": local.artist_name, "title": local.title, "year": local.year, "tracks": tracks},
         "state": state.as_ref().map_or("new", |s| s.state.as_str()),
@@ -451,6 +453,7 @@ async fn album(
         "selected": selected,
         "userMbidKept": local.release_mbid_source.as_deref() == Some("user")
             || local.release_group_mbid_source.as_deref() == Some("user"),
+        "lastRun": last_run.as_ref().map(run_json),
     })))
 }
 

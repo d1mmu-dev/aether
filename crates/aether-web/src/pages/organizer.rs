@@ -1,7 +1,9 @@
 //! `/organizer`: the administrator's library organizer (D-414). The folder pattern (two templates
 //! with live examples and a variables help), a move preview (a copy one when the server has a copy
 //! target), the per-album `from → to` rows with collisions and case-only renames flagged, apply and
-//! undo (each armed by a first click, sent by a second), and the recent runs.
+//! undo (each armed by a first click, sent by a second), and the recent runs. On opening it shows a
+//! run still being worked on, else the newest run when it is an unapplied preview (the identification
+//! page starts a one-album preview and comes here, D-415).
 //!
 //! Only the administrator's main profile gets the page; nothing is requested from the organizer
 //! routes before `/api/auth/me` says so (the server's admin-only routes stay the authority). A run
@@ -163,11 +165,7 @@ impl Org {
         let o = self.clone();
         self.spawn(async move {
             if let Ok(runs) = api::runs(&o.ctx.client).await {
-                let working = runs
-                    .runs
-                    .iter()
-                    .find(|r| api::is_working(&r.state))
-                    .map(|r| r.id.clone());
+                let working = api::followed(&runs.runs).map(|r| r.id.clone());
                 o.runs.set(Some(Rc::new(runs)));
                 if follow && let Some(id) = working {
                     o.show(id);
@@ -246,7 +244,7 @@ impl Org {
         self.error.set(None);
         let o = self.clone();
         self.spawn(async move {
-            let reply = api::preview(&o.ctx.client, mode).await;
+            let reply = api::preview(&o.ctx.client, mode, None).await;
             o.busy.set(false);
             match reply {
                 Ok(started) => o.show(started.run_id),

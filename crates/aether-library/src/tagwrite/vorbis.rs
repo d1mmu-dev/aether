@@ -577,7 +577,8 @@ pub(super) fn write(
 // Preservation check
 
 /// One `(label, digest)` per field name `keys` do not own (all its fields, in order, byte for
-/// byte), the vendor string and every other part of the file; sorted.
+/// byte), the vendor string and every other part of the file; sorted. Empty fields (`ARRANGER=`,
+/// left by some taggers) hold nothing and lofty drops them on save, so they are not counted.
 pub(super) fn untouched(
     path: &Path,
     container: Container,
@@ -586,7 +587,11 @@ pub(super) fn untouched(
     check_keys(keys)?;
     let raw = parse(path, container)?;
     let mut by_name: BTreeMap<&str, Sha256> = BTreeMap::new();
-    for f in raw.fields.iter().filter(|f| !keys.contains(&f.label)) {
+    for f in raw
+        .fields
+        .iter()
+        .filter(|f| !keys.contains(&f.label) && !f.value.is_empty())
+    {
         let h = by_name.entry(&f.label).or_default();
         h.update((f.raw.len() as u64).to_le_bytes());
         h.update(&f.raw);
@@ -603,7 +608,7 @@ pub(super) fn untouched(
 }
 
 /// The comment field names as stored and every other part of the file, with counts, the fields
-/// `keys` own left out.
+/// `keys` own and empty fields left out.
 pub(super) fn raw_untouched(
     path: &Path,
     container: Container,
@@ -615,8 +620,8 @@ pub(super) fn raw_untouched(
     for label in raw
         .fields
         .iter()
+        .filter(|f| !keys.contains(&f.label) && !f.value.is_empty())
         .map(|f| &f.label)
-        .filter(|l| !keys.contains(l))
         .chain(raw.parts.iter().map(|(l, _)| l))
     {
         *out.entry(label.clone()).or_insert(0) += 1;

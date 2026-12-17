@@ -413,8 +413,9 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
     assert!(stats.contains(r#"data-stats="loading""#), "{stats}");
     assert!(!stats.contains(r#"data-stats="ready""#), "{stats}");
 
-    // M10 identification review: a public read-only shell; who may read stored proposals is decided in
-    // the browser (and by the server's admin-only routes), so nothing about the library is rendered here.
+    // M10 identification (D-415 actions): a public shell; who may read stored proposals or act on them is
+    // decided in the browser (and by the server's admin-only routes), so nothing about the library is
+    // rendered here.
     let review = reqwest::get(format!("{base}/identification"))
         .await
         .unwrap();
@@ -425,7 +426,7 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
         "{review}"
     );
     assert!(
-        review.contains(r#"data-testid="identification-readonly""#),
+        !review.contains(r#"data-identification="actions""#),
         "{review}"
     );
     assert!(review.contains("Metadata identification"), "{review}");

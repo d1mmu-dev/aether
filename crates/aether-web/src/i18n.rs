@@ -1586,26 +1586,22 @@ catalogue! {
     OrgRowDone => ("Done", "Gotowe"),
     OrgRowSkipped => ("Skipped", "Pominięto"),
     OrgRowStaged => ("In progress", "W toku"),
-    // metadata identification review (read-only, admin on the main profile only; D-315)
+    // metadata identification (admin on the main profile only; D-315 review, D-415 actions)
     IdentTitle => ("Metadata identification", "Identyfikacja metadanych"),
     IdentIntro => (
-        "Albums whose tags may need attention, with the identification proposals already stored on the server.",
-        "Albumy, których tagi mogą wymagać uwagi, wraz z propozycjami identyfikacji zapisanymi już na serwerze.",
-    ),
-    IdentReadOnly => (
-        "Read-only: this page only shows stored data. It does not search MusicBrainz, write tags, or apply, skip or undo anything.",
-        "Tylko do odczytu: ta strona pokazuje wyłącznie zapisane dane. Nie przeszukuje MusicBrainz, nie zapisuje tagów i niczego nie stosuje, nie pomija ani nie cofa.",
+        "Search MusicBrainz for an album, compare the proposals and write the chosen one into the files. Undo restores the previous tags.",
+        "Wyszukaj album w MusicBrainz, porównaj propozycje i zapisz wybraną w plikach. Cofnij przywraca poprzednie tagi.",
     ),
     IdentAdminOnly => (
         "Only the administrator's main profile can review metadata identification.",
         "Przegląd identyfikacji metadanych jest dostępny tylko dla głównego profilu administratora.",
     ),
     IdentSettingsHint => (
-        "A read-only review of albums whose tags may need attention and of the stored identification proposals.",
-        "Przegląd (tylko do odczytu) albumów, których tagi mogą wymagać uwagi, i zapisanych propozycji identyfikacji.",
+        "Find albums in MusicBrainz, compare the proposals and write the chosen tags into the files.",
+        "Znajdź albumy w MusicBrainz, porównaj propozycje i zapisz wybrane tagi w plikach.",
     ),
-    IdentReview => ("Review stored proposals", "Przegląd zapisanych propozycji"),
-    IdentOpen => ("Open the review", "Otwórz przegląd"),
+    IdentReview => ("Identify albums", "Identyfikacja albumów"),
+    IdentOpen => ("Open identification", "Otwórz identyfikację"),
     IdentSearchLabel => ("Artist or album", "Wykonawca lub album"),
     IdentStateFilter => ("State", "Stan"),
     IdentRecommendationFilter => ("Recommendation", "Rekomendacja"),
@@ -1619,10 +1615,10 @@ catalogue! {
     ),
     IdentTracks => ("Tracks in the library", "Utwory w bibliotece"),
     IdentNoProposals => (
-        "No proposals are stored for this album. This page does not query MusicBrainz.",
-        "Dla tego albumu nie zapisano żadnych propozycji. Ta strona nie przeszukuje MusicBrainz.",
+        "No proposals are stored for this album. Search MusicBrainz to find some.",
+        "Dla tego albumu nie zapisano żadnych propozycji. Wyszukaj je w MusicBrainz.",
     ),
-    IdentCandidates => ("Stored proposals", "Zapisane propozycje"),
+    IdentCandidates => ("Proposals", "Propozycje"),
     IdentShown => ("Shown", "Wyświetlana"),
     IdentStale => ("Stale: fetched more than 30 days ago", "Nieaktualna: pobrana ponad 30 dni temu"),
     IdentDistance => ("Distance", "Odległość"),
@@ -1698,6 +1694,35 @@ catalogue! {
     IdentFieldArtistMbids => ("Artist MBIDs", "MBID wykonawców"),
     IdentFieldRecordingMbid => ("Recording MBID", "MBID nagrania"),
     IdentFieldReleaseTrackMbid => ("Release track MBID", "MBID utworu wydania"),
+    IdentActions => ("Actions", "Działania"),
+    IdentSearch => ("Search MusicBrainz", "Szukaj w MusicBrainz"),
+    IdentSearching => ("Searching MusicBrainz…", "Szukam w MusicBrainz…"),
+    IdentWriting => ("Writing tags into the files…", "Zapisuję tagi w plikach…"),
+    IdentUndoing => ("Undoing the changes…", "Cofam zmiany…"),
+    IdentSkip => ("Skip", "Pomiń"),
+    IdentApplyHint => (
+        "Apply writes the shown proposal's tags into this album's files. Undo puts the previous tags back.",
+        "Zastosuj zapisuje tagi wyświetlanej propozycji w plikach tego albumu. Cofnij przywraca poprzednie tagi.",
+    ),
+    IdentLookupsOff => (
+        "Outbound lookups are turned off on the server, so MusicBrainz cannot be searched.",
+        "Wyszukiwanie w sieci jest wyłączone na serwerze, więc nie można przeszukać MusicBrainz.",
+    ),
+    IdentFilesUnavailable => ("Tags cannot be written into the files", "Nie można zapisać tagów w plikach"),
+    IdentLastRun => ("Last apply", "Ostatnie zastosowanie"),
+    IdentOrganize => ("Organize this album", "Uporządkuj ten album"),
+    IdentOrganizeHint => (
+        "Prepares a move preview of this album's files under the folder pattern; nothing moves until you apply it.",
+        "Przygotowuje podgląd przeniesienia plików tego albumu według wzorca folderów; nic się nie przenosi, dopóki go nie zastosujesz.",
+    ),
+    IdentRunQueued => ("Queued", "W kolejce"),
+    IdentRunWriting => ("Writing tags", "Zapisywanie tagów"),
+    IdentRunOrganizing => ("Organizing files", "Porządkowanie plików"),
+    IdentRunDone => ("Done", "Gotowe"),
+    IdentRunFailed => ("Failed", "Nieudane"),
+    IdentRunUndoing => ("Undoing", "Cofanie"),
+    IdentRunUndone => ("Undone", "Cofnięte"),
+    IdentRunUndoFailed => ("Undo failed", "Cofanie nieudane"),
     // changelog
     ChangelogTitle => ("Changelog", "Dziennik zmian"),
     ChangelogIntro => (
@@ -3591,6 +3616,47 @@ pub fn org_undo(locale: Locale, armed: bool) -> String {
         (Locale::Pl, false) => "Cofnij".into(),
         (Locale::En, true) => "Undo this run? Click again".into(),
         (Locale::Pl, true) => "Cofnąć ten przebieg? Kliknij ponownie".into(),
+    }
+}
+
+/// The identification apply button: `Apply` / `Write tags into 12 files? Click again`.
+pub fn ident_apply(locale: Locale, files: usize, armed: bool) -> String {
+    match (locale, armed) {
+        (Locale::En, false) => "Apply".into(),
+        (Locale::Pl, false) => "Zastosuj".into(),
+        (Locale::En, true) => format!(
+            "Write tags into {files} {}? Click again",
+            if files == 1 { "file" } else { "files" }
+        ),
+        (Locale::Pl, true) => format!("Zapisać tagi w plikach ({files})? Kliknij ponownie"),
+    }
+}
+
+/// The identification undo button: `Undo` / `Undo this apply? Click again`.
+pub fn ident_undo(locale: Locale, armed: bool) -> String {
+    match (locale, armed) {
+        (Locale::En, false) => "Undo".into(),
+        (Locale::Pl, false) => "Cofnij".into(),
+        (Locale::En, true) => "Undo this apply? Click again".into(),
+        (Locale::Pl, true) => "Cofnąć to zastosowanie? Kliknij ponownie".into(),
+    }
+}
+
+/// The batch search button: every album without a release match.
+pub fn ident_search_all(locale: Locale, armed: bool) -> String {
+    match (locale, armed) {
+        (Locale::En, false) => "Search for every unmatched album".into(),
+        (Locale::Pl, false) => "Szukaj dla wszystkich bez dopasowania".into(),
+        (Locale::En, true) => "Search for every unmatched album? Click again".into(),
+        (Locale::Pl, true) => "Szukać dla wszystkich bez dopasowania? Kliknij ponownie".into(),
+    }
+}
+
+/// `Albums queued for search: 5`.
+pub fn ident_queued(locale: Locale, albums: i64) -> String {
+    match locale {
+        Locale::En => format!("Albums queued for search: {albums}"),
+        Locale::Pl => format!("Albumy w kolejce do wyszukania: {albums}"),
     }
 }
 

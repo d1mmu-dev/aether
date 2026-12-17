@@ -1,15 +1,18 @@
-//! `/identification[?album=<id>]`: the administrator's READ-ONLY review of metadata identification
-//! (M10, D-315). It lists albums with their stored autotag state and attention issues, and shows one
-//! album's tracks with the proposals already stored on the server.
+//! `/identification[?album=<id>]`: the administrator's metadata identification (M10 review D-315,
+//! actions D-415). It lists albums with their stored autotag state and attention issues, and shows one
+//! album's tracks with the proposals stored on the server and the before/after changes.
 //!
-//! Never a write: only `GET /api/library/autotag/albums[/{id}]` are called. There are no search, apply,
-//! skip or undo controls (a search can apply a proposal automatically under the server's settings), and
-//! an album without stored proposals says so instead of querying MusicBrainz.
+//! Actions on the shown album: search MusicBrainz (a background job; the album is polled once a second
+//! until it settles, then its candidates show), apply the shown proposal (writes the tags into the
+//! files; armed by a first click, sent by a second), skip, undo the album's newest run (armed the same
+//! way) and, after an apply, a one-album organizer preview that opens `/organizer`. "Search for every
+//! unmatched album" (armed too) queues a search for each album without a release match. Every action
+//! re-reads the server's state instead of patching the page.
 //!
-//! Only the administrator's main profile gets the review; nothing is requested from the autotag routes
+//! Only the administrator's main profile gets the page; nothing is requested from the autotag routes
 //! before `/api/auth/me` says so (the server's admin-only routes stay the authority). List and detail
 //! requests are fenced separately: the newest filter/page and the newest selection win, and leaving the
-//! page drops every late reply. No polling: Refresh and Retry are explicit.
+//! page drops every late reply and stops the polling. Refresh and Retry are explicit.
 pub mod present;
 
 use std::cell::{Cell, RefCell};
@@ -22,9 +25,10 @@ use vertigo::{
 };
 
 use crate::api::identification::{
-    self as api, AlbumDetail, AlbumList, AlbumRow, Candidate, ListQuery, PAGE_SIZE,
-    RECOMMENDATIONS, STATES,
+    self as api, AlbumDetail, AlbumList, AlbumRow, Availability, Candidate, Capabilities,
+    ListQuery, PAGE_SIZE, RECOMMENDATIONS, STATES,
 };
+use crate::api::organizer;
 use crate::i18n::{self, Msg};
 use crate::route::Route;
 use crate::ui::{BTN_PRIMARY, Ctx, INPUT, error_row, flag, flag_now, format_time, loading_row};
@@ -41,6 +45,9 @@ const CARD: &str = "rounded-lg border border-white/10 bg-white/5 p-4 space-y-3";
 const H3: &str = "text-base font-semibold text-white";
 const TH: &str = "px-2 py-1 text-left text-xs font-medium text-[var(--text-muted)]";
 const TD: &str = "px-2 py-1 align-top text-sm text-white break-words";
+const ARMED: &str = "inline-flex items-center justify-center rounded-lg px-3 py-2 text-sm font-semibold bg-brand text-black hover:bg-brand-hover disabled:opacity-50";
+/// How often an album the server is working on is read again.
+const POLL_MS: u32 = 1000;
 
 /// Loading / ready / error of one request. Replies are new snapshots, so `Ready` compares by identity
 /// (the DTOs need no presentation-only equality).
@@ -91,6 +98,22 @@ struct Review {
     detail: Value<Load<AlbumDetail>>,
     detail_fence: Fence,
     shown: Rc<RefCell<Shown>>,
+    /// What the server can do (`None` until read).
+    caps: Value<Option<Capabilities>>,
+    /// An action is being sent.
+    busy: Value<bool>,
+    /// The confirm-guarded action armed by a first click (`apply:<album>`, `undo:<run>`, `search-all`).
+    armed: Value<Option<String>>,
+    /// The server's refusal of the last action on the shown album.
+    action_error: Value<Option<String>>,
+}
+
+/// An action on one album.
+enum Action {
+    Search,
+    Apply(String),
+    Skip,
+    Undo(String),
 }
 
 impl Review {
@@ -133,14 +156,34 @@ impl Review {
         self.detail.set(Load::Loading);
         let review = self.clone();
         get_driver().spawn(async move {
-            let reply = api::album(&review.ctx.client, &album, candidate.as_deref()).await;
-            if !review.detail_fence.current(ticket) {
-                return;
+            let mut was_working = false;
+            loop {
+                let reply = api::album(&review.ctx.client, &album, candidate.as_deref()).await;
+                if !review.detail_fence.current(ticket) {
+                    return;
+                }
+                let detail = match reply {
+                    Ok(detail) => detail,
+                    Err(error) => {
+                        review.detail.set(Load::Error(error.message));
+                        return;
+                    }
+                };
+                let working = api::is_working(&detail);
+                review.detail.set(Load::Ready(Rc::new(detail)));
+                if !working {
+                    // The album's state changed: its list row too.
+                    if was_working {
+                        review.reload_list();
+                    }
+                    return;
+                }
+                was_working = true;
+                get_driver().sleep(POLL_MS).await;
+                if !review.detail_fence.current(ticket) {
+                    return;
+                }
             }
-            review.detail.set(match reply {
-                Ok(detail) => Load::Ready(Rc::new(detail)),
-                Err(error) => Load::Error(error.message),
-            });
         });
     }
 
@@ -150,6 +193,112 @@ impl Review {
             Some((album, candidate)) => self.load_detail(Some(album), candidate),
             None => self.load_detail(None, None),
         }
+    }
+
+    fn load_caps(&self) {
+        let r = self.clone();
+        get_driver().spawn(async move {
+            // Unreadable: offer every action and let the server refuse with its reason.
+            let caps = api::capabilities(&r.ctx.client)
+                .await
+                .unwrap_or(Capabilities {
+                    identify_enabled: true,
+                    files: Availability {
+                        available: true,
+                        reason: None,
+                    },
+                });
+            if r.alive.get() {
+                r.caps.set(Some(caps));
+            }
+        });
+    }
+
+    /// A confirm-guarded action: the first click arms `key`, the second returns true (and disarms).
+    fn confirmed(&self, key: &str) -> bool {
+        if transaction(|c| self.armed.get(c)).as_deref() == Some(key) {
+            self.armed.set(None);
+            true
+        } else {
+            self.armed.set(Some(key.to_owned()));
+            false
+        }
+    }
+
+    /// Sends `action` for `album`, then shows the album as the server now has it (its server-chosen
+    /// proposal: a new search replaces the candidates).
+    fn act(&self, album: String, action: Action) {
+        if !self.alive.get() || transaction(|c| self.busy.get(c)) {
+            return;
+        }
+        self.busy.set(true);
+        self.action_error.set(None);
+        let r = self.clone();
+        get_driver().spawn(async move {
+            let client = &r.ctx.client;
+            let reply = match &action {
+                Action::Search => api::search(client, Some(&album)).await.map(drop),
+                Action::Apply(candidate) => api::apply(client, &album, candidate).await.map(drop),
+                Action::Skip => api::skip(client, &album).await.map(drop),
+                Action::Undo(run) => api::undo(client, run).await.map(drop),
+            };
+            r.busy.set(false);
+            if !r.alive.get() {
+                return;
+            }
+            match reply {
+                Ok(()) => {
+                    r.reload_list();
+                    r.load_detail(Some(album), None);
+                }
+                Err(error) => r.action_error.set(Some(error.message)),
+            }
+        });
+    }
+
+    /// Starts a move preview of this one album and opens the organizer, which shows it.
+    fn organize(&self, album: String) {
+        if !self.alive.get() || transaction(|c| self.busy.get(c)) {
+            return;
+        }
+        self.busy.set(true);
+        self.action_error.set(None);
+        let r = self.clone();
+        get_driver().spawn(async move {
+            let reply = organizer::preview(&r.ctx.client, "move", Some(&[album.as_str()])).await;
+            r.busy.set(false);
+            if !r.alive.get() {
+                return;
+            }
+            match reply {
+                Ok(_) => r.ctx.router.set(Route::Organizer),
+                Err(error) => r.action_error.set(Some(error.message)),
+            }
+        });
+    }
+
+    /// Queues a search for every album without a release match (armed by a first click).
+    fn search_all(&self) {
+        if !self.confirmed("search-all") || transaction(|c| self.busy.get(c)) {
+            return;
+        }
+        self.busy.set(true);
+        let r = self.clone();
+        get_driver().spawn(async move {
+            let reply = api::search(&r.ctx.client, None).await;
+            r.busy.set(false);
+            if !r.alive.get() {
+                return;
+            }
+            match reply {
+                Ok(q) => {
+                    let locale = r.ctx.prefs.current();
+                    r.ctx.notify(i18n::ident_queued(locale, q.queued));
+                    r.reload_list();
+                }
+                Err(error) => r.ctx.notify(error.message),
+            }
+        });
     }
 }
 
@@ -173,14 +322,10 @@ pub fn render(ctx: &Ctx) -> DomNode {
         }
     }));
     dom! {
-        <div class="page-shell py-8 space-y-6" data-testid="identification-page">
+        <div class="page-shell py-8 pb-32 space-y-6" data-testid="identification-page">
             <header class="space-y-2">
                 <h1 class="text-2xl font-bold text-white">{ctx.prefs.text(Msg::IdentTitle)}</h1>
                 <p class="text-sm text-[var(--text-secondary)] max-w-3xl">{ctx.prefs.text(Msg::IdentIntro)}</p>
-                <p role="note" data-testid="identification-readonly"
-                    class="inline-flex max-w-3xl rounded-lg border border-brand/30 bg-brand/10 px-3 py-2 text-sm text-white">
-                    {ctx.prefs.text(Msg::IdentReadOnly)}
-                </p>
             </header>
             {body}
         </div>
@@ -200,6 +345,10 @@ fn review(ctx: &Ctx) -> DomNode {
         detail: Value::new(Load::Idle),
         detail_fence: Fence::new(alive.clone()),
         shown: Rc::new(RefCell::new(None)),
+        caps: Value::new(None),
+        busy: Value::new(false),
+        armed: Value::new(None),
+        action_error: Value::new(None),
     };
     // `?album=` is the selection; the page stays mounted while it changes (`Route::page`).
     let selected = Computed::from(bind!(ctx, |c| match ctx.router.get(c) {
@@ -210,11 +359,23 @@ fn review(ctx: &Ctx) -> DomNode {
         .clone()
         .subscribe(bind!(r, |album: Option<String>| {
             // Writes are not allowed inside a subscription: defer them.
-            get_driver().spawn(bind!(r, async move { r.load_detail(album, None) }));
+            get_driver().spawn(bind!(r, async move {
+                r.armed.set(None);
+                r.action_error.set(None);
+                r.load_detail(album, None)
+            }));
         }));
     if get_driver().is_browser() {
         get_driver().spawn(bind!(r, async move { r.load_list(ListQuery::default()) }));
+        r.load_caps();
     }
+    let search_all = r.armed.map(|a| a.as_deref() == Some("search-all")).render_value(bind!(r, |armed: bool| {
+        let label = r.ctx.prefs.format(move |l| i18n::ident_search_all(l, armed));
+        let class = if armed { ARMED } else { BUTTON };
+        dom! { <button type="button" class={class} data-identification="search-all" data-armed={armed.to_string()}
+            disabled={flag(r.busy.to_computed())} on_click={bind!(r, |_| r.search_all())}
+            on_blur={bind!(r, || r.armed.set(None))}>{label}</button> }
+    }));
     let refresh = bind!(r, |_| {
         r.reload_list();
         r.reload_detail();
@@ -224,7 +385,8 @@ fn review(ctx: &Ctx) -> DomNode {
     root.append_drop_resource(DropResource::new(bind!(alive, || alive.set(false))));
     root.child(filters(&r))
         .child(dom! {
-            <div class="flex justify-end">
+            <div class="flex flex-wrap justify-end gap-2">
+                {search_all}
                 <button type="button" class={BUTTON} on_click={refresh} data-identification="refresh">{ctx.prefs.text(Msg::Refresh)}</button>
             </div>
         })
@@ -439,12 +601,12 @@ fn detail_view(r: &Review) -> DomNode {
             <p role="alert" class="text-sm text-danger-light">{message}</p>
             <button type="button" class={BUTTON} on_click={bind!(r, |_| r.reload_detail())}>{ctx.prefs.text(Msg::Retry)}</button>
         </div> },
-        Load::Ready(detail) => album_detail(&r, &detail),
+        Load::Ready(detail) => album_detail(&r, detail),
     }));
     dom! { <section class="space-y-4 min-w-0" data-testid="identification-detail">{body}</section> }
 }
 
-fn album_detail(r: &Review, detail: &AlbumDetail) -> DomNode {
+fn album_detail(r: &Review, detail: Rc<AlbumDetail>) -> DomNode {
     let ctx = &r.ctx;
     let album = &detail.album;
     let title = match album.year {
@@ -474,14 +636,167 @@ fn album_detail(r: &Review, detail: &AlbumDetail) -> DomNode {
     if detail.user_mbid_kept {
         root.add_child(dom! { <p role="note" class="text-sm text-white rounded-lg border border-white/15 px-3 py-2" data-identification="user-mbid-kept">{ctx.prefs.text(Msg::IdentUserMbidKept)}</p> });
     }
-    root.add_child(tracks(ctx, detail));
+    root.add_child(actions(r, detail.clone()));
+    root.add_child(tracks(ctx, &detail));
     if detail.candidates.is_empty() {
         root.add_child(dom! { <p role="status" class="text-sm text-white rounded-lg border border-white/15 bg-white/5 px-3 py-2" data-identification="no-proposals">{ctx.prefs.text(Msg::IdentNoProposals)}</p> });
     } else {
-        root.add_child(candidates(r, detail));
+        root.add_child(candidates(r, &detail));
     }
-    root.add_child(selection(ctx, detail));
+    root.add_child(selection(ctx, &detail));
     root.into()
+}
+
+/// What the server is doing with the album while it works on it.
+fn working_msg(detail: &AlbumDetail) -> Msg {
+    match (
+        detail.state.as_str(),
+        detail.last_run.as_ref().map(|r| r.state.as_str()),
+    ) {
+        ("queued" | "searching", _) => Msg::IdentSearching,
+        (_, Some("undoing")) => Msg::IdentUndoing,
+        _ => Msg::IdentWriting,
+    }
+}
+
+fn run_state_msg(state: &str) -> Option<Msg> {
+    Some(match state {
+        "queued" => Msg::IdentRunQueued,
+        "writing" => Msg::IdentRunWriting,
+        "organizing" => Msg::IdentRunOrganizing,
+        "done" => Msg::IdentRunDone,
+        "failed" => Msg::IdentRunFailed,
+        "undoing" => Msg::IdentRunUndoing,
+        "undone" => Msg::IdentRunUndone,
+        "undo_failed" => Msg::IdentRunUndoFailed,
+        _ => return None,
+    })
+}
+
+/// The album's actions: progress while the server works on it, else search / apply / skip / undo /
+/// organize as the album's state allows, the last refusal and the newest run.
+fn actions(r: &Review, detail: Rc<AlbumDetail>) -> DomNode {
+    let ctx = &r.ctx;
+    let root = DomElement::new("div")
+        .attr_static("class", CARD)
+        .attr_static("data-identification", "actions");
+    root.add_child(dom! { <h3 class={H3}>{ctx.prefs.text(Msg::IdentActions)}</h3> });
+    if api::is_working(&detail) {
+        root.add_child(dom! {
+            <div class="space-y-2" role="status" data-identification="working">
+                <p class="text-sm text-white">{ctx.prefs.text(working_msg(&detail))}</p>
+                <div class="h-1.5 w-full overflow-hidden rounded-full bg-white/10" role="progressbar" aria-busy="true">
+                    <div class="h-full w-1/3 animate-pulse rounded-full bg-brand"></div>
+                </div>
+            </div>
+        });
+        return root.into();
+    }
+    root.add_child(r.caps.render_value(bind!(
+        r,
+        detail,
+        |caps: Option<Capabilities>| match caps {
+            None => dom! { <p role="status" class={MUTED}>{r.ctx.prefs.text(Msg::Loading)}</p> },
+            Some(caps) => action_buttons(&r, &detail, &caps),
+        }
+    )));
+    root.add_child(r.action_error.render_value(|e: Option<String>| match e {
+        // The server's refusal, shown as received.
+        Some(message) => dom! { <p role="alert" class="text-sm text-danger-light break-words" data-identification="action-error">{message}</p> },
+        None => dom! { <span class="hidden" /> },
+    }));
+    if let Some(run) = detail.last_run.as_ref() {
+        let state = run.state.clone();
+        let text = ctx.prefs.format(move |l| label(l, &state, run_state_msg));
+        let error = run.error.clone().unwrap_or_default();
+        root.add_child(dom! {
+            <div class="space-y-1" data-identification="last-run" data-run-id={run.id.clone()} data-run-state={run.state.clone()}>
+                <p class="flex flex-wrap items-center gap-2 text-sm text-[var(--text-secondary)]">
+                    <span>{ctx.prefs.text(Msg::IdentLastRun)}</span><span class={CHIP}>{text}</span>
+                </p>
+                <p class="text-xs text-danger-light break-words">{error}</p>
+            </div>
+        });
+    }
+    root.into()
+}
+
+fn action_buttons(r: &Review, detail: &AlbumDetail, caps: &Capabilities) -> DomNode {
+    let ctx = &r.ctx;
+    let album = detail.album.id.clone();
+    let applied = detail.state == "applied";
+    let busy = || flag(r.busy.to_computed());
+    let row = DomElement::new("div").attr_static("class", "flex flex-wrap items-center gap-2");
+    let notes = DomElement::new("div").attr_static("class", "space-y-1");
+    if !applied {
+        if caps.identify_enabled {
+            row.add_child(dom! { <button type="button" class={BUTTON} disabled={busy()} data-identification="search"
+                on_click={bind!(r, album, |_| r.act(album.clone(), Action::Search))}>{ctx.prefs.text(Msg::IdentSearch)}</button> });
+        } else {
+            notes.add_child(dom! { <p role="note" class={MUTED} data-identification="lookups-off">{ctx.prefs.text(Msg::IdentLookupsOff)}</p> });
+        }
+    }
+    if let (Some(selected), false) = (detail.selected.as_ref(), applied) {
+        if caps.files.available {
+            let candidate = selected.candidate_id.clone();
+            let key = format!("apply:{album}");
+            let files = detail.album.tracks.len();
+            let armed = r
+                .armed
+                .map(bind!(key, |a| a.as_deref() == Some(key.as_str())));
+            row.add_child(armed.render_value(bind!(r, album, candidate, key, |armed: bool| {
+                let label = r.ctx.prefs.format(move |l| i18n::ident_apply(l, files, armed));
+                let class = if armed { ARMED } else { BTN_PRIMARY };
+                let click = bind!(r, album, candidate, key, |_| {
+                    if r.confirmed(&key) {
+                        r.act(album.clone(), Action::Apply(candidate.clone()));
+                    }
+                });
+                dom! { <button type="button" class={class} data-identification="apply" data-armed={armed.to_string()}
+                    disabled={flag(r.busy.to_computed())} on_click={click}
+                    on_blur={bind!(r, || r.armed.set(None))}>{label}</button> }
+            })));
+            notes.add_child(dom! { <p class={MUTED}>{ctx.prefs.text(Msg::IdentApplyHint)}</p> });
+        } else {
+            let reason = caps.files.reason.clone().unwrap_or_default();
+            notes.add_child(dom! { <p role="note" class="text-sm text-warning break-words" data-identification="files-unavailable">
+                <span>{ctx.prefs.text(Msg::IdentFilesUnavailable)}</span>{": "}<span>{reason}</span></p> });
+        }
+    }
+    if !applied && detail.state != "skipped" {
+        row.add_child(dom! { <button type="button" class={BUTTON} disabled={busy()} data-identification="skip"
+            on_click={bind!(r, album, |_| r.act(album.clone(), Action::Skip))}>{ctx.prefs.text(Msg::IdentSkip)}</button> });
+    }
+    if let Some(run) = detail.last_run.as_ref().filter(|run| api::undoable(run)) {
+        let id = run.id.clone();
+        let key = format!("undo:{id}");
+        let armed = r
+            .armed
+            .map(bind!(key, |a| a.as_deref() == Some(key.as_str())));
+        row.add_child(armed.render_value(bind!(r, album, id, key, |armed: bool| {
+            let label = r.ctx.prefs.format(move |l| i18n::ident_undo(l, armed));
+            let class = if armed { ARMED } else { BUTTON };
+            let click = bind!(r, album, id, key, |_| {
+                if r.confirmed(&key) {
+                    r.act(album.clone(), Action::Undo(id.clone()));
+                }
+            });
+            dom! { <button type="button" class={class} data-identification="undo" data-armed={armed.to_string()}
+                disabled={flag(r.busy.to_computed())} on_click={click}
+                on_blur={bind!(r, || r.armed.set(None))}>{label}</button> }
+        })));
+    }
+    if applied
+        && detail
+            .last_run
+            .as_ref()
+            .is_some_and(|run| run.state == "done")
+    {
+        row.add_child(dom! { <button type="button" class={BUTTON} disabled={busy()} data-identification="organize"
+            on_click={bind!(r, album, |_| r.organize(album.clone()))}>{ctx.prefs.text(Msg::IdentOrganize)}</button> });
+        notes.add_child(dom! { <p class={MUTED}>{ctx.prefs.text(Msg::IdentOrganizeHint)}</p> });
+    }
+    dom! { <div class="space-y-2">{row}{notes}</div> }
 }
 
 fn tracks(ctx: &Ctx, detail: &AlbumDetail) -> DomNode {

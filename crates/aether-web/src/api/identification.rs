@@ -1,12 +1,11 @@
-//! Read-only metadata identification review (M10, D-315): the stored autotag state of albums.
-//!
-//! Only the two GET routes are typed here. The write routes (search, apply, skip, undo) are deliberately
-//! absent: a search can apply a proposal automatically under the server's settings, so this client never
-//! has a way to send one. The routes are admin-only on the server; the page also checks before asking.
+//! Metadata identification (D-315 review, D-415 actions): the stored autotag state of albums and the
+//! actions on them — a MusicBrainz search (one album or every unmatched one), apply (tags written into
+//! the files), skip and undo of the newest run. The routes are admin-only on the server; the page also
+//! checks before asking.
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::client::{ApiClient, ApiError};
 use crate::pages::search::encode_query;
@@ -101,6 +100,82 @@ pub struct AlbumDetail {
     pub conflict: Option<Conflict>,
     pub selected: Option<Selected>,
     pub user_mbid_kept: bool,
+    /// The album's newest apply run (the one Undo acts on).
+    #[serde(default)]
+    pub last_run: Option<LastRun>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastRun {
+    pub id: String,
+    /// `queued`, `writing`, `organizing`, `done`, `failed`, `undoing`, `undone`, `undo_failed`.
+    pub state: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// What the server can do now (`GET /api/library/autotag/capabilities`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    pub identify_enabled: bool,
+    pub files: Availability,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Availability {
+    pub available: bool,
+    /// The server's reason when not available, shown as received.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Queued {
+    pub queued: i64,
+}
+
+/// Whether the server is still working on the album: a search waiting or running, or its newest run
+/// not finished. The page polls the album while this holds.
+pub fn is_working(detail: &AlbumDetail) -> bool {
+    matches!(detail.state.as_str(), "queued" | "searching" | "applying")
+        || detail.last_run.as_ref().is_some_and(|r| {
+            matches!(
+                r.state.as_str(),
+                "queued" | "writing" | "organizing" | "undoing"
+            )
+        })
+}
+
+/// Whether the server accepts an undo of this run (`request_undo`: a finished run).
+pub fn undoable(run: &LastRun) -> bool {
+    matches!(run.state.as_str(), "done" | "failed" | "undo_failed")
+}
+
+/// `POST /api/library/autotag/search`: one album, or every album without a release match.
+pub fn search_body(album: Option<&str>) -> Value {
+    match album {
+        Some(id) => json!({ "albumIds": [id] }),
+        None => json!({ "all": true }),
+    }
+}
+
+/// The apply always writes the tags into the files (owner decision, D-415).
+pub fn apply_body(candidate: &str) -> Value {
+    json!({ "candidateId": candidate, "target": "files" })
+}
+
+/// `apply` or `skip` of one album.
+pub fn album_action_path(album: &str, action: &str) -> String {
+    format!(
+        "/api/library/autotag/albums/{}/{action}",
+        encode_query(album)
+    )
+}
+
+pub fn undo_path(run: &str) -> String {
+    format!("/api/library/autotag/runs/{}/undo", encode_query(run))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -226,6 +301,30 @@ pub async fn albums(client: &ApiClient, query: &ListQuery) -> Result<AlbumList, 
     client.get(&albums_path(query)).await
 }
 
+pub async fn capabilities(client: &ApiClient) -> Result<Capabilities, ApiError> {
+    client.get("/api/library/autotag/capabilities").await
+}
+
+pub async fn search(client: &ApiClient, album: Option<&str>) -> Result<Queued, ApiError> {
+    client
+        .post("/api/library/autotag/search", &search_body(album))
+        .await
+}
+
+pub async fn apply(client: &ApiClient, album: &str, candidate: &str) -> Result<Value, ApiError> {
+    client
+        .post(&album_action_path(album, "apply"), &apply_body(candidate))
+        .await
+}
+
+pub async fn skip(client: &ApiClient, album: &str) -> Result<Value, ApiError> {
+    client.post_empty(&album_action_path(album, "skip")).await
+}
+
+pub async fn undo(client: &ApiClient, run: &str) -> Result<Value, ApiError> {
+    client.post_empty(&undo_path(run)).await
+}
+
 pub async fn album(
     client: &ApiClient,
     album: &str,
@@ -279,6 +378,56 @@ mod tests {
             album_path("../x", Some("a&b")),
             "/api/library/autotag/albums/..%2Fx?candidateId=a%26b"
         );
+    }
+
+    #[test]
+    fn action_paths_and_bodies() {
+        assert_eq!(search_body(Some("a1")), json!({"albumIds": ["a1"]}));
+        assert_eq!(search_body(None), json!({"all": true}));
+        assert_eq!(
+            apply_body("c1"),
+            json!({"candidateId": "c1", "target": "files"})
+        );
+        assert_eq!(
+            album_action_path("../x", "skip"),
+            "/api/library/autotag/albums/..%2Fx/skip"
+        );
+        assert_eq!(undo_path("r1"), "/api/library/autotag/runs/r1/undo");
+    }
+
+    #[test]
+    fn working_and_undoable_follow_the_album_and_its_newest_run() {
+        let mut detail: AlbumDetail = serde_json::from_str(include_str!(
+            "../../tests/fixtures/identification_album_new_response.json"
+        ))
+        .unwrap();
+        assert!(detail.last_run.is_none() && !is_working(&detail));
+        for state in ["queued", "searching", "applying"] {
+            detail.state = state.into();
+            assert!(is_working(&detail), "{state}");
+        }
+        detail.state = "applied".into();
+        let run = |state: &str| -> LastRun {
+            serde_json::from_value(json!({"id": "r", "state": state, "target": "files",
+                "albumId": "a", "reorganize": false, "error": null}))
+            .unwrap()
+        };
+        for state in ["queued", "writing", "organizing", "undoing"] {
+            detail.last_run = Some(run(state));
+            assert!(is_working(&detail), "{state}");
+            assert!(!undoable(&run(state)), "{state}");
+        }
+        for state in ["done", "failed", "undo_failed"] {
+            detail.last_run = Some(run(state));
+            assert!(!is_working(&detail), "{state}");
+            assert!(undoable(&run(state)), "{state}");
+        }
+        assert!(!undoable(&run("undone")));
+        let caps: Capabilities = serde_json::from_value(json!({"identifyEnabled": true,
+            "files": {"available": false, "reason": "read-only"},
+            "copy": {"available": false, "reason": "x", "copyRunId": null}, "db": {"available": true}}))
+        .unwrap();
+        assert!(!caps.files.available && caps.files.reason.as_deref() == Some("read-only"));
     }
 
     #[test]

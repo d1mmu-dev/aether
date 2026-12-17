@@ -1312,6 +1312,47 @@ fn flac_picture_field_refuses_the_write() {
 }
 
 #[test]
+fn empty_vorbis_comments_may_go() {
+    if !require_ffmpeg() {
+        return;
+    }
+    // Taggers such as Mp3tag leave empty fields (`ARRANGER=`); lofty drops them on save. They hold
+    // no value, so their loss must not refuse the write, while a kept field still must survive.
+    let dir = tempfile::tempdir().unwrap();
+    let p = vorbis_fixture(dir.path(), "a.flac");
+    let mut bytes = std::fs::read(&p).unwrap();
+    let mut block = vec![0x04, 0, 0, 0];
+    let mut content = 0u32.to_le_bytes().to_vec();
+    content.extend(3u32.to_le_bytes());
+    for field in [&b"ARRANGER="[..], b"LYRICS=", b"MOOD=calm"] {
+        content.extend((field.len() as u32).to_le_bytes());
+        content.extend(field);
+    }
+    block[3] = content.len() as u8;
+    block.extend(content);
+    // Replace the fixture's comment block with this one (the first block after STREAMINFO).
+    let len = |b: &[u8], at: usize| {
+        (usize::from(b[at + 1]) << 16) | (usize::from(b[at + 2]) << 8) | usize::from(b[at + 3])
+    };
+    let mut at = 42;
+    while bytes[at] & 0x7f != 4 {
+        assert_eq!(bytes[at] & 0x80, 0, "the fixture has a comment block");
+        at += 4 + len(&bytes, at);
+    }
+    let last = bytes[at] & 0x80;
+    block[0] |= last;
+    let end = at + 4 + len(&bytes, at);
+    bytes.splice(at..end, block);
+    std::fs::write(&p, &bytes).unwrap();
+    assert!(bytes.windows(9).any(|w| w == b"ARRANGER="));
+    let new = native_for_file(&p, Container::Flac, None, &every_field()).unwrap();
+    write_as(&p, 1, Container::Flac, &new).unwrap();
+    let vc = vorbis(&p);
+    assert_eq!(vc.get_all("MOOD").collect::<Vec<_>>(), ["calm"]);
+    assert_eq!(vc.get_all("TITLE").collect::<Vec<_>>(), ["New Title"]);
+}
+
+#[test]
 fn flac_two_comment_blocks_refused() {
     if !require_ffmpeg() {
         return;

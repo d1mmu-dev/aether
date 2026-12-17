@@ -254,10 +254,34 @@ pub async fn albums(client: &ApiClient, id: &str, offset: i64) -> Result<AlbumPa
     client.get(&albums_path(id, offset)).await
 }
 
-pub async fn preview(client: &ApiClient, mode: &str) -> Result<Started, ApiError> {
+/// The preview body: the whole library, or only `albums` (the identification page's "organize this
+/// album").
+pub fn preview_body(mode: &str, albums: Option<&[&str]>) -> Value {
+    match albums {
+        Some(ids) => json!({ "mode": mode, "albumIds": ids }),
+        None => json!({ "mode": mode }),
+    }
+}
+
+pub async fn preview(
+    client: &ApiClient,
+    mode: &str,
+    albums: Option<&[&str]>,
+) -> Result<Started, ApiError> {
     client
-        .post("/api/library/organizer/preview", &json!({ "mode": mode }))
+        .post(
+            "/api/library/organizer/preview",
+            &preview_body(mode, albums),
+        )
         .await
+}
+
+/// The run the page opens on: one the server is still working on, else the newest run when it is a
+/// preview waiting to be applied (e.g. one just started for a single album).
+pub fn followed(runs: &[Run]) -> Option<&Run> {
+    runs.iter()
+        .find(|r| is_working(&r.state))
+        .or_else(|| runs.first().filter(|r| r.state == "previewed"))
 }
 
 /// `apply` or `undo`.
@@ -301,6 +325,22 @@ mod tests {
             template_body("a", "b"),
             json!({"template": "a", "compilationTemplate": "b"})
         );
+        assert_eq!(preview_body("move", None), json!({"mode": "move"}));
+        assert_eq!(
+            preview_body("move", Some(&["a1"])),
+            json!({"mode": "move", "albumIds": ["a1"]})
+        );
+    }
+
+    #[test]
+    fn the_page_follows_a_working_run_or_the_newest_preview() {
+        assert!(followed(&[]).is_none());
+        let runs = [run("previewed"), run("done")];
+        assert_eq!(followed(&runs).map(|r| r.state.as_str()), Some("previewed"));
+        let runs = [run("done"), run("previewed")];
+        assert!(followed(&runs).is_none());
+        let runs = [run("done"), run("planning")];
+        assert_eq!(followed(&runs).map(|r| r.state.as_str()), Some("planning"));
     }
 
     #[test]
