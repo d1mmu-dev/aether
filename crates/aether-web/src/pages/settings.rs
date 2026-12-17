@@ -78,7 +78,9 @@ enum Tab {
 impl Tab {
     fn initial(hash: &str) -> Self {
         match hash.trim_start_matches('#') {
-            "library" | "identification" | "organizer" | "duplicates" => Self::Library,
+            "library" | "identification" | "organizer" | "duplicates" | "library-health" => {
+                Self::Library
+            }
             "sources" | "soulseek" => Self::Sources,
             "people" | "users" => Self::People,
             "server" | "artwork" => Self::Server,
@@ -146,7 +148,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
     // Mount only the selected panel, so hidden sources cannot keep polling in the background.
     let body = effective.render_value(bind!(ctx, me, |tab| match tab {
         Tab::You => personal(&ctx),
-        Tab::Library => dom! { <div class="section-stack">{library::render(&ctx, me.clone())}{identification_section(&ctx, me.clone())}{organizer_section(&ctx, me.clone())}{duplicates_section(&ctx, me.clone())}</div> },
+        Tab::Library => dom! { <div class="section-stack">{library::render(&ctx, me.clone())}{identification_section(&ctx, me.clone())}{organizer_section(&ctx, me.clone())}{duplicates_section(&ctx, me.clone())}{health_section(&ctx, me.clone())}</div> },
         Tab::Sources => soulseek::section(&ctx, me.clone()),
         Tab::People => users::render(&ctx, me.clone()),
         Tab::Server => server::render(&ctx, me.clone()),
@@ -366,6 +368,38 @@ fn duplicates_section(
                         ctx.prefs.text(Msg::DupSettingsRow),
                         dom! { <p class="text-xs text-[var(--text-muted)] mt-0.5">{ctx.prefs.text(Msg::DupSettingsHint)}</p> },
                         dom! { <a href={href} class={BUTTON} data-testid="settings-duplicates-link">{ctx.prefs.text(Msg::DupOpen)}</a> },
+                    )}
+                    <div class="border-t border-white/5 mt-8 mb-8"></div>
+                </section>
+            }
+        }))
+}
+
+/// The entry to the library health page (D-417), after duplicates: admin role AND the main profile only,
+/// never while unknown. The page checks again and the server's routes are admin-only.
+fn health_section(
+    ctx: &Ctx,
+    me: vertigo::Computed<vertigo::Resource<std::rc::Rc<MeResponse>>>,
+) -> DomNode {
+    me.map(|me| soulseek::visible(&me))
+        .render_value(bind!(ctx, |shown: bool| {
+            if !shown {
+                return dom! { <span class="hidden" /> };
+            }
+            let href = crate::route::Route::LibraryHealth.to_string();
+            dom! {
+                <section id="library-health" class="scroll-mt-24 animate-rise" data-settings="library-health">
+                    <div class="mb-4">
+                        <div class="flex items-center gap-3 mb-1">
+                            <span aria-hidden="true" class="w-1 rounded-full shrink-0 h-6 bg-brand"></span>
+                            <h2 class="font-bold tracking-tight text-white text-lg">{ctx.prefs.text(Msg::HealthTitle)}</h2>
+                            <span class="flex-1 border-t border-white/10"></span>
+                        </div>
+                    </div>
+                    {row(
+                        ctx.prefs.text(Msg::HealthSettingsRow),
+                        dom! { <p class="text-xs text-[var(--text-muted)] mt-0.5">{ctx.prefs.text(Msg::HealthSettingsHint)}</p> },
+                        dom! { <a href={href} class={BUTTON} data-testid="settings-library-health-link">{ctx.prefs.text(Msg::HealthOpen)}</a> },
                     )}
                     <div class="border-t border-white/5 mt-8 mb-8"></div>
                 </section>
@@ -603,6 +637,7 @@ mod tests {
         assert_eq!(Tab::initial("#identification"), Tab::Library);
         assert_eq!(Tab::initial("#organizer"), Tab::Library);
         assert_eq!(Tab::initial("#duplicates"), Tab::Library);
+        assert_eq!(Tab::initial("#library-health"), Tab::Library);
         assert_eq!(Tab::initial("soulseek"), Tab::Sources);
         assert_eq!(Tab::initial("#podcasts"), Tab::You);
         assert_eq!(Tab::Sources.allowed(false), Tab::You);

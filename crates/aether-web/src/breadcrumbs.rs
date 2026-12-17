@@ -88,6 +88,7 @@ pub fn base(route: &Route) -> Vec<Crumb> {
         Route::Identification { .. } => vec![C::here(Msg::IdentTitle)],
         Route::Organizer => vec![C::here(Msg::OrgTitle)],
         Route::Duplicates => vec![C::here(Msg::DupTitle)],
+        Route::LibraryHealth => vec![C::here(Msg::HealthTitle)],
         Route::Mix { .. } => vec![C::here(Msg::MixEyebrow)],
         Route::Home
         | Route::Login

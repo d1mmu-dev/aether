@@ -8,6 +8,7 @@ pub mod duplicates;
 pub mod home;
 pub mod identification;
 pub mod library;
+pub mod library_health;
 pub mod mixes;
 pub mod organizer;
 pub mod playlists;

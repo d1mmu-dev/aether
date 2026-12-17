@@ -76,6 +76,9 @@ pub enum Route {
     /// `/duplicates`: the administrator's duplicate songs and albums with the copy to keep (D-416; admin
     /// on the main profile, the page itself checks).
     Duplicates,
+    /// `/library-health`: the administrator's library health, missing covers, lyrics, MusicBrainz matches and
+    /// files with their fixes (D-417; admin on the main profile, the page itself checks).
+    LibraryHealth,
     /// `/mix?id=<mix id>`: one Home mix (upstream `app/mix/[id]/page.tsx`). Mix ids are generated per day and
     /// profile (`deep-cuts-2026-11-22`, `genre-<uuid>-<day>`, `your-mood-mix-<ms>`), not UUIDs.
     Mix {
@@ -167,6 +170,7 @@ impl Route {
             "/soulseek" => Route::Soulseek,
             "/organizer" => Route::Organizer,
             "/duplicates" => Route::Duplicates,
+            "/library-health" => Route::LibraryHealth,
             "/identification" => {
                 param("album").map_or(Route::NotFound, |album| Route::Identification { album })
             }
@@ -258,6 +262,7 @@ impl fmt::Display for Route {
             Route::Soulseek => f.write_str("/soulseek"),
             Route::Organizer => f.write_str("/organizer"),
             Route::Duplicates => f.write_str("/duplicates"),
+            Route::LibraryHealth => f.write_str("/library-health"),
             Route::Identification { album: None } => f.write_str("/identification"),
             Route::Identification { album: Some(id) } => write!(f, "/identification?album={id}"),
             Route::Mix { id } => write!(f, "/mix?id={id}"),
@@ -343,6 +348,22 @@ mod tests {
     }
 
     #[test]
+    fn library_health_is_an_authenticated_page() {
+        for url in [
+            "/library-health",
+            "/library-health/",
+            "/library-health?issue=noCover",
+        ] {
+            let route = Route::new(url);
+            assert_eq!(route, Route::LibraryHealth, "{url}");
+            assert_eq!(route.to_string(), "/library-health");
+            assert!(route.requires_auth());
+        }
+        assert_eq!(Route::new("/library_health"), Route::NotFound);
+        assert_eq!(Route::new("/health"), Route::NotFound);
+    }
+
+    #[test]
     fn profiles_picker_is_guarded_and_round_trips() {
         assert_eq!(Route::new("/profiles/"), Route::Profiles);
         assert_eq!(Route::Profiles.to_string(), "/profiles");
@@ -367,6 +388,7 @@ mod tests {
             ("/soulseek", Route::Soulseek),
             ("/organizer", Route::Organizer),
             ("/duplicates", Route::Duplicates),
+            ("/library-health", Route::LibraryHealth),
         ]
     }
 

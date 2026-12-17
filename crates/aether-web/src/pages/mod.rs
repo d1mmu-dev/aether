@@ -14,6 +14,7 @@ pub mod home;
 pub mod home_cache;
 pub mod identification;
 pub mod library_detail;
+pub mod library_health;
 pub mod login;
 pub mod mixes;
 pub mod mood_mixer;

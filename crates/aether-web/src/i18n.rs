@@ -1623,6 +1623,48 @@ catalogue! {
         "The delete is waiting behind other library work; refresh later.",
         "Usuwanie czeka na inne zadania biblioteki; odśwież później.",
     ),
+    // library health (admin on the main profile only; D-417)
+    HealthTitle => ("Library health", "Stan biblioteki"),
+    HealthIntro => (
+        "What the library is missing: covers, lyrics, MusicBrainz matches and files. Each list links to the album and offers the fix that exists.",
+        "Czego brakuje w bibliotece: okładek, tekstów, dopasowań MusicBrainz i plików. Każda lista prowadzi do albumu i proponuje dostępną naprawę.",
+    ),
+    HealthAdminOnly => (
+        "Only the administrator's main profile can see the library health.",
+        "Stan biblioteki widzi tylko główny profil administratora.",
+    ),
+    HealthSettingsRow => ("Library health", "Stan biblioteki"),
+    HealthSettingsHint => (
+        "Albums without a cover, lyrics or a MusicBrainz match, and missing or unreadable files.",
+        "Albumy bez okładki, tekstów lub dopasowania MusicBrainz oraz brakujące i nieczytelne pliki.",
+    ),
+    HealthOpen => ("Check the library", "Sprawdź bibliotekę"),
+    HealthNoCover => ("Albums without a cover", "Albumy bez okładki"),
+    HealthNoLyrics => ("Albums with songs without lyrics", "Albumy z utworami bez tekstu"),
+    HealthNoMbid => ("Albums without a MusicBrainz match", "Albumy bez dopasowania MusicBrainz"),
+    HealthMissing => ("Missing files", "Brakujące pliki"),
+    HealthUnreadable => ("Unreadable files", "Nieczytelne pliki"),
+    HealthDuplicatesHint => ("Songs and albums you have twice", "Utwory i albumy, które masz podwójnie"),
+    HealthNotes => (
+        "Lyrics are fetched from LRCLIB when asked for, so most songs have none until then. Cover sizes are not stored, so small covers are not checked.",
+        "Teksty są pobierane z LRCLIB dopiero na żądanie, więc do tego czasu większość utworów ich nie ma. Rozmiary okładek nie są zapisywane, więc małe okładki nie są sprawdzane.",
+    ),
+    HealthNone => ("Nothing to fix here.", "Nic tu do naprawy."),
+    HealthFetchCover => ("Fetch the cover", "Pobierz okładkę"),
+    HealthCoverQueued => (
+        "Queued: the cover arrives with the artist's enrichment",
+        "W kolejce: okładka przyjdzie z wzbogacaniem wykonawcy",
+    ),
+    HealthCoverNotNow => (
+        "Enrichment does not take this artist now",
+        "Wzbogacanie nie obejmie teraz tego wykonawcy",
+    ),
+    HealthFetchLyrics => ("Fetch the lyrics", "Pobierz teksty"),
+    HealthLyricsDone => (
+        "Lyrics fetched where LRCLIB had them. The list was refreshed.",
+        "Pobrano teksty, które miał LRCLIB. Lista została odświeżona.",
+    ),
+    HealthIdentify => ("Identify", "Identyfikuj"),
     // metadata identification (admin on the main profile only; D-315 review, D-415 actions)
     IdentTitle => ("Metadata identification", "Identyfikacja metadanych"),
     IdentIntro => (
@@ -3723,6 +3765,38 @@ pub fn dup_groups(locale: Locale, groups: i64) -> String {
     match locale {
         Locale::En => format!("{groups} {}", if groups == 1 { "group" } else { "groups" }),
         Locale::Pl => format!("Grupy: {groups}"),
+    }
+}
+
+/// The library totals above the health cards.
+pub fn health_totals(locale: Locale, albums: i64, tracks: i64, with_lyrics: i64) -> String {
+    match locale {
+        Locale::En => format!("{albums} albums · {tracks} songs · {with_lyrics} with lyrics"),
+        Locale::Pl => format!("Albumy: {albums} · utwory: {tracks} · z tekstem: {with_lyrics}"),
+    }
+}
+
+/// An album's share of songs with stored lyrics.
+pub fn health_lyrics_share(locale: Locale, with: i64, all: i64) -> String {
+    match locale {
+        Locale::En => format!("Lyrics for {with} of {all} songs"),
+        Locale::Pl => format!("Teksty: {with} z {all} utworów"),
+    }
+}
+
+/// A running fix: `Fetching… 2/5`.
+pub fn health_working(locale: Locale, done: usize, all: usize) -> String {
+    match locale {
+        Locale::En => format!("Fetching… {done}/{all}"),
+        Locale::Pl => format!("Pobieram… {done}/{all}"),
+    }
+}
+
+/// The button under a partial list.
+pub fn health_more(locale: Locale, left: i64) -> String {
+    match locale {
+        Locale::En => format!("Show more ({left} left)"),
+        Locale::Pl => format!("Pokaż więcej (zostało: {left})"),
     }
 }
 

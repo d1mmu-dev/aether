@@ -20,6 +20,7 @@ pub mod duplicates;
 pub mod enrichment;
 pub mod exclusions;
 pub mod genres;
+pub mod health;
 pub mod http_cache;
 pub mod identity;
 pub mod kids;
