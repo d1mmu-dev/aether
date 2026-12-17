@@ -35,6 +35,7 @@ source: crates/aether-subsonic/tests/snapshots.rs
           ],
           "id": "00000000-0000-7000-8000-800000000001",
           "originalImageUrl": "https://img.example/show.png",
+          "status": "completed",
           "title": "Snapshot Show",
           "url": "https://feed.example/show.xml"
         }

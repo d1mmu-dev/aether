@@ -78,6 +78,9 @@ fn channel_node(c: &aether_db::podcasts::Channel, episodes: Vec<Node>) -> Node {
         .attr_opt("description", c.description.clone())
         .attr("coverArt", c.id.to_string())
         .attr_opt("originalImageUrl", c.image_url.clone())
+        // Required by the spec; Amperfy skips a channel without it (D-413). The hub plays
+        // every episode from its feed, so a followed channel is always ready.
+        .attr("status", "completed")
         .list("episode", episodes)
 }
 
