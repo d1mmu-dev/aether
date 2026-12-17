@@ -118,7 +118,7 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
             else { lyrics_panel(&ctx) }
         }));
         dom! {
-            <div class="fixed inset-0 z-(--z-panel) bg-[var(--bg-primary)] overflow-y-auto" data-testid="full-player" role="dialog" aria-modal="true" aria-label={ctx.prefs.text(Msg::FullPlayer)} on_key_down={key}>
+            <div class="fixed inset-0 z-(--z-panel) bg-[var(--bg-primary)] overflow-y-auto pt-[env(safe-area-inset-top)]" data-testid="full-player" role="dialog" aria-modal="true" aria-label={ctx.prefs.text(Msg::FullPlayer)} on_key_down={key}>
                 <header class="flex items-center justify-between px-4 py-3 border-b border-white/10">
                     <span class="font-semibold">{ctx.prefs.text(Msg::FullPlayer)}</span>
                     <button type="button" id="full-player-close" data-testid="full-player-close" class="w-11 h-11 flex items-center justify-center rounded-lg hover:bg-white/10" aria-label={ctx.prefs.text(Msg::ClosePlayer)} on_click={close}>{icon("x", "w-6 h-6")}</button>

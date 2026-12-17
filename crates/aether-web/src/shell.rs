@@ -295,7 +295,7 @@ fn profile_switcher_data(ctx: &Ctx) -> DomNode {
         dom! {
             <details class="relative ml-2 text-white">
                 <summary aria-label={ctx.prefs.text(Msg::SwitchProfile)} class="flex items-center gap-2 cursor-pointer rounded-lg focus:outline-none focus:ring-2 focus:ring-brand">
-                    {picture}<span class="max-w-24 truncate text-sm">{name}</span>
+                    {picture}<span class="max-w-24 truncate text-sm max-[640px]:hidden">{name}</span>
                 </summary>
                 <div class="absolute right-0 top-full mt-2 w-64 p-3 rounded-lg border border-white/10 bg-[var(--bg-primary)] shadow-lg z-(--z-dropdown)">
                     <p class="text-xs text-[var(--text-muted)] p-2">{listening}</p>
@@ -452,7 +452,7 @@ fn top_bar_mobile(ctx: &Ctx, route: Computed<Route>) -> DomNode {
     let on_submit = bind!(ctx, || on_search_submit(&ctx));
     let open_menu = bind!(ctx, |_| ctx.menu_open.set(true));
     dom! {
-        <header class="fixed top-0 left-0 right-0 bg-black flex items-center px-3 z-(--z-header) h-[var(--topbar-h)] min-[1025px]:hidden">
+        <header class="fixed top-0 left-0 right-0 bg-black flex items-center px-3 pt-[env(safe-area-inset-top)] z-(--z-header) h-[var(--topbar-h)] min-[1025px]:hidden">
             <button class="w-11 h-11 flex items-center justify-center bg-[var(--bg-secondary)] border border-[var(--border-interactive)] rounded-md text-white hover:bg-[var(--bg-tertiary)] transition-colors duration-200 mr-2 flex-shrink-0"
                 aria-label={ctx.prefs.text(Msg::OpenMenu)} on_click={open_menu}>
                 {icon("menu", "w-5 h-5")}
@@ -977,7 +977,7 @@ fn drawer(ctx: &Ctx, wn: &WhatsNew, open_whats_new: Rc<dyn Fn()>) -> DomNode {
             dom! {
                 <div class="min-[1025px]:hidden">
                     <div class="fixed inset-0 bg-black/60 z-(--z-drawer-backdrop) transition-opacity duration-200" on_click={close.clone()}></div>
-                    <div class="fixed inset-y-0 left-0 w-[280px] bg-[var(--bg-primary)] z-(--z-drawer) flex flex-col overflow-hidden border-r border-white/[0.06]">
+                    <div class="fixed inset-y-0 left-0 w-[280px] bg-[var(--bg-primary)] z-(--z-drawer) flex flex-col overflow-hidden border-r border-white/[0.06] pt-[env(safe-area-inset-top)]">
                         <div class="flex items-center justify-between px-5 py-4 border-b border-white/[0.06]">
                             <a class="flex items-center gap-3" href={Route::Home.to_string()} on_click={close.clone()}>
                                 {aether_mark(32, "aether-mark inline-block shrink-0")}

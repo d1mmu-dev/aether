@@ -539,16 +539,18 @@ button:disabled {
     }
 }
 
-/* Heights of the phone layout's top bar and bottom bar, and the space the floating mini player covers above the bar. */
+/* Heights of the phone layout's top bar and bottom bar, and the space the floating mini player covers above the bar.
+   The top bar grows by the status bar's safe area: an installed iPhone app (`black-translucent`, `viewport-fit=cover`)
+   draws under the status bar, which hid the search field. */
 :root {
-    --topbar-h: 58px;
+    --topbar-h: calc(58px + env(safe-area-inset-top, 0px));
     --nav-h: 56px;
     --mini-clearance: 88px;
 }
 
 @media (orientation: landscape) and (max-height: 480px) {
     :root {
-        --topbar-h: 50px;
+        --topbar-h: calc(50px + env(safe-area-inset-top, 0px));
         --nav-h: 44px;
         --mini-clearance: 66px;
     }
