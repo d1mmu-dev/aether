@@ -86,6 +86,7 @@ pub fn base(route: &Route) -> Vec<Crumb> {
         Route::Settings => vec![C::here(Msg::SettingsTitle)],
         Route::Changelog => vec![C::here(Msg::ChangelogTitle)],
         Route::Identification { .. } => vec![C::here(Msg::IdentTitle)],
+        Route::Organizer => vec![C::here(Msg::OrgTitle)],
         Route::Mix { .. } => vec![C::here(Msg::MixEyebrow)],
         Route::Home
         | Route::Login

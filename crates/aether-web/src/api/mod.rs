@@ -8,6 +8,7 @@ pub mod home;
 pub mod identification;
 pub mod library;
 pub mod mixes;
+pub mod organizer;
 pub mod playlists;
 pub mod podcasts;
 pub mod profiles;

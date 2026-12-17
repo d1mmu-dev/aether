@@ -70,6 +70,9 @@ pub enum Route {
     Identification {
         album: Option<String>,
     },
+    /// `/organizer`: the administrator's library organizer, folder pattern, preview, apply and undo
+    /// (D-414; admin on the main profile, the page itself checks).
+    Organizer,
     /// `/mix?id=<mix id>`: one Home mix (upstream `app/mix/[id]/page.tsx`). Mix ids are generated per day and
     /// profile (`deep-cuts-2026-11-22`, `genre-<uuid>-<day>`, `your-mood-mix-<ms>`), not UUIDs.
     Mix {
@@ -159,6 +162,7 @@ impl Route {
             "/stats" => Route::Stats,
             "/changelog" => Route::Changelog,
             "/soulseek" => Route::Soulseek,
+            "/organizer" => Route::Organizer,
             "/identification" => {
                 param("album").map_or(Route::NotFound, |album| Route::Identification { album })
             }
@@ -248,6 +252,7 @@ impl fmt::Display for Route {
             Route::Radio => f.write_str("/radio"),
             Route::Stats => f.write_str("/stats"),
             Route::Soulseek => f.write_str("/soulseek"),
+            Route::Organizer => f.write_str("/organizer"),
             Route::Identification { album: None } => f.write_str("/identification"),
             Route::Identification { album: Some(id) } => write!(f, "/identification?album={id}"),
             Route::Mix { id } => write!(f, "/mix?id={id}"),
@@ -310,6 +315,18 @@ mod tests {
     const ID: &str = "01a1aad3-f0c4-710b-b701-36f9f6b6972e";
 
     #[test]
+    fn organizer_is_an_authenticated_page() {
+        for url in ["/organizer", "/organizer/", "/organizer?x=1"] {
+            let route = Route::new(url);
+            assert_eq!(route, Route::Organizer, "{url}");
+            assert_eq!(route.to_string(), "/organizer");
+            assert_eq!(route.page(), Route::Organizer);
+            assert!(route.requires_auth());
+        }
+        assert_eq!(Route::new("/organizers"), Route::NotFound);
+    }
+
+    #[test]
     fn profiles_picker_is_guarded_and_round_trips() {
         assert_eq!(Route::new("/profiles/"), Route::Profiles);
         assert_eq!(Route::Profiles.to_string(), "/profiles");
@@ -332,6 +349,7 @@ mod tests {
             ("/podcasts", Route::Podcasts),
             ("/radio", Route::Radio),
             ("/soulseek", Route::Soulseek),
+            ("/organizer", Route::Organizer),
         ]
     }
 

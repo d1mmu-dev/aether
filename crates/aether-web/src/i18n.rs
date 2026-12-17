@@ -1505,6 +1505,87 @@ catalogue! {
         "Playing the original file, not transcoded (bit rate: the file's average, from its metadata)",
         "Odtwarzany jest oryginalny plik, bez transkodowania (przepływność: średnia z metadanych pliku)",
     ),
+    // library organizer: folder pattern, preview, apply, undo (admin on the main profile only; D-414)
+    OrgTitle => ("Library organizer", "Porządkowanie biblioteki"),
+    OrgIntro => (
+        "Choose how folders and file names are built, check the examples, then preview, apply or undo the moves.",
+        "Ustal, jak powstają foldery i nazwy plików, sprawdź przykłady, a potem przejrzyj, zastosuj lub cofnij przeniesienia.",
+    ),
+    OrgAdminOnly => (
+        "Only the administrator's main profile can organize the library.",
+        "Porządkowanie biblioteki jest dostępne tylko dla głównego profilu administratora.",
+    ),
+    OrgSettingsRow => ("Folders and file names", "Foldery i nazwy plików"),
+    OrgSettingsHint => (
+        "The folder pattern for your files, a preview of the moves, apply and undo.",
+        "Wzorzec folderów dla plików, podgląd przeniesień, zastosowanie i cofnięcie.",
+    ),
+    OrgOpen => ("Open the organizer", "Otwórz porządkowanie"),
+    OrgPattern => ("Folder pattern", "Wzorzec folderów"),
+    OrgPatternAlbum => ("Albums", "Albumy"),
+    OrgPatternCompilation => ("Compilations", "Składanki"),
+    OrgPatternHint => (
+        "A slash starts a new folder. The file extension is added automatically.",
+        "Ukośnik zaczyna nowy folder. Rozszerzenie pliku jest dodawane automatycznie.",
+    ),
+    OrgExamples => ("Examples from your library", "Przykłady z twojej biblioteki"),
+    OrgNoExamples => ("There are no albums in the library yet.", "W bibliotece nie ma jeszcze albumów."),
+    OrgVariables => ("Variables", "Zmienne"),
+    OrgBracketsHint => (
+        "A part in ( ) or [ ] whose variables are all empty is left out together with one space next to it: an album without a year gives \"Album\", not \"Album ()\".",
+        "Część w ( ) lub [ ], której wszystkie zmienne są puste, jest pomijana razem z jedną sąsiednią spacją: album bez roku daje „Album”, a nie „Album ()”.",
+    ),
+    OrgVarAlbumArtist => ("Album artist", "Wykonawca albumu"),
+    OrgVarArtist => ("Track artist", "Wykonawca utworu"),
+    OrgVarAlbum => ("Album title", "Tytuł albumu"),
+    OrgVarYear => ("Album year", "Rok albumu"),
+    OrgVarTitle => ("Track title", "Tytuł utworu"),
+    OrgVarTrack => (
+        "Track number, two digits; 2-05 on albums with more than one disc",
+        "Numer utworu, dwie cyfry; 2-05 na albumach z więcej niż jedną płytą",
+    ),
+    OrgVarDisc => ("Disc number", "Numer płyty"),
+    OrgVarDiscTotal => ("Number of discs", "Liczba płyt"),
+    OrgVarTrackTotal => ("Number of tracks on the disc, when tagged", "Liczba utworów na płycie, jeśli jest w tagach"),
+    OrgSave => ("Save pattern", "Zapisz wzorzec"),
+    OrgSaved => ("Pattern saved", "Wzorzec zapisany"),
+    OrgDefaults => ("Restore defaults", "Przywróć domyślne"),
+    OrgPreviewTitle => ("Preview and apply", "Podgląd i zastosowanie"),
+    OrgPreviewMove => ("Preview organizing", "Podgląd porządkowania"),
+    OrgPreviewCopy => ("Preview a copy", "Podgląd kopii"),
+    OrgPreviewHint => (
+        "The preview moves nothing. Files are moved inside the library folder only when you apply it.",
+        "Podgląd niczego nie przenosi. Pliki są przenoszone w folderze biblioteki dopiero po zastosowaniu.",
+    ),
+    OrgReadOnly => (
+        "The library folder is read-only, so files cannot be moved.",
+        "Folder biblioteki jest tylko do odczytu, więc plików nie można przenieść.",
+    ),
+    OrgSaveFirst => (
+        "Save the pattern first: the preview uses the saved one.",
+        "Najpierw zapisz wzorzec: podgląd używa zapisanego.",
+    ),
+    OrgStatePlanning => ("Planning…", "Planowanie…"),
+    OrgStatePreviewed => ("Preview ready", "Podgląd gotowy"),
+    OrgStateApplying => ("Moving files…", "Przenoszenie plików…"),
+    OrgStateDone => ("Applied", "Zastosowano"),
+    OrgStateFailed => ("Failed", "Niepowodzenie"),
+    OrgStateUndoing => ("Undoing…", "Cofanie…"),
+    OrgStateUndone => ("Undone", "Cofnięto"),
+    OrgStateSuperseded => ("Out of date", "Nieaktualny"),
+    OrgModeMove => ("Move", "Przenoszenie"),
+    OrgModeCopy => ("Copy", "Kopiowanie"),
+    OrgCollision => ("Name taken", "Nazwa zajęta"),
+    OrgCaseOnly => ("Letter case only", "Tylko wielkość liter"),
+    OrgNothingToDo => ("Everything is already in place.", "Wszystko jest już na swoim miejscu."),
+    OrgMore => ("Show more albums", "Pokaż więcej albumów"),
+    OrgRuns => ("Recent runs", "Ostatnie przebiegi"),
+    OrgNoRuns => ("No runs yet.", "Brak przebiegów."),
+    OrgShow => ("Show", "Pokaż"),
+    OrgNoAlbum => ("Other files", "Inne pliki"),
+    OrgRowDone => ("Done", "Gotowe"),
+    OrgRowSkipped => ("Skipped", "Pominięto"),
+    OrgRowStaged => ("In progress", "W toku"),
     // metadata identification review (read-only, admin on the main profile only; D-315)
     IdentTitle => ("Metadata identification", "Identyfikacja metadanych"),
     IdentIntro => (
@@ -3464,6 +3545,52 @@ fn remote_ml_reason(locale: Locale, error: &str) -> String {
             )
         }
         (_, e) => e.to_owned(),
+    }
+}
+
+/// `5 to move · 1 name taken · 3 in place`.
+pub fn org_summary(locale: Locale, planned: i64, collisions: i64, unchanged: i64) -> String {
+    match locale {
+        Locale::En => format!(
+            "{planned} to move · {collisions} {} taken · {unchanged} in place",
+            if collisions == 1 { "name" } else { "names" }
+        ),
+        Locale::Pl => format!(
+            "Do przeniesienia: {planned} · zajęte nazwy: {collisions} · na miejscu: {unchanged}"
+        ),
+    }
+}
+
+/// `3 files already in place`.
+pub fn org_unchanged(locale: Locale, files: usize) -> String {
+    match locale {
+        Locale::En => format!(
+            "{files} {} already in place",
+            if files == 1 { "file" } else { "files" }
+        ),
+        Locale::Pl => format!("Plików już na miejscu: {files}"),
+    }
+}
+
+/// The apply button: `Apply` / `Move 5 files? Click again` (a copy says copy).
+pub fn org_apply(locale: Locale, copy: bool, files: i64, armed: bool) -> String {
+    match (locale, armed, copy) {
+        (Locale::En, false, _) => "Apply".into(),
+        (Locale::Pl, false, _) => "Zastosuj".into(),
+        (Locale::En, true, false) => format!("Move {files} files? Click again"),
+        (Locale::En, true, true) => format!("Copy {files} files? Click again"),
+        (Locale::Pl, true, false) => format!("Przenieść pliki ({files})? Kliknij ponownie"),
+        (Locale::Pl, true, true) => format!("Skopiować pliki ({files})? Kliknij ponownie"),
+    }
+}
+
+/// The undo button: `Undo` / `Undo this run? Click again`.
+pub fn org_undo(locale: Locale, armed: bool) -> String {
+    match (locale, armed) {
+        (Locale::En, false) => "Undo".into(),
+        (Locale::Pl, false) => "Cofnij".into(),
+        (Locale::En, true) => "Undo this run? Click again".into(),
+        (Locale::Pl, true) => "Cofnąć ten przebieg? Kliknij ponownie".into(),
     }
 }
 

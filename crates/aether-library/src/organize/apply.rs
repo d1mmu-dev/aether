@@ -35,6 +35,9 @@ use uuid::Uuid;
 
 use crate::jobs;
 use crate::organize::paths::{self, Fields};
+use crate::organize::template::{
+    DEFAULT_COMPILATION_TEMPLATE, DEFAULT_TEMPLATE, Template, Templates,
+};
 use crate::scan::LibraryCtx;
 
 /// How long the watcher keeps ignoring a path after the organizer touched it. Events reach
@@ -341,7 +344,22 @@ fn walk_files(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn fields_of(t: &db::PlanTrack) -> Fields {
+/// The saved folder patterns (D-414); an absent or blank one is the default.
+pub async fn saved_templates(pool: &aether_db::PgPool) -> Result<Templates> {
+    let (album, compilation) = aether_db::settings_kv::organizer_templates(pool).await?;
+    let parse = |saved: Option<String>, default: &str| {
+        Template::parse_or(saved.as_deref(), default).map_err(|e| {
+            OrganizeError::Invalid(format!("The saved folder pattern is invalid: {e}"))
+        })
+    };
+    Ok(Templates {
+        album: parse(album, DEFAULT_TEMPLATE)?,
+        compilation: parse(compilation, DEFAULT_COMPILATION_TEMPLATE)?,
+    })
+}
+
+/// What the folder pattern knows about one planned track.
+pub fn fields_of(t: &db::PlanTrack) -> Fields {
     Fields {
         album_artist: t.album_artist.clone(),
         track_artist: t.track_artist.clone(),
@@ -353,6 +371,10 @@ fn fields_of(t: &db::PlanTrack) -> Fields {
             .and_then(|n| u32::try_from(n).ok())
             .unwrap_or(0),
         track_no: u32::try_from(t.track_no).unwrap_or(0),
+        track_total: t
+            .track_total
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0),
         title: t.title.clone(),
         ext: Path::new(&t.path)
             .extension()
@@ -375,6 +397,7 @@ async fn preview(ctx: &LibraryCtx, run: Run) -> Result<()> {
     let target = PathBuf::from(&run.target_root);
     let copy = run.mode == db::MODE_COPY;
     let tracks = db::plan_tracks(&ctx.pool, run.album_ids.as_deref()).await?;
+    let templates = saved_templates(&ctx.pool).await?;
 
     let (src_walk, dst_walk) = {
         let (s, t) = (source.clone(), target.clone());
@@ -429,7 +452,7 @@ async fn preview(ctx: &LibraryCtx, run: Run) -> Result<()> {
             let same = |from: &Path, to: &Path| {
                 copy && copied_already(&source, from, &target, &target.join(to))
             };
-            let moves = paths::plan_with(&inputs, &existing, &same);
+            let moves = paths::plan_with(&inputs, &existing, &templates, &same);
             let sidecar_moves = paths::plan_sidecars_with(&moves, &sidecars, &existing, &same);
             (moves, sidecar_moves)
         })

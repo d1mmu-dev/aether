@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 use aether_db::attention;
 use aether_db::organizer::{self as db, RowView, Run};
 use aether_library::organize::apply::{self, Action};
+use aether_library::organize::paths;
+use aether_library::organize::template::{
+    DEFAULT_COMPILATION_TEMPLATE, DEFAULT_TEMPLATE, Template, Templates,
+};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -30,6 +34,10 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/library/organizer/capabilities", get(capabilities))
         .route("/library/organizer/preview", post(preview))
+        .route(
+            "/library/organizer/template-preview",
+            post(template_preview),
+        )
         .route("/library/organizer/runs", get(list))
         .route("/library/organizer/runs/{id}", get(detail))
         .route("/library/organizer/runs/{id}/albums", get(albums))
@@ -273,6 +281,52 @@ async fn preview(
         StatusCode::ACCEPTED,
         Json(json!({ "runId": run.id, "jobId": job })),
     ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TemplateBody {
+    template: Option<String>,
+    compilation_template: Option<String>,
+}
+
+/// Ordinary albums and compilations shown as examples.
+const EXAMPLE_ALBUMS: i64 = 3;
+const EXAMPLE_COMPILATIONS: i64 = 1;
+
+/// `{template, compilationTemplate}` (blank or absent: the default) → `{examples: [{compilation,
+/// from, to}]}`: where the first track of a few library albums would go. Pure: it
+/// saves nothing and touches no file. An invalid pattern is a 400 naming the field.
+async fn template_preview(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    ApiJson(body): ApiJson<TemplateBody>,
+) -> Result<Json<Value>, ApiError> {
+    let parse = |field: &str, s: Option<&str>, default: &str| {
+        Template::parse_or(s, default).map_err(|e| ApiError::BadRequest(format!("{field}: {e}")))
+    };
+    let templates = Templates {
+        album: parse("template", body.template.as_deref(), DEFAULT_TEMPLATE)?,
+        compilation: parse(
+            "compilationTemplate",
+            body.compilation_template.as_deref(),
+            DEFAULT_COMPILATION_TEMPLATE,
+        )?,
+    };
+    let mut tracks = db::sample_plan_tracks(&state.pool, false, EXAMPLE_ALBUMS).await?;
+    tracks.extend(db::sample_plan_tracks(&state.pool, true, EXAMPLE_COMPILATIONS).await?);
+    let examples: Vec<Value> = tracks
+        .iter()
+        .map(|t| {
+            let to = paths::target(&apply::fields_of(t), &templates);
+            json!({
+                "compilation": t.is_compilation,
+                "from": t.path,
+                "to": to.to_string_lossy(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "examples": examples })))
 }
 
 /// The newest 20 runs.

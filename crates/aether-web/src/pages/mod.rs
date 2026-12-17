@@ -17,6 +17,7 @@ pub mod login;
 pub mod mixes;
 pub mod mood_mixer;
 pub mod onboarding;
+pub mod organizer;
 pub mod playlists;
 pub mod podcasts;
 pub mod profiles;
