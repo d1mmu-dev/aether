@@ -393,6 +393,7 @@ async fn hub() -> anyhow::Result<()> {
                             pool: pool.clone(),
                             cipher: state.cipher.clone(),
                             net: state.net.clone(),
+                            create_settle: aether_library::slskd::transfer::CREATE_SETTLE,
                         },
                         roots,
                     );

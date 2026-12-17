@@ -20,6 +20,57 @@ pub struct Context {
     pub pool: PgPool,
     pub cipher: Arc<Cipher>,
     pub net: Arc<Net>,
+    /// How long an unanswered creation may take to show in its batch ([`CREATE_SETTLE`]).
+    pub create_settle: Duration,
+}
+
+/// slskd stores a batch before it asks the peer, then adds the transfer or gives up: its
+/// connect timeout is 10 s. After this long an empty batch means nothing was queued (D-412).
+pub const CREATE_SETTLE: Duration = Duration::from_secs(45);
+/// How often an unanswered creation's batch is read.
+const SETTLE_POLL: Duration = Duration::from_secs(3);
+
+/// What an unanswered creation turned out to be.
+enum Settled {
+    Active(Uuid),
+    /// The batch stayed empty or never appeared: nothing was queued.
+    Nothing,
+    /// slskd could not be read: a person decides.
+    Unknown,
+    /// The attempt may not continue (lease, cancel, settings); already recorded.
+    Stopped,
+}
+
+/// Reads the batch of a creation whose answer was lost or failed (D-412). Never posts again.
+async fn settle_create(
+    ctx: &Context,
+    job: &Job,
+    fence: Fence,
+    cancel: &CancellationToken,
+    client: &aether_net::slskd::transfers::TransferClient,
+    request: &BatchRequest,
+) -> Result<Settled, JobError> {
+    use aether_net::slskd::transfers::TransferError;
+    let until = tokio::time::Instant::now() + ctx.create_settle;
+    loop {
+        if !allowed(ctx, job, fence, cancel).await? {
+            return Ok(Settled::Stopped);
+        }
+        let found = client.batch(request).await;
+        let over = tokio::time::Instant::now() >= until;
+        match found {
+            Ok(Some(t)) => return Ok(Settled::Active(t.id)),
+            Ok(None) | Err(TransferError::NotFound) if over => return Ok(Settled::Nothing),
+            Err(TransferError::NotFound) | Ok(None) => {}
+            Err(_) if over => return Ok(Settled::Unknown),
+            Err(_) => {}
+        }
+        let wait = SETTLE_POLL.min(until.saturating_duration_since(tokio::time::Instant::now()));
+        tokio::select! {
+            _=cancel.cancelled()=>return Err(JobError::Retry("transfer stopped".into())),
+            _=tokio::time::sleep(wait)=>{}
+        }
+    }
 }
 pub struct Ready {
     pub download: Download,
@@ -225,12 +276,29 @@ async fn run_inner(
                     .map_err(db)?;
                 return Ok(None);
             }
-            _ => {
-                dl::mark_needs_reconcile(&ctx.pool, fence, ReconcileReason::EnqueueUnknown)
-                    .await
-                    .map_err(db)?;
-                return Ok(None);
-            }
+            _ => match settle_create(ctx, job, fence, cancel, &client, &request).await? {
+                Settled::Active(t) => {
+                    if !dl::mark_remote_active(&ctx.pool, fence, t)
+                        .await
+                        .map_err(db)?
+                    {
+                        return Ok(None);
+                    }
+                }
+                Settled::Nothing => {
+                    dl::mark_failed(&ctx.pool, fence, FailureReason::RemoteRejected)
+                        .await
+                        .map_err(db)?;
+                    return Ok(None);
+                }
+                Settled::Unknown => {
+                    dl::mark_needs_reconcile(&ctx.pool, fence, ReconcileReason::EnqueueUnknown)
+                        .await
+                        .map_err(db)?;
+                    return Ok(None);
+                }
+                Settled::Stopped => return Ok(None),
+            },
         }
     }
     loop {

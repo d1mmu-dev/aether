@@ -120,8 +120,21 @@ pub fn pick_folder(
     album: &str,
     quality: Quality,
 ) -> Option<Folder> {
+    pick_folders(responses, artist, album, quality)
+        .into_iter()
+        .next()
+}
+
+/// Every peer's best folder for [`pick_folder`], best peer first: the next ones are the
+/// fallbacks when a peer refuses or cannot be reached (D-412).
+pub fn pick_folders(
+    responses: &[SearchResponse],
+    artist: &str,
+    album: &str,
+    quality: Quality,
+) -> Vec<Folder> {
     let album = aether_ident::text::strip_album_edition(album);
-    let mut best: Option<(Rank, Folder)> = None;
+    let mut found: Vec<(Rank, Folder)> = Vec::new();
     for r in responses {
         let mut folders: HashMap<&str, Vec<&SearchFile>> = HashMap::new();
         for f in &r.files {
@@ -160,18 +173,27 @@ pub fn pick_folder(
                 std::cmp::Reverse(r.queue_length),
                 r.upload_speed,
             );
-            if best.as_ref().is_none_or(|(b, _)| rank > *b) {
-                best = Some((
-                    rank,
-                    Folder {
-                        username: r.username.clone(),
-                        files,
-                    },
-                ));
-            }
+            found.push((
+                rank,
+                Folder {
+                    username: r.username.clone(),
+                    files,
+                },
+            ));
         }
     }
-    best.map(|(_, f)| f)
+    best_per_peer(found)
+}
+
+/// Best first, one per peer (a stable sort keeps the answer order among equals).
+fn best_per_peer<R: Ord>(mut found: Vec<(R, Folder)>) -> Vec<Folder> {
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut seen = std::collections::HashSet::new();
+    found
+        .into_iter()
+        .filter(|(_, f)| seen.insert(f.username.clone()))
+        .map(|(_, f)| f)
+        .collect()
 }
 
 /// Words that mark another version of a song when the wanted title lacks them.
@@ -195,11 +217,23 @@ pub fn pick_file(
     title: &str,
     quality: Quality,
 ) -> Option<Folder> {
+    pick_files(responses, artist, title, quality)
+        .into_iter()
+        .next()
+}
+
+/// Every peer's best file for [`pick_file`], best peer first (D-412).
+pub fn pick_files(
+    responses: &[SearchResponse],
+    artist: &str,
+    title: &str,
+    quality: Quality,
+) -> Vec<Folder> {
     let wanted = words(title);
     let bare = title.split(['(', '[']).next().unwrap_or(title).trim();
     let title = if words(bare).is_empty() { title } else { bare };
     type FileRank = (bool, bool, std::cmp::Reverse<u64>, u64);
-    let mut best: Option<(FileRank, Folder)> = None;
+    let mut found: Vec<(FileRank, Folder)> = Vec::new();
     for r in responses {
         for f in &r.files {
             if f.size == 0
@@ -222,18 +256,16 @@ pub fn pick_file(
                 std::cmp::Reverse(r.queue_length),
                 r.upload_speed,
             );
-            if best.as_ref().is_none_or(|(b, _)| rank > *b) {
-                best = Some((
-                    rank,
-                    Folder {
-                        username: r.username.clone(),
-                        files: vec![f.clone()],
-                    },
-                ));
-            }
+            found.push((
+                rank,
+                Folder {
+                    username: r.username.clone(),
+                    files: vec![f.clone()],
+                },
+            ));
         }
     }
-    best.map(|(_, f)| f)
+    best_per_peer(found)
 }
 
 /// Where a grab is.

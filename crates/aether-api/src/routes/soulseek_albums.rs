@@ -22,13 +22,19 @@ use uuid::Uuid;
 
 use crate::auth::AdminUser;
 use crate::error::ApiError;
-use crate::soulseek_album::{Quality, Status, pick_file, pick_folder};
+use crate::soulseek_album::{Quality, Status, pick_files, pick_folders};
 use crate::state::AppState;
 
 /// A whole album search: peers answer over tens of seconds, the plain search stops at 10.
 const DEADLINE: Duration = Duration::from_secs(30);
 /// Peers kept for one album search.
 const MAX_FILES: usize = 3000;
+/// Peers tried for one grab: the next one when nothing came from the previous (D-412).
+const MAX_SOURCES: usize = 3;
+/// How often a grab looks at its downloads, and how long it follows one peer at most (each
+/// download gives up after 10 minutes, then publication).
+const FOLLOW_POLL: Duration = Duration::from_secs(5);
+const FOLLOW_MAX: Duration = Duration::from_secs(20 * 60);
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -125,29 +131,44 @@ async fn grab(
             return;
         }
         let picked = match &track {
-            Some(t) => pick_file(&answers, artist.as_str(), t, quality),
-            None => pick_folder(&answers, artist.as_str(), album.as_str(), quality),
+            Some(t) => pick_files(&answers, artist.as_str(), t, quality),
+            None => pick_folders(&answers, artist.as_str(), album.as_str(), quality),
         };
-        let Some(folder) = picked else {
+        if picked.is_empty() {
             grabs.set(id, Status::NotFound);
             return;
-        };
-        let status = match queue(&pool, &cipher, profile, &artist, &album, folder).await {
-            Ok((files, skipped, ids)) if files + skipped > 0 => Status::Queued {
-                files,
-                skipped,
-                pending: ids.len(),
-                ids,
-                done: 0,
-                failed: 0,
-            },
-            Ok(_) => Status::NotFound,
-            Err(e) => {
-                tracing::warn!(error = %e, "queueing an album grab failed");
-                Status::Failed
+        }
+        for (n, folder) in picked.into_iter().take(MAX_SOURCES).enumerate() {
+            let status = match queue(&pool, &cipher, profile, &artist, &album, folder).await {
+                Ok((files, skipped, ids)) if files + skipped > 0 => Status::Queued {
+                    files,
+                    skipped,
+                    pending: ids.len(),
+                    ids,
+                    done: 0,
+                    failed: 0,
+                },
+                // A fallback peer whose files are all held already: keep the last status.
+                Ok(_) if n > 0 => return,
+                Ok(_) => Status::NotFound,
+                Err(e) => {
+                    tracing::warn!(error = %e, "queueing an album grab failed");
+                    Status::Failed
+                }
+            };
+            let ids = match &status {
+                Status::Queued { ids, .. } => ids.clone(),
+                _ => Vec::new(),
+            };
+            grabs.set(id, status);
+            if ids.is_empty() || !peer_gave_nothing(&pool, &ids, shutdown.cancelled()).await {
+                return;
             }
-        };
-        grabs.set(id, status);
+            tracing::info!(
+                source = n + 1,
+                "album grab peer gave nothing; trying the next"
+            );
+        }
     });
     Ok((StatusCode::ACCEPTED, Json(json!({ "id": id }))).into_response())
 }
@@ -210,6 +231,46 @@ async fn queue(
     Ok((files, skipped, ids))
 }
 
+/// Waits until `ids` settle, then whether the peer gave nothing because of the peer: none
+/// published, every one refused, failed at the peer, timed out or never queued. A cancel,
+/// a settings change or a still running download is not a reason to ask another peer.
+async fn peer_gave_nothing(
+    pool: &sqlx::PgPool,
+    ids: &[Uuid],
+    stop: impl std::future::Future<Output = ()>,
+) -> bool {
+    let started = tokio::time::Instant::now();
+    tokio::pin!(stop);
+    loop {
+        tokio::select! {
+            _ = &mut stop => return false,
+            _ = tokio::time::sleep(FOLLOW_POLL) => {}
+        }
+        let row: sqlx::Result<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE state IN ('requested', 'enqueue_sent', 'remote_active',
+                                                   'remote_succeeded', 'publishing')),
+                    count(*) FILTER (WHERE (state = 'failed'
+                                            AND failure_reason IN ('remote_rejected', 'remote_failed', 'timed_out'))
+                                        OR (state = 'needs_reconcile' AND reconcile_reason = 'enqueue_unknown')),
+                    count(*)
+             FROM slskd_downloads WHERE id = ANY($1)",
+        )
+        .bind(ids)
+        .fetch_one(pool)
+        .await;
+        let Ok((running, peer_failed, all)) = row else {
+            return false;
+        };
+        if running == 0 {
+            // A pruned row was settled long ago: it gave something or was decided on.
+            return all == ids.len() as i64 && peer_failed == all;
+        }
+        if started.elapsed() >= FOLLOW_MAX {
+            return false;
+        }
+    }
+}
+
 async fn status(
     State(state): State<AppState>,
     AdminUser(user): AdminUser,
@@ -228,10 +289,10 @@ async fn status(
         ..
     } = &mut status
     {
-        // A row gone (pruned once settled) no longer runs.
+        // A row gone (pruned once settled) no longer runs; one waiting for a person neither.
         let (f, p): (i64, i64) = sqlx::query_as(
-            "SELECT count(*) FILTER (WHERE state IN ('failed', 'cancelled')),
-                    count(*) FILTER (WHERE state NOT IN ('published', 'published_not_durable', 'failed', 'cancelled'))
+            "SELECT count(*) FILTER (WHERE state IN ('failed', 'cancelled', 'needs_reconcile')),
+                    count(*) FILTER (WHERE state NOT IN ('published', 'published_not_durable', 'failed', 'cancelled', 'needs_reconcile'))
              FROM slskd_downloads WHERE id = ANY($1)",
         )
         .bind(&*ids)

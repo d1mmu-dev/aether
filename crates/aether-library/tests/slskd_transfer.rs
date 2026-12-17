@@ -51,10 +51,20 @@ async fn stub_mode(mode: &'static str) -> Stub {
                 let v:Value=serde_json::from_slice(&body).unwrap();
                 let t=json!({"id":TRANSFER,"batchId":v["id"],"username":v["username"],"filename":v["files"][0]["filename"],"size":v["files"][0]["size"],"bytesTransferred":0,"state":"InProgress"});
                 *saved.lock().unwrap()=Some(t.clone());
-                if mode=="ambiguous" { return (StatusCode::CREATED,Json(json!({}))).into_response(); }
+                if mode=="ambiguous" || mode=="lost" { return (StatusCode::CREATED,Json(json!({}))).into_response(); }
+                if mode=="enqueue_failed" { *saved.lock().unwrap()=None; return StatusCode::INTERNAL_SERVER_ERROR.into_response(); }
                 return (StatusCode::CREATED,Json(json!({"batch":{"id":v["id"],"username":v["username"],"transfers":[t]},"failures":[]}))).into_response();
             }
             if method==Method::DELETE { return if mode=="cancel_failed" {StatusCode::INTERNAL_SERVER_ERROR} else {StatusCode::OK}.into_response(); }
+            if let Some(batch)=uri.path().strip_prefix("/api/v0/transfers/downloads/batches/") {
+                // slskd keeps the batch even when queueing failed: empty, never 404.
+                let saved=saved.lock().unwrap().clone();
+                return match mode {
+                    "ambiguous" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+                    "enqueue_failed" => Json(json!({"id":batch,"username":"peer","direction":"Download","transfers":[]})).into_response(),
+                    _ => Json(json!({"id":batch,"username":"peer","transfers":saved.into_iter().collect::<Vec<_>>()})).into_response(),
+                };
+            }
             let Some(mut t)=saved.lock().unwrap().clone() else { return StatusCode::NOT_FOUND.into_response() };
             t["state"]=json!(match mode { "failed"=>"Completed, Errored", "unknown"=>"Completed", _=>"Completed, Succeeded" }); t["bytesTransferred"]=t["size"].clone();
             Json(t).into_response()
@@ -115,6 +125,7 @@ async fn setup_sized(pool: &PgPool, url: &str, size: u64) -> (Context, Uuid, Job
             pool: pool.clone(),
             cipher,
             net,
+            create_settle: Duration::from_millis(300),
         },
         id,
         job,
@@ -345,7 +356,43 @@ async fn ambiguous_creation_never_reposts_on_reclaim(pool: PgPool) {
             .unwrap()
             .is_none()
     );
-    assert_eq!(server.seen.lock().unwrap().len(), 1);
+    assert_eq!(posts(&server), 1);
+}
+/// D-412: slskd answered the creation with an error and kept an empty batch (the peer did not
+/// answer): after the settle time the request failed, not left for a person; one POST only.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_creation_slskd_could_not_queue_fails_after_its_batch_stays_empty(pool: PgPool) {
+    let server = stub_mode("enqueue_failed").await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    let started = std::time::Instant::now();
+    assert!(
+        transfer::run(&ctx, &job, &CancellationToken::new())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let row = dl::load(&pool, id).await.unwrap().unwrap();
+    assert_eq!(row.state, dl::State::Failed);
+    assert!(
+        started.elapsed() >= Duration::from_millis(300),
+        "waited for the batch"
+    );
+    assert_eq!(posts(&server), 1);
+}
+/// D-412: the creation answer was lost but the batch shows the transfer: it is followed to
+/// success without another POST.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_lost_creation_answer_is_found_in_its_batch(pool: PgPool) {
+    let server = stub_mode("lost").await;
+    let (ctx, id, job) = setup(&pool, &server.url).await;
+    transfer::run(&ctx, &job, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        dl::load(&pool, id).await.unwrap().unwrap().state,
+        dl::State::RemoteSucceeded
+    );
+    assert_eq!(posts(&server), 1);
 }
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn changed_configuration_is_not_used_for_old_request(pool: PgPool) {
@@ -973,6 +1020,7 @@ async fn worker_stop_while_waiting_keeps_remote_success_and_resume_never_reposts
         pool: pool.clone(),
         cipher,
         net,
+        create_settle: Duration::from_millis(300),
     };
     tokio::time::timeout(Duration::from_secs(20), run_handler(ctx, config, next))
         .await
