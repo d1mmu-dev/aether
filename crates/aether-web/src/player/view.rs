@@ -3,6 +3,17 @@
 
 use super::*;
 
+/// Stops the `<audio>` the new track replaces. Removing it from the page is not enough: WebKit
+/// (an installed iPhone app) kept a removed element playing, so two songs sounded at once and only
+/// the new one answered the lock screen. Without a `src` it cannot be resumed either.
+fn retire(old: Option<DomElementRef>) {
+    if let Some(old) = old {
+        js! { #old.pause() };
+        js! { #old.removeAttribute("src") };
+        js! { #old.load() };
+    }
+}
+
 impl Player {
     /// The hidden `<audio>` of the current track; mounted once for the signed-in shell. It also starts the
     /// sampling ticker and the restore of the saved queue.
@@ -12,7 +23,7 @@ impl Player {
         self.current()
             .render_value(bind!(me, |item: Option<QueueItem>| match item {
                 None => {
-                    *me.0.audio.borrow_mut() = None;
+                    retire(me.0.audio.borrow_mut().take());
                     *me.0.audio_track.borrow_mut() = None;
                     dom! { <span /> }
                 }
@@ -33,7 +44,7 @@ impl Player {
                     let audio = element.get_ref();
                     let generation = me.0.audio_generation.get().wrapping_add(1);
                     me.0.audio_generation.set(generation);
-                    *me.0.audio.borrow_mut() = Some(audio.clone());
+                    retire(me.0.audio.borrow_mut().replace(audio.clone()));
                     *me.0.audio_track.borrow_mut() = Some(item.id.clone());
                     *me.0.library_listen.borrow_mut() = LibraryListen::default();
                     me.arm_episode(Some(&item.id));
