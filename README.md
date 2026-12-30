@@ -21,6 +21,21 @@ with two-factor authentication, notifications and Soulseek downloads are in. Aud
 to TVs and the remaining integrations come in the next version. The current state, with commits
 and test evidence, is in [`docs/STATUS.md`](docs/STATUS.md) (Polish).
 
+## How it fits together
+
+![Aether components and deployment options](docs/architecture.svg)
+
+One image runs everything a small setup needs; each other box is optional or has alternatives:
+
+- **Database:** the bundled PostgreSQL with pgvector (default), or your own through `DATABASE_URL`.
+- **Audio analysis:** the local CPU (default), the GPU image, or one or more remote `aether ml` servers; the hub
+  falls back to its CPU when none answers.
+- **Music:** a local disk (reflink snapshots on btrfs or XFS) or a NAS over NFS or SMB (see
+  [Library on a NAS](#library-on-a-nas)).
+- **Outside your LAN:** a TLS reverse proxy in front, with `AETHER_PUBLIC_URL` and `AETHER_TRUSTED_PROXIES`.
+- **Soulseek:** off by default; a managed or your own slskd, optionally behind a VPN container.
+- **Lookups:** every public service can be switched off at once with `AETHER_NET_DENY_REAL`.
+
 ## Quick start
 
 ```bash
