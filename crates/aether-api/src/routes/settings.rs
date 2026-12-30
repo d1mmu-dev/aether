@@ -39,7 +39,10 @@ async fn save_equalizer(
     ApiJson(eq): ApiJson<Equalizer>,
 ) -> Result<Json<Equalizer>, ApiError> {
     let gains = eq.gains().map_err(|m| ApiError::BadRequest(m.into()))?;
-    aether_db::equalizer::put(&state.pool, user.profile, &eq, gains).await?;
+    let custom = eq
+        .custom_gains()
+        .map_err(|m| ApiError::BadRequest(m.into()))?;
+    aether_db::equalizer::put(&state.pool, user.profile, &eq, gains, custom).await?;
     Ok(Json(
         aether_db::equalizer::get(&state.pool, user.profile).await?,
     ))

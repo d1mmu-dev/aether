@@ -9,7 +9,7 @@ use crate::ui::{Ctx, flag, resource_view};
 use aether_api_types::equalizer::{CUSTOM, Equalizer, MAX_DB, PRESETS};
 use std::cell::Cell;
 use std::rc::Rc;
-use vertigo::{Computed, DomNode, Value, bind, dom, get_driver, transaction};
+use vertigo::{DomNode, Value, bind, dom, get_driver, transaction};
 
 fn preset_name(id: &str) -> Msg {
     match id {
@@ -171,7 +171,9 @@ fn section(ctx: &Ctx, saver: &Saver, compact: bool) -> DomNode {
         .chain([CUSTOM])
         .map(|id| {
             let selected = eq.map(move |e| e.preset == id);
-            dom! { <option value={id} selected={flag(selected)} disabled={flag(Computed::from(move |_| id == CUSTOM))}>{ctx.prefs.text(preset_name(id))}</option> }
+            // Nothing to go back to until a slider was moved once.
+            let unset = eq.map(move |e| id == CUSTOM && e.custom.is_none());
+            dom! { <option value={id} selected={flag(selected)} disabled={flag(unset)}>{ctx.prefs.text(preset_name(id))}</option> }
         })
         .collect();
     let pick = bind!(saver, |id: String| saver

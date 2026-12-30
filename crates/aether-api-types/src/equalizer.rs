@@ -52,6 +52,10 @@ pub fn preset(id: &str) -> Option<[f32; 10]> {
         .map(|(_, g)| *g)
 }
 
+fn in_range(db: f32) -> bool {
+    db.is_finite() && db.abs() <= MAX_DB
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Band {
     /// Centre frequency in Hz, one of [`FREQUENCIES`].
@@ -70,6 +74,10 @@ pub struct Equalizer {
     pub preamp: f32,
     /// All ten bands, in [`FREQUENCIES`] order.
     pub bands: Vec<Band>,
+    /// The last hand-set gains in dB, in [`FREQUENCIES`] order, kept while a built-in preset plays so
+    /// that [`CUSTOM`] can be chosen again. Left out of a `PUT`, the stored ones stay.
+    #[serde(default)]
+    pub custom: Option<Vec<f32>>,
 }
 
 impl Default for Equalizer {
@@ -90,7 +98,24 @@ impl Equalizer {
                 .zip(gains)
                 .map(|(&frequency, gain)| Band { frequency, gain })
                 .collect(),
+            custom: (preset == CUSTOM).then(|| gains.to_vec()),
         }
+    }
+
+    /// The hand-set gains to store: the bands themselves when they are the custom ones, else the
+    /// kept [`custom`](Self::custom) gains, checked like the bands.
+    pub fn custom_gains(&self) -> Result<Option<[f32; 10]>, &'static str> {
+        if self.preset == CUSTOM {
+            return self.gains().map(Some);
+        }
+        let Some(custom) = &self.custom else {
+            return Ok(None);
+        };
+        <[f32; 10]>::try_from(custom.as_slice())
+            .ok()
+            .filter(|gains| gains.iter().copied().all(in_range))
+            .map(Some)
+            .ok_or("custom must be ten gains between -12 and 12 dB")
     }
 
     /// The band gains in [`FREQUENCIES`] order, if the value is one a server stores: a known preset,
@@ -99,7 +124,6 @@ impl Equalizer {
         if self.preset != CUSTOM && preset(&self.preset).is_none() {
             return Err("preset must be custom or a built-in preset");
         }
-        let in_range = |db: f32| db.is_finite() && db.abs() <= MAX_DB;
         if !in_range(self.preamp) {
             return Err("preamp must be between -12 and 12 dB");
         }
@@ -147,6 +171,20 @@ mod tests {
                 Ok(gains),
                 "{id}"
             );
+        }
+    }
+
+    #[test]
+    fn custom_gains_are_the_bands_or_the_kept_ones() {
+        let hand = Equalizer::from_gains(true, CUSTOM, 0.0, [2.0; 10]);
+        assert_eq!(hand.custom_gains(), Ok(Some([2.0; 10])));
+        let mut rock = Equalizer::from_gains(true, "rock", 0.0, preset("rock").unwrap());
+        assert_eq!(rock.custom_gains(), Ok(None));
+        rock.custom = Some(vec![2.0; 10]);
+        assert_eq!(rock.custom_gains(), Ok(Some([2.0; 10])));
+        for bad in [vec![2.0; 9], vec![12.5; 10], vec![f32::NAN; 10]] {
+            rock.custom = Some(bad);
+            assert!(rock.custom_gains().is_err());
         }
     }
 

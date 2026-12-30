@@ -65,7 +65,21 @@ async fn off_and_flat_until_saved_then_round_trips(pool: PgPool) {
         .await
         .assert_status_ok();
     let last: Value = server.get(PATH).authorization_bearer(&token).await.json();
-    assert_eq!(last, flat);
+    // ... but not the hand-set gains, which a body without them leaves stored.
+    let mut expected = flat;
+    expected["custom"] = json!(gains);
+    assert_eq!(last, expected);
+
+    // Sent along with a preset, they are stored in the same save.
+    let mut with_custom = expected.clone();
+    with_custom["custom"] = json!(vec![1.5; 10]);
+    let answer: Value = server
+        .put(PATH)
+        .authorization_bearer(&token)
+        .json(&with_custom)
+        .await
+        .json();
+    assert_eq!(answer, with_custom);
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
@@ -92,6 +106,10 @@ async fn refuses_what_it_must_not_store(pool: PgPool) {
     bad.push(b);
     let mut b = good.clone();
     b["bands"].as_array_mut().unwrap().pop();
+    bad.push(b);
+    let mut b = good.clone();
+    b["preset"] = json!("flat");
+    b["custom"] = json!([0.0, 1.0]);
     bad.push(b);
     let mut b = good.clone();
     b.as_object_mut().unwrap().remove("bands");

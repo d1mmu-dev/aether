@@ -57,27 +57,40 @@ pub fn parse_db(text: &str) -> Option<f32> {
     Some(((v * 2.0).round() / 2.0).clamp(-MAX_DB, MAX_DB))
 }
 
-/// `eq` with band `index` at `gain`: hand-set gains are the custom preset.
+/// `eq` with band `index` at `gain`: hand-set gains are the custom preset, and the ones kept for it.
 pub fn with_gain(eq: &Equalizer, index: usize, gain: f32) -> Equalizer {
     let mut next = eq.clone();
     if let Some(band) = next.bands.get_mut(index) {
         band.gain = gain;
         next.preset = CUSTOM.into();
+        next.custom = Some(next.bands.iter().map(|b| b.gain).collect());
     }
     next
 }
 
-/// `eq` with the gains of built-in preset `id`; anything else leaves it as it is.
+/// `eq` with the gains of preset `id`: a built-in one, or the kept hand-set gains for the custom one.
+/// Anything else, or custom with none kept, leaves it as it is.
 pub fn with_preset(eq: &Equalizer, id: &str) -> Equalizer {
-    match preset(id) {
-        Some(gains) => Equalizer::from_gains(eq.enabled, id, eq.preamp, gains),
+    let gains = if id == CUSTOM {
+        eq.custom_gains().ok().flatten()
+    } else {
+        preset(id)
+    };
+    match gains {
+        Some(gains) => Equalizer {
+            custom: eq.custom.clone(),
+            ..Equalizer::from_gains(eq.enabled, id, eq.preamp, gains)
+        },
         None => eq.clone(),
     }
 }
 
-/// `eq` flat and without pre-amplification, still on or off as it was.
+/// `eq` flat and without pre-amplification, still on or off as it was. Hand-set gains stay kept.
 pub fn reset(eq: &Equalizer) -> Equalizer {
-    Equalizer::from_gains(eq.enabled, "flat", 0.0, [0.0; FREQUENCIES.len()])
+    Equalizer {
+        custom: eq.custom.clone(),
+        ..Equalizer::from_gains(eq.enabled, "flat", 0.0, [0.0; FREQUENCIES.len()])
+    }
 }
 
 #[cfg(test)]
@@ -134,6 +147,21 @@ mod tests {
         assert!(flat.enabled);
         assert_eq!(flat.preamp, 0.0);
         assert_eq!(flat.gains(), Ok([0.0; 10]));
+    }
+
+    #[test]
+    fn hand_set_gains_come_back_after_a_preset() {
+        let on = Equalizer {
+            enabled: true,
+            ..Equalizer::default()
+        };
+        assert_eq!(with_preset(&on, CUSTOM), on, "none set yet");
+
+        let mine = with_gain(&with_gain(&on, 0, 5.0), 9, -3.0);
+        let rock = with_preset(&mine, "rock");
+        assert_eq!(rock.gains(), Ok(preset("rock").unwrap()));
+        assert_eq!(with_preset(&rock, CUSTOM), mine);
+        assert_eq!(with_preset(&reset(&rock), CUSTOM), mine);
     }
 
     #[test]
