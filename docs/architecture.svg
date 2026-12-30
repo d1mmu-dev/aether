@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1200 900" width="1200" height="900" xmlns="http://www.w3.org/2000/svg" font-family="JetBrains Mono, DejaVu Sans Mono, Menlo, Consolas, monospace" role="img" aria-label="Aether components and deployment options">
+  <title>Aether components and deployment options</title>
+  <defs>
+    <pattern id="g" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#1e293b" stroke-width=".5"/></pattern>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#34d399"/></marker>
+    <marker id="av" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#a78bfa"/></marker>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#fb7185"/></marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#fb923c"/></marker>
+    <marker id="aa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#fbbf24"/></marker>
+  </defs>
+  <rect width="1200" height="900" fill="#020617"/>
+  <rect width="1200" height="900" fill="url(#g)"/>
+
+  <!-- ===== group boundaries ===== -->
+  <rect x="930" y="40" width="250" height="330" rx="12" fill="none" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="8,4"/>
+  <text x="946" y="60" fill="#fbbf24" font-size="10" font-weight="600">MACHINE LEARNING · pick one or more</text>
+  <rect x="440" y="420" width="250" height="210" rx="12" fill="none" stroke="#a78bfa" stroke-width="1.2" stroke-dasharray="8,4"/>
+  <text x="456" y="440" fill="#a78bfa" font-size="10" font-weight="600">MUSIC STORAGE · one of</text>
+  <rect x="710" y="420" width="470" height="210" rx="12" fill="none" stroke="#fb7185" stroke-width="1.2" stroke-dasharray="4,4"/>
+  <text x="726" y="440" fill="#fb7185" font-size="10" font-weight="600">OPTIONAL ACQUISITION</text>
+
+  <!-- ===== arrows ===== -->
+  <path d="M200 120 L 470 140" fill="none" stroke="#34d399" stroke-width="1.5" marker-end="url(#ag)"/>
+  <path d="M200 210 L 470 180" fill="none" stroke="#34d399" stroke-width="1.5" marker-end="url(#ag)"/>
+  <path d="M200 300 L 470 230" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#ag)"/>
+  <text x="300" y="112" fill="#34d399" font-size="8">HTTP :3030 on a trusted LAN</text>
+  <path d="M120 330 C 120 380, 240 390, 250 380" fill="none" stroke="#fb7185" stroke-width="1.2" stroke-dasharray="5,4"/>
+  <path d="M400 370 C 440 360, 450 330, 470 320" fill="none" stroke="#fb7185" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#ar)"/>
+  <!-- aether -> ml -->
+  <path d="M900 120 L 948 105" fill="none" stroke="#fbbf24" stroke-width="1.5" marker-end="url(#aa)"/>
+  <path d="M900 170 L 948 175" fill="none" stroke="#fbbf24" stroke-width="1.5" marker-end="url(#aa)"/>
+  <path d="M900 220 L 948 245" fill="none" stroke="#fbbf24" stroke-width="1.5" marker-end="url(#aa)"/>
+  <path d="M900 260 L 948 318" fill="none" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#aa)"/>
+  <!-- aether -> storage -->
+  <path d="M640 380 L 640 452" fill="none" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#av)"/>
+  <!-- aether -> slskd -->
+  <path d="M880 380 L 880 452" fill="none" stroke="#34d399" stroke-width="1.5" marker-end="url(#ag)"/>
+  <text x="888" y="405" fill="#94a3b8" font-size="8">slskd API</text>
+  <path d="M900 480 L 945 480" fill="none" stroke="#fb7185" stroke-width="1.5" marker-end="url(#ar)"/>
+  <path d="M730 540 C 700 540, 700 540, 692 540" fill="none" stroke="#a78bfa" stroke-width="1.2" marker-end="url(#av)"/>
+  <!-- outbound bus -->
+  <path d="M500 380 C 500 400, 420 420, 420 700" fill="none" stroke="#fb923c" stroke-width="1.5"/>
+  <line x1="40" y1="700" x2="1160" y2="700" stroke="#fb923c" stroke-width="1.5"/>
+  <g stroke="#fb923c" stroke-width="1.2" fill="none">
+    <path d="M95 700 L95 734" marker-end="url(#ao)"/><path d="M205 700 L205 734" marker-end="url(#ao)"/>
+    <path d="M315 700 L315 734" marker-end="url(#ao)"/><path d="M425 700 L425 734" marker-end="url(#ao)"/>
+    <path d="M535 700 L535 734" marker-end="url(#ao)"/><path d="M645 700 L645 734" marker-end="url(#ao)"/>
+    <path d="M755 700 L755 734" marker-end="url(#ao)"/><path d="M865 700 L865 734" marker-end="url(#ao)"/>
+    <path d="M975 700 L975 734" marker-end="url(#ao)"/><path d="M1095 700 L1095 734" marker-end="url(#ao)"/>
+  </g>
+  <path d="M1040 630 L 1040 700" fill="none" stroke="#fb7185" stroke-width="1.2" stroke-dasharray="5,4"/>
+  <text x="440" y="692" fill="#fb923c" font-size="8">aether-net · rate limits · one switch turns every lookup off (AETHER_NET_DENY_REAL)</text>
+
+  <!-- ===== clients ===== -->
+  <text x="30" y="76" fill="#22d3ee" font-size="10" font-weight="600">CLIENTS</text>
+  <g font-size="12" font-weight="600">
+    <rect x="30" y="90" width="170" height="60" rx="6" fill="#0f172a"/><rect x="30" y="90" width="170" height="60" rx="6" fill="rgba(8,51,68,.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="44" y="116" fill="#e2e8f0">Web app · PWA</text><text x="44" y="134" fill="#94a3b8" font-size="9" font-weight="400">any browser · installable</text>
+    <rect x="30" y="180" width="170" height="60" rx="6" fill="#0f172a"/><rect x="30" y="180" width="170" height="60" rx="6" fill="rgba(8,51,68,.4)" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="44" y="206" fill="#e2e8f0">Subsonic apps</text><text x="44" y="224" fill="#94a3b8" font-size="9" font-weight="400">Amperfy, Symfonium, …</text>
+    <rect x="30" y="270" width="170" height="60" rx="6" fill="#0f172a"/><rect x="30" y="270" width="170" height="60" rx="6" fill="rgba(30,41,59,.5)" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,4"/>
+    <text x="44" y="296" fill="#e2e8f0">Native apps</text><text x="44" y="314" fill="#94a3b8" font-size="9" font-weight="400">planned · /api + tokens</text>
+  </g>
+
+  <!-- reverse proxy -->
+  <g font-size="12" font-weight="600">
+    <rect x="250" y="340" width="150" height="70" rx="6" fill="#0f172a"/><rect x="250" y="340" width="150" height="70" rx="6" fill="rgba(136,19,55,.3)" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="5,4"/>
+    <text x="262" y="362" fill="#e2e8f0">Reverse proxy</text><text x="262" y="378" fill="#94a3b8" font-size="8" font-weight="400">Caddy · Traefik · nginx</text><text x="262" y="391" fill="#94a3b8" font-size="8" font-weight="400">HAProxy · TLS · HTTP/2</text><text x="262" y="404" fill="#fb7185" font-size="8" font-weight="400">needed outside a LAN</text>
+  </g>
+
+  <!-- ===== aether ===== -->
+  <rect x="470" y="80" width="430" height="300" rx="8" fill="#0f172a"/>
+  <rect x="470" y="80" width="430" height="300" rx="8" fill="rgba(6,78,59,.35)" stroke="#34d399" stroke-width="1.5"/>
+  <text x="486" y="102" fill="#e2e8f0" font-size="13" font-weight="600">aether · one Docker image</text>
+  <text x="486" y="118" fill="#94a3b8" font-size="9">Rust · axum · tokio · single binary · port 3030</text>
+  <g font-size="10" font-weight="600">
+    <rect x="486" y="132" width="126" height="44" rx="5" fill="#0f172a" stroke="#34d399"/>
+    <text x="496" y="151" fill="#e2e8f0">REST /api</text><text x="496" y="166" fill="#94a3b8" font-size="8" font-weight="400">sessions · 2FA · tokens</text>
+    <rect x="622" y="132" width="126" height="44" rx="5" fill="#0f172a" stroke="#34d399"/>
+    <text x="632" y="151" fill="#e2e8f0">Subsonic /rest</text><text x="632" y="166" fill="#94a3b8" font-size="8" font-weight="400">XML · JSON</text>
+    <rect x="758" y="132" width="126" height="44" rx="5" fill="#0f172a" stroke="#22d3ee"/>
+    <text x="768" y="151" fill="#e2e8f0">aether-web SSR</text><text x="768" y="166" fill="#94a3b8" font-size="8" font-weight="400">Vertigo · Rust/WASM</text>
+    <rect x="486" y="186" width="194" height="44" rx="5" fill="#0f172a" stroke="#34d399"/>
+    <text x="496" y="205" fill="#e2e8f0">Job queue</text><text x="496" y="220" fill="#94a3b8" font-size="8" font-weight="400">scan · enrich · organize · downloads</text>
+    <rect x="690" y="186" width="194" height="44" rx="5" fill="#0f172a" stroke="#34d399"/>
+    <text x="700" y="205" fill="#e2e8f0">ffmpeg</text><text x="700" y="220" fill="#94a3b8" font-size="8" font-weight="400">transcoding · confined (Landlock)</text>
+    <rect x="486" y="240" width="194" height="44" rx="5" fill="#0f172a" stroke="#34d399"/>
+    <text x="496" y="259" fill="#e2e8f0">Vibe · mixes · radio</text><text x="496" y="274" fill="#94a3b8" font-size="8" font-weight="400">CLAP vectors · moods</text>
+    <rect x="690" y="240" width="194" height="44" rx="5" fill="#0f172a" stroke="#34d399"/>
+    <text x="700" y="259" fill="#e2e8f0">Autotagger · organizer</text><text x="700" y="274" fill="#94a3b8" font-size="8" font-weight="400">tags written to files · undo</text>
+    <rect x="486" y="296" width="194" height="70" rx="5" fill="#0f172a"/><rect x="486" y="296" width="194" height="70" rx="5" fill="rgba(76,29,149,.4)" stroke="#a78bfa"/>
+    <text x="496" y="316" fill="#e2e8f0">PostgreSQL + pgvector</text><text x="496" y="332" fill="#94a3b8" font-size="8" font-weight="400">bundled in the image (default)</text><text x="496" y="346" fill="#94a3b8" font-size="8" font-weight="400">data in the /data volume</text>
+    <rect x="690" y="296" width="194" height="70" rx="5" fill="#0f172a"/><rect x="690" y="296" width="194" height="70" rx="5" fill="rgba(76,29,149,.2)" stroke="#a78bfa" stroke-dasharray="5,4"/>
+    <text x="700" y="316" fill="#e2e8f0">External PostgreSQL</text><text x="700" y="332" fill="#94a3b8" font-size="8" font-weight="400">DATABASE_URL skips the</text><text x="700" y="346" fill="#94a3b8" font-size="8" font-weight="400">bundled one · needs pgvector</text>
+  </g>
+
+  <!-- ===== ML options ===== -->
+  <g font-size="11" font-weight="600">
+    <rect x="950" y="76" width="215" height="56" rx="6" fill="#0f172a"/><rect x="950" y="76" width="215" height="56" rx="6" fill="rgba(6,78,59,.35)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="962" y="98" fill="#e2e8f0">Local CPU</text><text x="962" y="115" fill="#94a3b8" font-size="8" font-weight="400">default · ONNX Runtime · slow</text>
+    <rect x="950" y="146" width="215" height="56" rx="6" fill="#0f172a"/><rect x="950" y="146" width="215" height="56" rx="6" fill="rgba(120,53,15,.3)" stroke="#fbbf24" stroke-width="1.5"/>
+    <text x="962" y="168" fill="#e2e8f0">GPU image</text><text x="962" y="185" fill="#94a3b8" font-size="8" font-weight="400">AETHER_GPU=1 · CUDA · CPU fallback</text>
+    <rect x="950" y="216" width="215" height="66" rx="6" fill="#0f172a"/><rect x="950" y="216" width="215" height="66" rx="6" fill="rgba(120,53,15,.3)" stroke="#fbbf24" stroke-width="1.5"/>
+    <text x="962" y="238" fill="#e2e8f0">Remote ML servers</text><text x="962" y="255" fill="#94a3b8" font-size="8" font-weight="400">aether ml on a GPU machine</text><text x="962" y="268" fill="#94a3b8" font-size="8" font-weight="400">listed in settings · API key</text>
+    <rect x="950" y="296" width="215" height="60" rx="6" fill="#0f172a"/><rect x="950" y="296" width="215" height="60" rx="6" fill="rgba(30,41,59,.5)" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,4"/>
+    <text x="962" y="318" fill="#e2e8f0">LLM</text><text x="962" y="335" fill="#94a3b8" font-size="8" font-weight="400">planned · local (Ollama) or API</text>
+  </g>
+
+  <!-- ===== storage options ===== -->
+  <g font-size="11" font-weight="600">
+    <rect x="456" y="456" width="218" height="72" rx="6" fill="#0f172a"/><rect x="456" y="456" width="218" height="72" rx="6" fill="rgba(76,29,149,.4)" stroke="#a78bfa" stroke-width="1.5"/>
+    <text x="468" y="478" fill="#e2e8f0">Local disk</text><text x="468" y="495" fill="#94a3b8" font-size="8" font-weight="400">btrfs / XFS: reflink snapshots</text><text x="468" y="508" fill="#94a3b8" font-size="8" font-weight="400">for analysis, no extra space</text>
+    <rect x="456" y="540" width="218" height="76" rx="6" fill="#0f172a"/><rect x="456" y="540" width="218" height="76" rx="6" fill="rgba(76,29,149,.4)" stroke="#a78bfa" stroke-width="1.5"/>
+    <text x="468" y="562" fill="#e2e8f0">NAS · NFS or SMB</text><text x="468" y="579" fill="#94a3b8" font-size="8" font-weight="400">read-only works too</text><text x="468" y="592" fill="#94a3b8" font-size="8" font-weight="400">tracks copied to local disk</text><text x="468" y="605" fill="#94a3b8" font-size="8" font-weight="400">while analysed</text>
+  </g>
+
+  <!-- ===== acquisition ===== -->
+  <g font-size="11" font-weight="600">
+    <rect x="730" y="456" width="170" height="76" rx="6" fill="#0f172a"/><rect x="730" y="456" width="170" height="76" rx="6" fill="rgba(6,78,59,.3)" stroke="#34d399" stroke-width="1.5"/>
+    <text x="742" y="478" fill="#e2e8f0">slskd</text><text x="742" y="495" fill="#94a3b8" font-size="8" font-weight="400">managed or your own</text><text x="742" y="508" fill="#94a3b8" font-size="8" font-weight="400">off by default · admin only</text><text x="742" y="521" fill="#94a3b8" font-size="8" font-weight="400">files published safely</text>
+    <rect x="950" y="456" width="215" height="76" rx="6" fill="#0f172a"/><rect x="950" y="456" width="215" height="76" rx="6" fill="rgba(136,19,55,.3)" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="5,4"/>
+    <text x="962" y="478" fill="#e2e8f0">VPN container</text><text x="962" y="495" fill="#94a3b8" font-size="8" font-weight="400">e.g. gluetun · optional</text><text x="962" y="508" fill="#94a3b8" font-size="8" font-weight="400">port forwarding helps reach</text><text x="962" y="521" fill="#94a3b8" font-size="8" font-weight="400">more peers</text>
+    <rect x="730" y="548" width="170" height="62" rx="6" fill="#0f172a"/><rect x="730" y="548" width="170" height="62" rx="6" fill="rgba(30,41,59,.5)" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5,4"/>
+    <text x="742" y="570" fill="#e2e8f0">Lidarr</text><text x="742" y="587" fill="#94a3b8" font-size="8" font-weight="400">planned</text>
+    <rect x="950" y="548" width="215" height="62" rx="6" fill="#0f172a"/><rect x="950" y="548" width="215" height="62" rx="6" fill="rgba(136,19,55,.3)" stroke="#fb7185" stroke-width="1.5"/>
+    <text x="962" y="570" fill="#e2e8f0">Soulseek network</text><text x="962" y="587" fill="#94a3b8" font-size="8" font-weight="400">peers · search · transfers</text>
+  </g>
+  <path d="M1057 532 L 1057 546" fill="none" stroke="#fb7185" stroke-width="1.2" marker-end="url(#ar)"/>
+
+  <!-- ===== external services ===== -->
+  <text x="30" y="686" fill="#94a3b8" font-size="10" font-weight="600">PUBLIC SERVICES</text>
+  <g font-size="10" font-weight="600">
+    <g><rect x="40" y="738" width="104" height="52" rx="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/><text x="50" y="759" fill="#e2e8f0">MusicBrainz</text><text x="50" y="775" fill="#94a3b8" font-size="8" font-weight="400">metadata</text></g>
+    <g><rect x="150" y="738" width="104" height="52" rx="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/><text x="160" y="759" fill="#e2e8f0">AcoustID</text><text x="160" y="775" fill="#94a3b8" font-size="8" font-weight="400">fingerprints · key</text></g>
+    <g><rect x="260" y="738" width="104" height="52" rx="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/><text x="270" y="759" fill="#e2e8f0">Cover Art</text><text x="270" y="775" fill="#94a3b8" font-size="8" font-weight="400">Archive</text></g>
+    <g><rect x="370" y="738" width="104" height="52" rx="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/><text x="380" y="759" fill="#e2e8f0">Wikidata</text><text x="380" y="775" fill="#94a3b8" font-size="8" font-weight="400">artist facts</text></g>
+    <g><rect x="480" y="738" width="104" height="52" rx="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/><text x="490" y="759" fill="#e2e8f0">fanart.tv</text><text x="490" y="775" fill="#94a3b8" font-size="8" font-weight="400">images · opt. key</text></g>
+    <g><rect x="590" y="738" width="104" height="52" rx="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/><text x="600" y="759" fill="#e2e8f0">Deezer</text><text x="600" y="775" fill="#94a3b8" font-size="8" font-weight="400">covers · photos</text></g>
+    <g><rect x="700" y="738" width="104" height="52" rx="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/><text x="710" y="759" fill="#e2e8f0">ListenBrainz</text><text x="710" y="775" fill="#94a3b8" font-size="8" font-weight="400">similar artists</text></g>
+    <g><rect x="810" y="738" width="104" height="52" rx="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/><text x="820" y="759" fill="#e2e8f0">LRCLIB</text><text x="820" y="775" fill="#94a3b8" font-size="8" font-weight="400">synced lyrics</text></g>
+    <g><rect x="920" y="738" width="110" height="52" rx="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/><text x="930" y="759" fill="#e2e8f0">Apple iTunes</text><text x="930" y="775" fill="#94a3b8" font-size="8" font-weight="400">podcast catalogue</text></g>
+    <g><rect x="1040" y="738" width="120" height="52" rx="6" fill="#0f172a" stroke="#94a3b8" stroke-width="1.2"/><text x="1050" y="759" fill="#e2e8f0">GitHub</text><text x="1050" y="775" fill="#94a3b8" font-size="8" font-weight="400">update check</text></g>
+  </g>
+
+  <!-- legend -->
+  <g font-size="9" fill="#94a3b8">
+    <line x1="40" y1="840" x2="70" y2="840" stroke="#34d399" stroke-width="1.5"/><text x="78" y="843">app traffic</text>
+    <line x1="180" y1="840" x2="210" y2="840" stroke="#fbbf24" stroke-width="1.5"/><text x="218" y="843">audio analysis</text>
+    <line x1="340" y1="840" x2="370" y2="840" stroke="#a78bfa" stroke-width="1.5"/><text x="378" y="843">data · files</text>
+    <line x1="480" y1="840" x2="510" y2="840" stroke="#fb7185" stroke-width="1.5"/><text x="518" y="843">security · VPN</text>
+    <line x1="630" y1="840" x2="660" y2="840" stroke="#fb923c" stroke-width="1.5"/><text x="668" y="843">outbound lookups</text>
+    <line x1="800" y1="840" x2="830" y2="840" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="5,4"/><text x="838" y="843">optional · planned</text>
+  </g>
+</svg>
