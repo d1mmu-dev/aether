@@ -2,6 +2,7 @@
 //!
 //! `POST /settings/cleanup-stale-jobs` is not ported (no job-queue maintenance yet).
 
+use aether_api_types::equalizer::Equalizer;
 use aether_core::profile::AccountId;
 use aether_db::user_settings::{self, Patch, UI_LOCALES, UI_THEMES, UserSettings};
 use aether_podcast::country::Country;
@@ -16,7 +17,32 @@ use crate::extract::ApiJson;
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/settings", get(read).post(save))
+    Router::new()
+        .route("/settings", get(read).post(save))
+        .route("/settings/equalizer", get(equalizer).put(save_equalizer))
+}
+
+/// aether-only (D-418): the profile's equalizer, off and flat until it saves one.
+async fn equalizer(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<Equalizer>, ApiError> {
+    Ok(Json(
+        aether_db::equalizer::get(&state.pool, user.profile).await?,
+    ))
+}
+
+/// Replaces the profile's equalizer with a complete one (every band) and answers what is stored.
+async fn save_equalizer(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ApiJson(eq): ApiJson<Equalizer>,
+) -> Result<Json<Equalizer>, ApiError> {
+    let gains = eq.gains().map_err(|m| ApiError::BadRequest(m.into()))?;
+    aether_db::equalizer::put(&state.pool, user.profile, &eq, gains).await?;
+    Ok(Json(
+        aether_db::equalizer::get(&state.pool, user.profile).await?,
+    ))
 }
 
 /// `hasListenbrainzToken` and `liveSharingAvailable` are always false in aether (D-103).

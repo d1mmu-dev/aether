@@ -3,6 +3,7 @@
 
 mod appearance;
 mod apps;
+mod equalizer;
 mod library;
 mod playback;
 mod profiles;
@@ -249,11 +250,13 @@ fn personal(ctx: &Ctx) -> DomNode {
     let apps_section = apps::render(ctx);
     let appearance_section = appearance::render(ctx);
     let playback_section = playback::render(ctx);
+    let equalizer_section = equalizer::render(ctx);
     let t = |m: crate::i18n::Msg| ctx.prefs.text(m);
     dom! {
         <div class="section-stack">
             {appearance_section}
             {playback_section}
+            {equalizer_section}
                         <section id="account" class="scroll-mt-24 animate-rise">
                             <div class="mb-4">
                                 <div class="flex items-center gap-3 mb-1">

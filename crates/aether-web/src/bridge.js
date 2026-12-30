@@ -6,6 +6,76 @@ if (!window.aether) {
     const lyricsPanel = () => document.querySelector('[data-testid=lyrics-panel]');
     const mediaSession = () => 'mediaSession' in navigator && typeof MediaMetadata !== 'undefined';
 
+    // One Web Audio graph for the spectrum and the equalizer (D-418): <audio> -> pre-amp -> ten
+    // peaking filters (`aether_api_types::equalizer`) -> analyser -> output. An element is routed
+    // into it only while the context runs, after a click or key: an element wired to a context the
+    // browser keeps suspended would play silently (a reload that plays on by itself stays unwired
+    // until the next click). Wiring cannot be undone, so a turned-off equalizer is set flat. iOS
+    // suspends the context in the background, so music through it can stop there (the Settings
+    // hint says so); it is resumed on play and when the page is shown again.
+    const sound = (() => {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        const FREQ = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+        const s = { supported: !!Ctx, ctx: null, pre: null, an: null, bands: [], wired: new WeakSet(), eq: null };
+        s.spectrum = () => false;
+        s.kick = () => {};
+        const on = () => !!(s.eq && s.eq.enabled && Array.isArray(s.eq.bands) && s.eq.bands.length === FREQ.length);
+        s.apply = () => {
+            if (!s.ctx) return;
+            const gains = FREQ.map((_, i) => (on() ? Number(s.eq.bands[i].gain) || 0 : 0));
+            // Headroom: boosts are paid for by lowering the level as much as the highest band.
+            const pre = on() ? (Number(s.eq.preamp) || 0) - Math.max(0, ...gains) : 0;
+            const t = s.ctx.currentTime;
+            s.pre.gain.setTargetAtTime(Math.pow(10, pre / 20), t, 0.02);
+            s.bands.forEach((b, i) => b.gain.setTargetAtTime(gains[i], t, 0.02));
+        };
+        const build = () => {
+            s.ctx = new Ctx();
+            s.pre = s.ctx.createGain();
+            let last = s.pre;
+            s.bands = FREQ.map((f) => {
+                const b = s.ctx.createBiquadFilter();
+                b.type = 'peaking'; b.frequency.value = f; b.Q.value = 1.41; b.gain.value = 0;
+                last.connect(b); last = b;
+                return b;
+            });
+            s.an = s.ctx.createAnalyser();
+            s.an.fftSize = 512;
+            s.an.smoothingTimeConstant = 0.78;
+            last.connect(s.an);
+            s.an.connect(s.ctx.destination);
+            s.apply();
+        };
+        s.wire = () => {
+            const a = document.querySelector('audio');
+            // Only while something needs it: a later track of a turned-off equalizer plays directly.
+            if (!(s.spectrum() || on())) return;
+            if (!s.ctx || s.ctx.state !== 'running' || !a || s.wired.has(a)) return;
+            try { s.ctx.createMediaElementSource(a).connect(s.pre); s.wired.add(a); } catch (e) { /* already wired */ }
+        };
+        s.start = () => {
+            if (!s.supported || !(s.spectrum() || on() || s.ctx)) return;
+            if (!s.ctx) build();
+            const go = () => { s.wire(); s.kick(); };
+            if (s.ctx.state !== 'running') s.ctx.resume().then(go, () => {}); else go();
+        };
+        let installed = false;
+        s.install = () => {
+            if (installed || !s.supported) return;
+            installed = true;
+            document.addEventListener('pointerdown', s.start, true);
+            document.addEventListener('keydown', s.start, true);
+            document.addEventListener('play', () => {
+                if (s.ctx && s.ctx.state !== 'running') s.ctx.resume().then(s.wire, () => {});
+                s.wire(); s.kick();
+            }, true);
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && s.ctx && s.ctx.state !== 'running') s.ctx.resume().catch(() => {});
+            });
+        };
+        return s;
+    })();
+
     window.aether = {
         // Focus: the first existing element among `ids`.
         focusFirst(ids, preventScroll) {
@@ -129,29 +199,20 @@ if (!window.aether) {
             document.addEventListener('play',go,true);go();
         },
 
-        // The player bar's spectrum (desktop only, not with reduced motion). The `<audio>` is
-        // routed through Web Audio only after a click or key: an element wired to a context the
-        // browser keeps suspended would play silently (a reload that plays on by itself stays
-        // unwired until the next click). Installed once.
+        // The player bar's spectrum (desktop only, not with reduced motion), drawn from the shared
+        // graph's analyser. Installed once.
         visualizer() {
-            if (window.__aetherViz) return;
+            if (window.__aetherViz || !sound.supported) return;
             window.__aetherViz = 1;
             const desktop = matchMedia('(min-width: 1025px) and (pointer: fine)');
             const still = matchMedia('(prefers-reduced-motion: reduce)');
-            const Ctx = window.AudioContext || window.webkitAudioContext;
-            if (!Ctx) return;
-            let ctx = null, an = null, data = null, frame = 0;
-            const wired = new WeakSet();
             const playing = () => { const a = document.querySelector('audio'); return a && !a.paused && !a.ended ? a : null; };
-            const wire = () => {
-                const a = document.querySelector('audio');
-                if (!ctx || ctx.state !== 'running' || !a || wired.has(a)) return;
-                try { ctx.createMediaElementSource(a).connect(an); wired.add(a); } catch (e) { /* already wired */ }
-            };
+            let data = null, frame = 0;
             const draw = () => {
                 frame = 0;
                 const c = document.querySelector('canvas[data-visualizer]');
-                if (!c || !an) return;
+                if (!c || !sound.an) return;
+                if (!data) data = new Uint8Array(sound.an.frequencyBinCount);
                 const w = c.clientWidth, h = c.clientHeight, dpr = window.devicePixelRatio || 1;
                 if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
                     c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
@@ -160,8 +221,8 @@ if (!window.aether) {
                 g.setTransform(dpr, 0, 0, dpr, 0, 0);
                 g.clearRect(0, 0, w, h);
                 const a = playing();
-                if (!a || !wired.has(a)) return;
-                an.getByteFrequencyData(data);
+                if (!a || !sound.wired.has(a)) return;
+                sound.an.getByteFrequencyData(data);
                 const bars = Math.max(24, Math.min(96, Math.floor(w / 14)));
                 const gap = 3, bw = w / bars - gap;
                 const grad = g.createLinearGradient(0, h, 0, 0);
@@ -178,23 +239,20 @@ if (!window.aether) {
                 }
                 frame = requestAnimationFrame(draw);
             };
-            const kick = () => { if (!frame) frame = requestAnimationFrame(draw); };
-            const start = () => {
-                if (!desktop.matches || still.matches) return;
-                if (!ctx) {
-                    ctx = new Ctx();
-                    an = ctx.createAnalyser();
-                    an.fftSize = 512;
-                    an.smoothingTimeConstant = 0.78;
-                    an.connect(ctx.destination);
-                    data = new Uint8Array(an.frequencyBinCount);
-                }
-                const go = () => { wire(); kick(); };
-                if (ctx.state === 'suspended') ctx.resume().then(go, () => {}); else go();
-            };
-            document.addEventListener('pointerdown', start, true);
-            document.addEventListener('keydown', start, true);
-            document.addEventListener('play', () => { wire(); kick(); }, true);
+            sound.spectrum = () => desktop.matches && !still.matches;
+            sound.kick = () => { if (!frame && sound.spectrum()) frame = requestAnimationFrame(draw); };
+            sound.install();
+        },
+
+        // The profile's equalizer (D-418) as JSON (`aether_api_types::equalizer::Equalizer`), or
+        // an empty string when signed out (flat). Applies at once; when it turns the equalizer on,
+        // the current track is routed through it within the calling click.
+        equalizer(json) {
+            if (!sound.supported) return;
+            try { sound.eq = json ? JSON.parse(json) : null; } catch (e) { sound.eq = null; }
+            sound.install();
+            sound.apply();
+            if (sound.eq && sound.eq.enabled) sound.start();
         },
 
         registerWorker() {
