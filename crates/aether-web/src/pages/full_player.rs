@@ -121,7 +121,10 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
             <div class="fixed inset-0 z-(--z-panel) bg-[var(--bg-primary)] overflow-y-auto pt-[env(safe-area-inset-top)]" data-testid="full-player" role="dialog" aria-modal="true" aria-label={ctx.prefs.text(Msg::FullPlayer)} on_key_down={key}>
                 <header class="flex items-center justify-between px-4 py-3 border-b border-white/10">
                     <span class="font-semibold">{ctx.prefs.text(Msg::FullPlayer)}</span>
+                    <div class="flex items-center gap-2">
+                    <div class="w-11 h-11 flex items-center justify-center">{crate::pages::settings::equalizer::button(&ctx, true)}</div>
                     <button type="button" id="full-player-close" data-testid="full-player-close" class="w-11 h-11 flex items-center justify-center rounded-lg hover:bg-white/10" aria-label={ctx.prefs.text(Msg::ClosePlayer)} on_click={close}>{icon("x", "w-6 h-6")}</button>
+                    </div>
                 </header>
                 <div class="grid md:grid-cols-2 gap-6 p-4 md:p-8 max-w-6xl mx-auto" style="padding-bottom: max(2rem, env(safe-area-inset-bottom));">
                     <section class="min-w-0 space-y-4">

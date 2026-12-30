@@ -3,7 +3,7 @@
 
 mod appearance;
 mod apps;
-mod equalizer;
+pub(crate) mod equalizer;
 mod library;
 mod playback;
 mod profiles;

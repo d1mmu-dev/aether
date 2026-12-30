@@ -5,8 +5,8 @@ Every difference from upstream kima-hub is recorded in [docs/DIVERGENCES.md](doc
 
 ## Unreleased
 
-- Equalizer in the web player: ten bands, presets and a pre-amp in Settings > Playback, applied at once and saved
-  for each profile (`/api/settings/equalizer`, D-418).
+- Equalizer in the web player: ten bands, presets and a pre-amp in Settings > Playback and from a button in the
+  player, applied at once and saved for each profile (`/api/settings/equalizer`, D-418).
 
 ## 0.3.0 — 2026-12-17
 

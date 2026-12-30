@@ -24,6 +24,24 @@ pub fn label(frequency: u32) -> String {
     }
 }
 
+/// `31`, `1k`, `16k`: [`label`] for narrow screens.
+pub fn label_short(frequency: u32) -> String {
+    if frequency >= 1000 {
+        format!("{}k", frequency / 1000)
+    } else {
+        frequency.to_string()
+    }
+}
+
+/// `+3.5`, `0`, `-12`: [`db`] without the unit, for narrow screens.
+pub fn db_short(value: f32) -> String {
+    if value > 0.0 {
+        format!("+{value}")
+    } else {
+        value.to_string()
+    }
+}
+
 /// `+3.5 dB`, `0 dB`, `-12 dB`.
 pub fn db(value: f32) -> String {
     if value > 0.0 {
@@ -76,6 +94,10 @@ mod tests {
         assert_eq!(db(3.5), "+3.5 dB");
         assert_eq!(db(0.0), "0 dB");
         assert_eq!(db(-12.0), "-12 dB");
+        assert_eq!(label_short(31), "31");
+        assert_eq!(label_short(16000), "16k");
+        assert_eq!(db_short(3.5), "+3.5");
+        assert_eq!(db_short(-1.0), "-1");
     }
 
     #[test]

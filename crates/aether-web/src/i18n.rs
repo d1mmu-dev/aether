@@ -1023,6 +1023,7 @@ catalogue! {
     EqEnable => ("Equalizer on", "Korektor włączony"),
     EqPreset => ("Preset", "Ustawienie"),
     EqPreamp => ("Pre-amp", "Przedwzmacniacz"),
+    EqPreampShort => ("Pre", "Przedw."),
     EqGain => ("Gain", "Wzmocnienie"),
     EqReset => ("Reset to flat", "Wyzeruj"),
     EqSaved => ("Equalizer saved for this profile.", "Zapisano korektor dla tego profilu."),
