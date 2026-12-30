@@ -7,6 +7,7 @@ use crate::state::AppState;
 mod api_keys;
 mod auth;
 mod cover_art;
+mod discover_artist;
 mod enrichment;
 mod events;
 mod health;
@@ -28,6 +29,7 @@ mod settings;
 mod soulseek;
 #[cfg(target_os = "linux")]
 mod soulseek_account;
+mod soulseek_albums;
 mod soulseek_downloads;
 mod soulseek_network;
 mod stats;
@@ -53,6 +55,8 @@ pub fn router(state: AppState) -> Router {
         .merge(maintenance::routes())
         .merge(soulseek::routes())
         .merge(soulseek_downloads::routes())
+        .merge(soulseek_albums::routes())
+        .merge(discover_artist::routes())
         .merge(soulseek_network::routes())
         .merge(soulseek_account_routes())
         .merge(events::routes())

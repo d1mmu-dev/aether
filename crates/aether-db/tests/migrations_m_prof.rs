@@ -53,6 +53,10 @@ const LATER_COLUMNS: [(&str, &str); 12] = [
     ("users", "profile_pin_hash"),
 ];
 
+/// Columns later migrations add and fill with the migration time: `playlist_items.added_at`
+/// (0086, D-400). `snapshot` drops them; their value says nothing about the rows kept.
+const LATER_FILLED: [(&str, &str); 1] = [("playlist_items", "added_at")];
+
 /// After the complete migration set every `LATER_COLUMNS` column exists and stays null on
 /// every row the seed left in its table, so `snapshot` dropping them hides no value.
 async fn assert_later_columns_null(pool: &PgPool) {
@@ -139,6 +143,11 @@ async fn snapshot(pool: &PgPool, owner: &str) -> Vec<(String, Value)> {
                                         v.is_null() || v == 0 || v == false,
                                         "{table}.{column} = {v}"
                                     );
+                                }
+                            }
+                            for (t, column) in LATER_FILLED {
+                                if t == *table {
+                                    map.remove(column);
                                 }
                             }
                         }

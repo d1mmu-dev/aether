@@ -70,6 +70,15 @@ pub enum Route {
     Identification {
         album: Option<String>,
     },
+    /// `/organizer`: the administrator's library organizer, folder pattern, preview, apply and undo
+    /// (D-414; admin on the main profile, the page itself checks).
+    Organizer,
+    /// `/duplicates`: the administrator's duplicate songs and albums with the copy to keep (D-416; admin
+    /// on the main profile, the page itself checks).
+    Duplicates,
+    /// `/library-health`: the administrator's library health, missing covers, lyrics, MusicBrainz matches and
+    /// files with their fixes (D-417; admin on the main profile, the page itself checks).
+    LibraryHealth,
     /// `/mix?id=<mix id>`: one Home mix (upstream `app/mix/[id]/page.tsx`). Mix ids are generated per day and
     /// profile (`deep-cuts-2026-11-22`, `genre-<uuid>-<day>`, `your-mood-mix-<ms>`), not UUIDs.
     Mix {
@@ -82,6 +91,16 @@ pub enum Route {
     /// `/artist?id=<uuid>`: one library artist (upstream `app/artist/[id]/page.tsx`).
     Artist {
         id: String,
+    },
+    /// `/artist?mbid=<uuid>`: an artist found by the search, library or not (D-403; upstream
+    /// opens the same page by MBID).
+    DiscoverArtist {
+        mbid: String,
+    },
+    /// `/album?mbid=<release group uuid>`: a MusicBrainz album with its tracklist, to grab songs
+    /// from (D-406).
+    DiscoverAlbum {
+        mbid: String,
     },
     /// `/changelog`: every release, newest first (upstream `app/changelog/page.tsx`). Its fragment
     /// (`/changelog#<version>`) is a deep link the page reads itself.
@@ -149,16 +168,21 @@ impl Route {
             "/stats" => Route::Stats,
             "/changelog" => Route::Changelog,
             "/soulseek" => Route::Soulseek,
+            "/organizer" => Route::Organizer,
+            "/duplicates" => Route::Duplicates,
+            "/library-health" => Route::LibraryHealth,
             "/identification" => {
                 param("album").map_or(Route::NotFound, |album| Route::Identification { album })
             }
             "/vibe" => param("track").map_or(Route::NotFound, |track| Route::Vibe { track }),
-            "/album" => match param("id") {
-                Ok(Some(id)) => Route::Album { id },
+            "/album" => match (param("id"), param("mbid")) {
+                (Ok(Some(id)), _) => Route::Album { id },
+                (Ok(None), Ok(Some(mbid))) => Route::DiscoverAlbum { mbid },
                 _ => Route::NotFound,
             },
-            "/artist" => match param("id") {
-                Ok(Some(id)) => Route::Artist { id },
+            "/artist" => match (param("id"), param("mbid")) {
+                (Ok(Some(id)), _) => Route::Artist { id },
+                (Ok(None), Ok(Some(mbid))) => Route::DiscoverArtist { mbid },
                 _ => Route::NotFound,
             },
             "/podcasts/show" => match (param("id"), raw(query, "itunesId")) {
@@ -236,11 +260,16 @@ impl fmt::Display for Route {
             Route::Radio => f.write_str("/radio"),
             Route::Stats => f.write_str("/stats"),
             Route::Soulseek => f.write_str("/soulseek"),
+            Route::Organizer => f.write_str("/organizer"),
+            Route::Duplicates => f.write_str("/duplicates"),
+            Route::LibraryHealth => f.write_str("/library-health"),
             Route::Identification { album: None } => f.write_str("/identification"),
             Route::Identification { album: Some(id) } => write!(f, "/identification?album={id}"),
             Route::Mix { id } => write!(f, "/mix?id={id}"),
             Route::Album { id } => write!(f, "/album?id={id}"),
             Route::Artist { id } => write!(f, "/artist?id={id}"),
+            Route::DiscoverArtist { mbid } => write!(f, "/artist?mbid={mbid}"),
+            Route::DiscoverAlbum { mbid } => write!(f, "/album?mbid={mbid}"),
             Route::Changelog => f.write_str("/changelog"),
             Route::NotFound => f.write_str("/404"),
         }
@@ -296,6 +325,45 @@ mod tests {
     const ID: &str = "01a1aad3-f0c4-710b-b701-36f9f6b6972e";
 
     #[test]
+    fn organizer_is_an_authenticated_page() {
+        for url in ["/organizer", "/organizer/", "/organizer?x=1"] {
+            let route = Route::new(url);
+            assert_eq!(route, Route::Organizer, "{url}");
+            assert_eq!(route.to_string(), "/organizer");
+            assert_eq!(route.page(), Route::Organizer);
+            assert!(route.requires_auth());
+        }
+        assert_eq!(Route::new("/organizers"), Route::NotFound);
+    }
+
+    #[test]
+    fn duplicates_is_an_authenticated_page() {
+        for url in ["/duplicates", "/duplicates/", "/duplicates?kind=albums"] {
+            let route = Route::new(url);
+            assert_eq!(route, Route::Duplicates, "{url}");
+            assert_eq!(route.to_string(), "/duplicates");
+            assert!(route.requires_auth());
+        }
+        assert_eq!(Route::new("/duplicate"), Route::NotFound);
+    }
+
+    #[test]
+    fn library_health_is_an_authenticated_page() {
+        for url in [
+            "/library-health",
+            "/library-health/",
+            "/library-health?issue=noCover",
+        ] {
+            let route = Route::new(url);
+            assert_eq!(route, Route::LibraryHealth, "{url}");
+            assert_eq!(route.to_string(), "/library-health");
+            assert!(route.requires_auth());
+        }
+        assert_eq!(Route::new("/library_health"), Route::NotFound);
+        assert_eq!(Route::new("/health"), Route::NotFound);
+    }
+
+    #[test]
     fn profiles_picker_is_guarded_and_round_trips() {
         assert_eq!(Route::new("/profiles/"), Route::Profiles);
         assert_eq!(Route::Profiles.to_string(), "/profiles");
@@ -318,6 +386,9 @@ mod tests {
             ("/podcasts", Route::Podcasts),
             ("/radio", Route::Radio),
             ("/soulseek", Route::Soulseek),
+            ("/organizer", Route::Organizer),
+            ("/duplicates", Route::Duplicates),
+            ("/library-health", Route::LibraryHealth),
         ]
     }
 
@@ -495,6 +566,14 @@ mod tests {
         assert_eq!(album.to_string(), format!("/album?id={ID}"));
         assert_eq!(Route::new(&format!("/album?id={ID}")), album);
         assert_eq!(Route::new(&format!("/album/?id={ID}#x")), album);
+        let found = Route::DiscoverArtist { mbid: ID.into() };
+        assert_eq!(found.to_string(), format!("/artist?mbid={ID}"));
+        assert_eq!(Route::new(&found.to_string()), found);
+        assert_eq!(Route::new("/artist?mbid=../x"), Route::NotFound);
+        let found = Route::DiscoverAlbum { mbid: ID.into() };
+        assert_eq!(found.to_string(), format!("/album?mbid={ID}"));
+        assert_eq!(Route::new(&found.to_string()), found);
+        assert_eq!(Route::new(&format!("/album?mbid={ID}&id={ID}")), album);
         let artist = Route::Artist { id: ID.into() };
         assert_eq!(artist.to_string(), format!("/artist?id={ID}"));
         assert_eq!(Route::new(&format!("/artist?x=1&id={ID}")), artist);

@@ -76,9 +76,10 @@ fn shown<'a>(override_: Option<&'a str>, original: &'a str) -> &'a str {
 }
 
 /// Where a disc header goes in an album's track list: `(row index, disc number, subtitle)`. Empty unless the
-/// tracks span more than one disc (upstream `TrackList`: a missing disc number counts as disc 1).
+/// tracks span more than one disc (upstream `TrackList`: `discNumber || 1`, so a missing disc
+/// number and the scanner's 0 for "no disc tag" both count as disc 1).
 pub fn disc_headers(tracks: &[Track]) -> Vec<(usize, i32, Option<String>)> {
-    let disc = |t: &Track| t.disc_number.unwrap_or(1);
+    let disc = |t: &Track| t.disc_number.filter(|&d| d > 0).unwrap_or(1);
     let mut headers: Vec<(usize, i32, Option<String>)> = Vec::new();
     for (i, t) in tracks.iter().enumerate() {
         if headers.last().is_none_or(|(_, d, _)| *d != disc(t)) {
@@ -98,6 +99,29 @@ pub fn disc_headers(tracks: &[Track]) -> Vec<(usize, i32, Option<String>)> {
         headers.clear();
     }
     headers
+}
+
+/// Where each missing track (D-402) goes among the present ones: before the first present track
+/// that sorts after it by (disc, number), disc 0 counting as 1, as the server orders them.
+pub fn missing_positions(
+    tracks: &[Track],
+    missing: &[crate::api::library::MissingTrack],
+) -> Vec<usize> {
+    let key = |t: &Track| {
+        (
+            t.disc_number.filter(|&d| d > 0).unwrap_or(1),
+            t.track_number.or(t.track_no).unwrap_or(0),
+        )
+    };
+    missing
+        .iter()
+        .map(|m| {
+            tracks
+                .iter()
+                .filter(|t| key(t) < (m.disc, m.number))
+                .count()
+        })
+        .collect()
 }
 
 /// The discography's order (upstream `useArtistData` `sortBy`).
@@ -236,11 +260,32 @@ mod tests {
             disc_headers(&mixed),
             vec![(0, 1, None), (3, 2, Some("Live".into()))]
         );
+        // The scanner's 0 (no disc tag) next to a tagged disc 1 is one disc, not "Disc 0".
+        let mut zero = tracks[..3].to_vec();
+        zero[0].disc_number = Some(0);
+        assert!(disc_headers(&zero).is_empty());
         // Only missing numbers: one disc, no header.
         for t in &mut mixed {
             t.disc_number = None;
         }
         assert!(disc_headers(&mixed).is_empty());
+    }
+
+    #[test]
+    fn missing_tracks_slot_in_by_disc_and_number() {
+        use crate::api::library::MissingTrack;
+        // Discs 1 and 2, three tracks each.
+        let tracks = album_fixture().tracks;
+        let m = |disc, number| MissingTrack {
+            disc,
+            number,
+            title: String::new(),
+            duration_secs: None,
+        };
+        assert_eq!(
+            missing_positions(&tracks, &[m(1, 0), m(1, 99), m(2, 2), m(3, 1)]),
+            [0, 3, 4, 6]
+        );
     }
 
     fn with_albums(years: &[Option<i32>]) -> ArtistDetail {

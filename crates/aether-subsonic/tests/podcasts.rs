@@ -171,6 +171,8 @@ async fn get_podcasts_lists_followed_channels_with_200_newest(pool: PgPool) {
     assert_eq!(channel["description"], "A show");
     assert_eq!(channel["coverArt"], show.to_string());
     assert_eq!(channel["originalImageUrl"], "https://img.example/show.png");
+    // D-413: Amperfy drops a channel without its status.
+    assert_eq!(channel["status"], "completed");
     let episodes = channel["episode"].as_array().unwrap();
     assert_eq!(episodes.len(), 3);
     // Newest first.

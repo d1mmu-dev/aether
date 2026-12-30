@@ -1,6 +1,9 @@
 use aether_db::settings::{self, SettingsPatch, SystemSettings};
 use aether_db::settings_kv::{self, Key, KeyChange, KvSettings};
 use aether_ident::fanart::{self, TestResult};
+use aether_library::organize::template::{
+    DEFAULT_COMPILATION_TEMPLATE, DEFAULT_TEMPLATE, Template,
+};
 use aether_net::slskd::{SlskdApiKey, SlskdCheck, SlskdUrl};
 use axum::body::Bytes;
 use axum::extract::State;
@@ -85,6 +88,12 @@ async fn show(State(state): State<AppState>, _admin: AdminUser) -> Result<Json<V
         "machineLearningServers": state.ident_ctx().embedding_runtime.remote_ml.statuses(),
         "machineLearningApiKey": "",
         "hasMachineLearningApiKey": kv.machine_learning_api_key.is_some(),
+        // M15 (D-414): the organizer's folder patterns, the default when none is saved.
+        "organizerPathTemplate": kv.organizer_path_template.as_deref().unwrap_or(DEFAULT_TEMPLATE),
+        "organizerCompilationTemplate": kv
+            .organizer_compilation_template
+            .as_deref()
+            .unwrap_or(DEFAULT_COMPILATION_TEMPLATE),
     })))
 }
 
@@ -131,6 +140,27 @@ fn slskd_key_change(value: &Value) -> Result<KeyChange, ApiError> {
             .map(|k| KeyChange::Set(k.expose().to_string()))
             .ok_or_else(|| invalid(format!("{name} is invalid"))),
         _ => Err(invalid(format!("{name} must be a string or null"))),
+    }
+}
+
+/// A folder pattern change (D-414): `null`, blank or the default itself deletes the row (back to
+/// the default); anything else must parse.
+fn template_change(key: Key, value: &Value) -> Result<Change, ApiError> {
+    let default = match key {
+        Key::OrganizerCompilationTemplate => DEFAULT_COMPILATION_TEMPLATE,
+        _ => DEFAULT_TEMPLATE,
+    };
+    match value {
+        Value::Null => Ok(Change::Plain(key, Value::Null)),
+        Value::String(s) if s.trim().is_empty() || s.trim() == default => {
+            Ok(Change::Plain(key, Value::Null))
+        }
+        Value::String(s) => {
+            let template =
+                Template::parse(s).map_err(|e| invalid(format!("{}: {e}", key.name())))?;
+            Ok(Change::Plain(key, Value::String(template.to_string())))
+        }
+        _ => Err(invalid(format!("{} must be a string or null", key.name()))),
     }
 }
 
@@ -227,6 +257,9 @@ fn changes(
                     ));
                 }
             },
+            Key::OrganizerPathTemplate | Key::OrganizerCompilationTemplate => {
+                out.push(template_change(key, value)?);
+            }
             Key::PodcastChartCountry => {
                 let bad = || invalid(format!("{} must be a two-letter country code", key.name()));
                 let country = value
@@ -295,7 +328,9 @@ async fn update(
                 settings_kv::save_slskd(&state.pool, &state.cipher, url, key).await?;
             }
             Change::Plain(key, value) => {
-                settings_kv::set_plain(&state.pool, key, Some(&value)).await?;
+                // `null` (a folder pattern back to its default) deletes the row.
+                let stored = (!value.is_null()).then_some(&value);
+                settings_kv::set_plain(&state.pool, key, stored).await?;
                 if key == Key::AutoEnrichMetadata {
                     switch = value.as_bool();
                 }

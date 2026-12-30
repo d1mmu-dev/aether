@@ -18,7 +18,9 @@ pub(super) mod artists;
 mod attention;
 mod autotag;
 mod delete;
+mod duplicates;
 mod genres;
+mod health;
 mod lyrics;
 mod organizer;
 mod radio;
@@ -41,6 +43,8 @@ pub fn routes() -> Router<AppState> {
         .merge(radio::routes())
         .merge(removals::routes())
         .merge(delete::routes())
+        .merge(duplicates::routes())
+        .merge(health::routes())
         .merge(stream::routes())
 }
 

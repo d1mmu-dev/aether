@@ -1,12 +1,15 @@
 //! Stars and ratings (spec §4.7 #47-#51), on Task 9's `stars` and `ratings` layers. Songs, albums
-//! and artists can all be starred and rated (D-076, D-077).
+//! and artists can all be starred and rated (D-076, D-077); a starred song is a song in the
+//! favourites playlist the web heart fills (D-400).
 
 use aether_api::AppState;
+use aether_core::events::Event;
 use aether_core::profile::ProfileId;
 use aether_db::stars::{self, StarKind};
 use aether_db::{PgPool, ratings, subsonic};
 use axum::Router;
 use axum::extract::State;
+use serde_json::json;
 use uuid::Uuid;
 
 use super::add;
@@ -69,6 +72,7 @@ async fn star(
     params: Params,
 ) -> Result<Answer, SubsonicError> {
     let mut valid = 0usize;
+    let mut songs = false;
     for (kind, id) in targets(&app.pool, &params).await? {
         // `set` answers false for a target that does not exist, so an `albumId` that names a
         // song is skipped just as an unknown id is.
@@ -76,7 +80,11 @@ async fn star(
             && stars::set(&app.pool, user.user.profile, kind, id).await?
         {
             valid += 1;
+            songs |= kind == StarKind::Track;
         }
+    }
+    if songs {
+        favourites_changed(&app, user.user.profile).await?;
     }
     if valid == 0 && sent(&params) {
         return Err(unknown());
@@ -89,12 +97,29 @@ async fn unstar(
     State(app): State<AppState>,
     params: Params,
 ) -> Result<Answer, SubsonicError> {
+    let mut songs = false;
     for (kind, id) in targets(&app.pool, &params).await? {
         if let Some(kind) = kind {
             stars::clear(&app.pool, user.user.profile, kind, id).await?;
+            songs |= kind == StarKind::Track;
         }
     }
+    if songs {
+        favourites_changed(&app, user.user.profile).await?;
+    }
     Ok(Answer::ok())
+}
+
+/// Announces the favourites playlist as changed, as a heart click and every playlist edit do
+/// (D-245, D-400).
+async fn favourites_changed(app: &AppState, who: ProfileId) -> Result<(), SubsonicError> {
+    if let Some(list) = stars::favourites_of(&app.pool, who).await? {
+        app.events.publish(Event::for_profile(
+            who,
+            json!({"type": "playlist:updated", "playlistId": list, "deleted": false}),
+        ));
+    }
+    Ok(())
 }
 
 struct Starred {

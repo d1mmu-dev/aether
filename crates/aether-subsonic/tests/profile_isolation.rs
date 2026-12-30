@@ -546,9 +546,11 @@ async fn isolation_api_keys(pool: PgPool) {
                 let res = rest(&w.server, "star", &params).await;
                 assert_eq!(res["status"], "ok", "{res}");
                 let owners: Vec<Uuid> = sqlx::query_scalar(
-                    "SELECT s.profile_id FROM stars s JOIN profiles p ON p.id = s.profile_id
+                    "SELECT f.profile_id FROM playlist_items pi
+                         JOIN playlists f ON f.id = pi.playlist_id AND f.is_favorites
+                         JOIN profiles p ON p.id = f.profile_id
                          JOIN users u ON u.id = p.user_id
-                         WHERE s.track_id = $1::uuid AND u.username IN ('ana', 'ben')",
+                         WHERE pi.track_id = $1::uuid AND u.username IN ('ana', 'ben')",
                 )
                 .bind(&track)
                 .fetch_all(&w.pool)

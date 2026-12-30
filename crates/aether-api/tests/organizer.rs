@@ -261,8 +261,8 @@ async fn copy_preview_apply_and_switch_root_over_http(pool: PgPool) {
     assert_eq!(
         to,
         vec![
-            "Alpha/2001 - First/01 - One.mp3".to_string(),
-            "Alpha/2001 - First/02 - Two.mp3".to_string()
+            "Alpha/First (2001)/01 One.mp3".to_string(),
+            "Alpha/First (2001)/02 Two.mp3".to_string()
         ]
     );
     assert!(!s.target.join("Alpha").exists(), "preview wrote files");
@@ -301,7 +301,7 @@ async fn copy_preview_apply_and_switch_root_over_http(pool: PgPool) {
     let body = get_run(&s, &run).await;
     assert_eq!(body["state"], "done", "{body}");
     assert_eq!(
-        std::fs::read(s.target.join("Alpha/2001 - First/01 - One.mp3")).unwrap(),
+        std::fs::read(s.target.join("Alpha/First (2001)/01 One.mp3")).unwrap(),
         b"audio One"
     );
     assert!(s.root.join("Alpha/First/1-1 One.mp3").exists());
@@ -410,7 +410,7 @@ async fn move_apply_and_undo_over_http(pool: PgPool) {
     .assert_status(StatusCode::ACCEPTED);
     run_jobs(&s.ctx).await;
     assert_eq!(get_run(&s, &run).await["state"], "done");
-    assert!(s.root.join("Alpha/2001 - First/02 - Two.mp3").exists());
+    assert!(s.root.join("Alpha/First (2001)/02 Two.mp3").exists());
     assert!(!s.root.join("Alpha/First").exists());
     // Move runs have no copy to switch to.
     post(
@@ -773,4 +773,141 @@ async fn albums_route_paging_edges(pool: PgPool) {
     let v: Value = get("?limit=1000").await.json();
     assert_eq!(v["albums"].as_array().unwrap().len(), 100);
     assert_eq!(v["total"], 106);
+}
+
+/// D-414: the folder patterns are system settings (validated, blank or `null` = the default) and
+/// the template preview shows where real albums would go, saving nothing.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn folder_pattern_settings_and_examples(pool: PgPool) {
+    let s = setup(pool.clone(), false).await;
+    let settings = || async {
+        let res = s
+            .server
+            .get("/api/system-settings")
+            .authorization_bearer(&s.admin)
+            .await;
+        res.assert_status_ok();
+        res.json::<Value>()
+    };
+    let stored = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT key FROM settings_kv WHERE key LIKE 'organizer%' ORDER BY key",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let body = settings().await;
+    assert_eq!(
+        body["organizerPathTemplate"],
+        "$albumartist/$album ($year)/$track $title"
+    );
+    assert_eq!(
+        body["organizerCompilationTemplate"],
+        "Various Artists/$album ($year)/$track $artist - $title"
+    );
+
+    // An unknown variable is refused and nothing is stored.
+    let res = post(
+        &s,
+        "/api/system-settings",
+        json!({"organizerPathTemplate": "$albumartist/$genre/$title"}),
+    )
+    .await;
+    res.assert_status(StatusCode::BAD_REQUEST);
+    let err: Value = res.json();
+    assert_eq!(
+        err["details"],
+        "organizerPathTemplate: Unknown variable $genre"
+    );
+    assert!(stored().await.is_empty());
+
+    // Saved trimmed; blank is the default (no row).
+    post(
+        &s,
+        "/api/system-settings",
+        json!({
+            "organizerPathTemplate": " $albumartist/$year/$title ",
+            "organizerCompilationTemplate": "  ",
+        }),
+    )
+    .await
+    .assert_status_ok();
+    let body = settings().await;
+    assert_eq!(body["organizerPathTemplate"], "$albumartist/$year/$title");
+    assert_eq!(
+        body["organizerCompilationTemplate"],
+        "Various Artists/$album ($year)/$track $artist - $title"
+    );
+    assert_eq!(stored().await, ["organizerPathTemplate"]);
+
+    // A preview run plans with the saved pattern.
+    let res = post(
+        &s,
+        "/api/library/organizer/preview",
+        json!({"mode": "move"}),
+    )
+    .await;
+    res.assert_status(StatusCode::ACCEPTED);
+    let run = res.json::<Value>()["runId"].as_str().unwrap().to_string();
+    run_jobs(&s.ctx).await;
+    let detail = get_run(&s, &run).await;
+    let mut to: Vec<&str> = detail["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["to"].as_str().unwrap())
+        .collect();
+    to.sort();
+    assert_eq!(to, ["Alpha/2001/One.mp3", "Alpha/2001/Two.mp3"]);
+
+    // The examples use the typed patterns, not the saved ones.
+    let res = post(
+        &s,
+        "/api/library/organizer/template-preview",
+        json!({"template": "$album ($year)/$track", "compilationTemplate": null}),
+    )
+    .await;
+    res.assert_status_ok();
+    res.assert_json(&json!({"examples": [{
+        "compilation": false,
+        "from": "Alpha/First/1-1 One.mp3",
+        "to": "First (2001)/01.mp3",
+    }]}));
+    for (body, error) in [
+        (json!({"template": "$x"}), "template: Unknown variable $x"),
+        (
+            json!({"compilationTemplate": "a//$title"}),
+            "compilationTemplate: The pattern has an empty folder name (a slash at the start or end, or two in a row)",
+        ),
+        (
+            json!({"template": "$album/cover"}),
+            "template: The file name needs at least one variable, such as $title",
+        ),
+    ] {
+        let res = post(&s, "/api/library/organizer/template-preview", body).await;
+        res.assert_status(StatusCode::BAD_REQUEST);
+        res.assert_json(&json!({ "error": error }));
+    }
+    let res = s
+        .server
+        .post("/api/library/organizer/template-preview")
+        .authorization_bearer(&s.user)
+        .json(&json!({}))
+        .await;
+    res.assert_status(StatusCode::FORBIDDEN);
+
+    // `null` goes back to the default.
+    post(
+        &s,
+        "/api/system-settings",
+        json!({"organizerPathTemplate": null}),
+    )
+    .await
+    .assert_status_ok();
+    assert!(stored().await.is_empty());
+    assert_eq!(
+        settings().await["organizerPathTemplate"],
+        "$albumartist/$album ($year)/$track $title"
+    );
 }

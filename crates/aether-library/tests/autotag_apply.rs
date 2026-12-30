@@ -2010,9 +2010,9 @@ async fn copy_refused_when_album_not_fully_copied(pool: PgPool) {
     assert_eq!(album_title(&pool, album).await, "Old Album");
 }
 
-/// "New Artist/2001 - New Album/0n - Song n.<ext>", where the organizer files track `n`.
+/// "New Artist/New Album (2001)/0n Song n.<ext>", where the organizer files track `n`.
 fn organized(n: usize, ext: &str) -> String {
-    format!("New Artist/2001 - New Album/0{n} - Song {n}.{ext}")
+    format!("New Artist/New Album (2001)/0{n} Song {n}.{ext}")
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
@@ -2593,7 +2593,7 @@ async fn scoped_reorganize_leaves_a_shared_folders_sidecar(pool: PgPool) {
     }
     // The cover stays with the album that is not re-filed.
     assert_eq!(std::fs::read(root.join("mix/cover.jpg")).unwrap(), b"jpeg");
-    assert!(!root.join("New Artist/2001 - New Album/cover.jpg").exists());
+    assert!(!root.join("New Artist/New Album (2001)/cover.jpg").exists());
     assert_eq!(track_path(&pool, other).await, "mix/b1.flac");
     assert!(root.join("mix/b1.flac").is_file());
 }

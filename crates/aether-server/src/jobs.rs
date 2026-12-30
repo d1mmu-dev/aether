@@ -402,6 +402,7 @@ mod tests {
                 pool: unreachable_pool(),
                 cipher: std::sync::Arc::new(aether_core::cipher::Cipher::random()),
                 net: std::sync::Arc::new(aether_net::Net::disabled()),
+                create_settle: aether_library::slskd::transfer::CREATE_SETTLE,
             },
             aether_library::slskd::consumer::Config::new(&completed, &music).unwrap(),
         );

@@ -32,10 +32,14 @@ pub enum Key {
     MachineLearningUrls,
     /// M12: the optional API key sent to those servers (secret, D-395).
     MachineLearningApiKey,
+    /// M15: the organizer's folder pattern (D-414); absent = the default.
+    OrganizerPathTemplate,
+    /// M15: the organizer's folder pattern for compilations (D-414); absent = the default.
+    OrganizerCompilationTemplate,
 }
 
 impl Key {
-    pub const ALL: [Key; 13] = [
+    pub const ALL: [Key; 15] = [
         Key::AcoustidApiKey,
         Key::FanartApiKey,
         Key::FanartEnabled,
@@ -49,6 +53,8 @@ impl Key {
         Key::AnalysisWorkers,
         Key::MachineLearningUrls,
         Key::MachineLearningApiKey,
+        Key::OrganizerPathTemplate,
+        Key::OrganizerCompilationTemplate,
     ];
 
     /// The camelCase key of spec §15.1, used as the row key and the JSON field.
@@ -67,6 +73,8 @@ impl Key {
             Key::AnalysisWorkers => "audioAnalyzerWorkers",
             Key::MachineLearningUrls => "machineLearningUrls",
             Key::MachineLearningApiKey => "machineLearningApiKey",
+            Key::OrganizerPathTemplate => "organizerPathTemplate",
+            Key::OrganizerCompilationTemplate => "organizerCompilationTemplate",
         }
     }
 
@@ -123,6 +131,9 @@ pub struct KvSettings {
     pub machine_learning_urls: Vec<String>,
     /// Sent to those servers when set (secret).
     pub machine_learning_api_key: Option<String>,
+    /// The organizer's saved folder patterns (D-414); `None` = the default.
+    pub organizer_path_template: Option<String>,
+    pub organizer_compilation_template: Option<String>,
 }
 
 /// The largest analysis worker count (one claim batch; `aether_core::config::MAX_ANALYSIS_WORKERS`).
@@ -144,6 +155,8 @@ impl Default for KvSettings {
             analysis_workers: None,
             machine_learning_urls: Vec::new(),
             machine_learning_api_key: None,
+            organizer_path_template: None,
+            organizer_compilation_template: None,
         }
     }
 }
@@ -174,6 +187,11 @@ impl std::fmt::Debug for KvSettings {
                 &self.machine_learning_api_key.as_ref().map(|_| ".."),
             )
             .field("slskd_api_key", &self.slskd_api_key.as_ref().map(|_| ".."))
+            .field("organizer_path_template", &self.organizer_path_template)
+            .field(
+                "organizer_compilation_template",
+                &self.organizer_compilation_template,
+            )
             .finish()
     }
 }
@@ -278,10 +296,38 @@ pub async fn load(pool: &PgPool, cipher: &Cipher) -> sqlx::Result<KvSettings> {
             Key::MachineLearningUrls => {
                 out.machine_learning_urls = serde_json::from_value(value).unwrap_or_default();
             }
+            Key::OrganizerPathTemplate => {
+                out.organizer_path_template = value.as_str().map(str::to_string);
+            }
+            Key::OrganizerCompilationTemplate => {
+                out.organizer_compilation_template = value.as_str().map(str::to_string);
+            }
             _ => {}
         }
     }
     Ok(out)
+}
+
+/// The organizer's saved folder patterns (album, compilation), straight from the table: the
+/// organizer plans with what was saved last, not a cached copy. `None` = the default.
+pub async fn organizer_templates(pool: &PgPool) -> sqlx::Result<(Option<String>, Option<String>)> {
+    let rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT key, value #>> '{}' FROM settings_kv WHERE key = ANY($1)")
+            .bind(vec![
+                Key::OrganizerPathTemplate.name(),
+                Key::OrganizerCompilationTemplate.name(),
+            ])
+            .fetch_all(pool)
+            .await?;
+    let get = |key: Key| {
+        rows.iter()
+            .find(|(k, _)| k == key.name())
+            .and_then(|(_, v)| v.clone())
+    };
+    Ok((
+        get(Key::OrganizerPathTemplate),
+        get(Key::OrganizerCompilationTemplate),
+    ))
 }
 
 /// Stores a plain setting; `None` deletes the row (back to the default).

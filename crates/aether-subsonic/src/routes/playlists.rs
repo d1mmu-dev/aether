@@ -4,7 +4,7 @@
 use aether_core::events::Event;
 use aether_core::profile::ProfileId;
 use aether_db::playlists::{self, Playlist, PlaylistSummary, SubsonicWrite};
-use aether_db::subsonic;
+use aether_db::{PgPool, subsonic, user_settings};
 use axum::Router;
 use axum::extract::State;
 use serde_json::json;
@@ -52,6 +52,15 @@ async fn owned(
     Ok(playlist)
 }
 
+/// The favourites playlist's name in the profile's interface language (D-400).
+async fn favourites_name(pool: &PgPool, profile: ProfileId) -> Result<&'static str, SubsonicError> {
+    let settings = user_settings::get(pool, profile).await?;
+    Ok(match settings.ui_locale.as_deref() {
+        Some("pl") => "Ulubione",
+        _ => "Favourites",
+    })
+}
+
 /// The playlist with its `entry` songs, as `getPlaylist` and `createPlaylist` answer.
 async fn full(ctx: &SubsonicCtx, user: &SubsonicUser, id: Uuid) -> Result<Answer, SubsonicError> {
     let pool = &ctx.app.pool;
@@ -67,7 +76,8 @@ async fn full(ctx: &SubsonicCtx, user: &SubsonicUser, id: Uuid) -> Result<Answer
         .map(|s| map::song(s).renamed("entry"))
         .collect();
     // An empty playlist has no `entry`, as upstream.
-    let node = map::playlist(&summary, duration, &user.user);
+    let name = favourites_name(pool, user.user.profile).await?;
+    let node = map::playlist(&summary, duration, &user.user, name);
     Ok(Answer::node(if entries.is_empty() {
         node
     } else {
@@ -88,6 +98,7 @@ async fn get_playlists(
         .collect();
     let ids: Vec<Uuid> = all.iter().map(|p| p.playlist.id).collect();
     let durations = playlists::durations(pool, &ids).await?;
+    let name = favourites_name(pool, user.user.profile).await?;
     let nodes = all
         .iter()
         .map(|p| {
@@ -95,6 +106,7 @@ async fn get_playlists(
                 p,
                 durations.get(&p.playlist.id).copied().unwrap_or(0),
                 &user.user,
+                name,
             )
         })
         .collect();
@@ -177,8 +189,12 @@ async fn update_playlist(
 ) -> Result<Answer, SubsonicError> {
     let pool = &ctx.app.pool;
     let playlist = owned(&ctx, &user, params.required("playlistId")?).await?;
-    let name = params.get("name");
-    let public = params.bool("public")?;
+    // The favourites keep their name and stay private, as on the web (D-400).
+    let (name, public) = if playlist.is_favorites {
+        (None, None)
+    } else {
+        (params.get("name"), params.bool("public")?)
+    };
     // Upstream skips non-numbers and out-of-range indexes alike.
     let remove: Vec<usize> = params
         .all("songIndexToRemove")
@@ -201,6 +217,11 @@ async fn delete_playlist(
     params: Params,
 ) -> Result<Answer, SubsonicError> {
     let playlist = owned(&ctx, &user, params.required("id")?).await?;
+    if playlist.is_favorites {
+        return Err(SubsonicError::not_authorized(
+            "The favourites playlist cannot be deleted",
+        ));
+    }
     if playlists::delete(&ctx.app.pool, playlist.id).await? {
         announce(&ctx, user.user.profile, playlist.id, true);
     }

@@ -50,6 +50,16 @@ fn is_apple_artwork(url: &str) -> bool {
         })
 }
 
+/// The Cover Art Archive front of a release group, exactly as the artist page builds it
+/// (`artists::release_group_front`): a UUID path and nothing else, so the proxy still fetches no
+/// arbitrary URL.
+fn is_release_group_front(url: &str) -> bool {
+    url.strip_prefix("https://coverartarchive.org/release-group/")
+        .and_then(|rest| rest.strip_suffix("/front-250"))
+        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .is_some_and(|id| super::library::artists::release_group_front(id) == url)
+}
+
 fn parse_width(size: Option<&str>) -> Option<u32> {
     size.and_then(|s| s.parse::<u32>().ok()).filter(|n| *n > 0)
 }
@@ -63,7 +73,10 @@ async fn no_id(
     let Some(url) = params.url.filter(|u| !u.is_empty()) else {
         return Err(ApiError::BadRequest("No cover ID or URL provided".into()));
     };
-    if !is_apple_artwork(&url) && !aether_db::podcasts::is_known_image(&state.pool, &url).await? {
+    if !is_apple_artwork(&url)
+        && !is_release_group_front(&url)
+        && !aether_db::podcasts::is_known_image(&state.pool, &url).await?
+    {
         return Err(ApiError::NotFound("Cover art not found"));
     }
     let width = parse_width(params.size.as_deref());
@@ -175,6 +188,29 @@ async fn cover_art(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_exact_release_group_front_passes() {
+        use super::is_release_group_front;
+        let id = "8a5bbf4d-0b1a-4b0a-9f39-5f5a0a3c1b2e";
+        assert!(is_release_group_front(&format!(
+            "https://coverartarchive.org/release-group/{id}/front-250"
+        )));
+        for bad in [
+            format!("http://coverartarchive.org/release-group/{id}/front-250"),
+            format!("https://coverartarchive.org/release-group/{id}/front-1200"),
+            format!("https://coverartarchive.org/release/{id}/front-250"),
+            "https://coverartarchive.org/release-group/x/front-250".to_string(),
+            format!("https://coverartarchive.org/release-group/{id}/../../x/front-250"),
+            format!("https://coverartarchive.org.evil.com/release-group/{id}/front-250"),
+            format!(
+                "https://coverartarchive.org/release-group/{}/front-250",
+                id.to_uppercase()
+            ),
+        ] {
+            assert!(!is_release_group_front(&bad), "{bad}");
+        }
+    }
+
     #[test]
     fn only_plain_apple_artwork_hosts_pass() {
         use super::is_apple_artwork as apple;

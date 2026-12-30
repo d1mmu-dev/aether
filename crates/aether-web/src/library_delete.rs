@@ -142,7 +142,7 @@ fn dialog(ctx: &Ctx, item: &Rc<Item>, open: Picked) -> DomNode {
         error.set(None);
         let files = transaction(|c| delete_files.get(c));
         get_driver().spawn(bind!(ctx, item, open, busy, error, async move {
-            let outcome = run(&ctx, &item, files).await;
+            let outcome = wait_delete(&ctx, item.kind, &item.id, files).await;
             busy.set(false);
             match outcome {
                 Ok(done) => {
@@ -235,11 +235,17 @@ fn dialog(ctx: &Ctx, item: &Rc<Item>, open: Picked) -> DomNode {
     }
 }
 
-/// Sends the delete and waits for its job: `Ok(true)` done, `Ok(false)` still queued after the wait.
-async fn run(ctx: &Ctx, item: &Item, delete_files: bool) -> Result<bool, UiError> {
+/// Sends the delete of `id` and waits for its job: `Ok(true)` done, `Ok(false)` still queued after the
+/// wait. Also used by the duplicates page (D-416).
+pub async fn wait_delete(
+    ctx: &Ctx,
+    kind: Kind,
+    id: &str,
+    delete_files: bool,
+) -> Result<bool, UiError> {
     let queued = ctx
         .client
-        .delete::<Queued>(&delete_path(item.kind, &item.id, delete_files))
+        .delete::<Queued>(&delete_path(kind, id, delete_files))
         .await
         .map_err(|e| UiError::Server(e.message))?;
     let path = format!("/api/library/scan/status/{}", queued.job_id);

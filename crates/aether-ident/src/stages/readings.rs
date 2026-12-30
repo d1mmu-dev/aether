@@ -1,5 +1,6 @@
 //! Stored-vector zero-shot readings, before mood statistics. No audio decoding or detached writes.
 use super::embedding::{NativeTextEmbedder, TextEmbedder, TextEmbeddingError, vibe_embed_text};
+use super::prompt_cache;
 use crate::IdentCtx;
 use aether_db::vibe::{MATCHING_SOUND, SoundIdentity, readings};
 use aether_vibe::zero_shot::{PROMPTS, Readings};
@@ -63,18 +64,29 @@ async fn run_inner(ctx: &IdentCtx, provider: &dyn TextEmbedder) -> sqlx::Result<
     let mut entry = ctx.embedding_runtime.vibe_readings.entry.lock().await;
     if entry.as_ref().is_none_or(|(key, _)| *key != identity) {
         *entry = None;
-        let mut vectors = Vec::with_capacity(24);
-        for (_, prompts) in PROMPTS {
-            for text in prompts {
-                match vibe_embed_text(ctx, text, provider).await {
-                    Ok(v) => vectors.push(v),
-                    Err(TextEmbeddingError::Unavailable(_)) => return Ok(ReadingPass::Unavailable),
-                    Err(e) => {
-                        return Err(sqlx::Error::Protocol(format!("CLAP reading prompt: {e:?}")));
+        let texts: Vec<&str> = PROMPTS.iter().flat_map(|(_, p)| *p).collect();
+        let data_dir = &ctx.library.data_dir;
+        let vectors = match prompt_cache::load(data_dir, &identity, &texts) {
+            Some(vectors) => vectors,
+            None => {
+                let mut vectors = Vec::with_capacity(texts.len());
+                for text in &texts {
+                    match vibe_embed_text(ctx, text, provider).await {
+                        Ok(v) => vectors.push(v),
+                        Err(TextEmbeddingError::Unavailable(_)) => {
+                            return Ok(ReadingPass::Unavailable);
+                        }
+                        Err(e) => {
+                            return Err(sqlx::Error::Protocol(format!(
+                                "CLAP reading prompt: {e:?}"
+                            )));
+                        }
                     }
                 }
+                prompt_cache::store(data_dir, &identity, &texts, &vectors);
+                vectors
             }
-        }
+        };
         // Validate every cached vector before even the first track is published.
         Readings::compute(&vectors[0], &vectors).map_err(|e| sqlx::Error::Protocol(e.into()))?;
         if provider.readings_identity().as_ref() != Some(&identity) {

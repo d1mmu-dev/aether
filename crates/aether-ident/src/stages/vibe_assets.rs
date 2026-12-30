@@ -197,7 +197,8 @@ fn assets_now(ctx: &IdentCtx) -> Arc<VibeAssets> {
 
 /// Aether's own mood heads (M12, D-386): the descriptions in [`aether_vibe::text_moods::PROMPTS`]
 /// through the CLAP music text model, behind the same model check as the zero-shot readings. Blocking
-/// (the text model runs here once per process); a failure leaves moods off until the next start.
+/// (the text model runs here once per text model, D-409); a failure leaves moods off until the next
+/// start.
 fn text_heads(ctx: &IdentCtx) -> Result<MoodHeads, ArtifactFailure> {
     use super::embedding::{NativeTextEmbedder, TextEmbedder};
     use aether_vibe::text_moods;
@@ -212,14 +213,23 @@ fn text_heads(ctx: &IdentCtx) -> Result<MoodHeads, ArtifactFailure> {
             "the music text model does not match the sound model",
         )
     })?;
-    let mut vectors = Vec::with_capacity(text_moods::PROMPT_COUNT);
-    for (_, prompts) in text_moods::PROMPTS {
-        for text in prompts {
-            let v = super::embedding::embed_text_blocking(ctx, text)
-                .map_err(|e| failure(ID, FailureCategory::ConsumerLoadFailed, format!("{e:?}")))?;
-            vectors.push(v);
+    let texts: Vec<&str> = text_moods::PROMPTS.iter().flat_map(|(_, p)| *p).collect();
+    let data_dir = &ctx.library.data_dir;
+    let vectors = match super::prompt_cache::load(data_dir, &identity, &texts) {
+        Some(vectors) => vectors,
+        None => {
+            let vectors = texts
+                .iter()
+                .map(|text| {
+                    super::embedding::embed_text_blocking(ctx, text).map_err(|e| {
+                        failure(ID, FailureCategory::ConsumerLoadFailed, format!("{e:?}"))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            super::prompt_cache::store(data_dir, &identity, &texts, &vectors);
+            vectors
         }
-    }
+    };
     text_moods::heads(&vectors, &identity.text_sha256, identity.sound.model_id)
         .map_err(|e| failure(ID, FailureCategory::ConsumerLoadFailed, e.0))
 }

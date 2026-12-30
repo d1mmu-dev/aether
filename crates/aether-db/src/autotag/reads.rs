@@ -82,6 +82,7 @@ pub async fn review_state(pool: &PgPool, album: Uuid) -> sqlx::Result<Option<Rev
     sqlx::query_as!(ReviewState,"SELECT state,recommendation,error,best_candidate,chosen_candidate FROM autotag_albums WHERE album_id=$1",album).fetch_optional(pool).await
 }
 
+#[derive(sqlx::FromRow)]
 pub struct RunListRow {
     pub id: Uuid,
     pub album_id: Uuid,
@@ -101,6 +102,18 @@ pub async fn list_runs(pool: &PgPool, offset: i64, limit: i64) -> sqlx::Result<V
         "SELECT r.id,r.album_id,al.title AS album,ar.name AS artist,r.target,r.reorganize,r.state,r.created_at,r.finished_at,r.summary,r.error
         FROM autotag_runs r JOIN albums al ON al.id=r.album_id JOIN artists ar ON ar.id=al.artist_id
         ORDER BY r.created_at DESC,r.id DESC LIMIT $1 OFFSET $2",limit,offset).fetch_all(pool).await
+}
+
+/// The album's newest run (the one an undo would act on), if it ever had one.
+pub async fn latest_run(pool: &PgPool, album: Uuid) -> sqlx::Result<Option<RunListRow>> {
+    sqlx::query_as(
+        "SELECT r.id,r.album_id,al.title AS album,ar.name AS artist,r.target,r.reorganize,r.state,r.created_at,r.finished_at,r.summary,r.error
+        FROM autotag_runs r JOIN albums al ON al.id=r.album_id JOIN artists ar ON ar.id=al.artist_id
+        WHERE r.album_id=$1 ORDER BY r.created_at DESC,r.id DESC LIMIT 1",
+    )
+    .bind(album)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn run_view(pool: &PgPool, id: Uuid) -> sqlx::Result<Option<RunListRow>> {

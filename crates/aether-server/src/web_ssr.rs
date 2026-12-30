@@ -24,6 +24,93 @@ use vertigo_cli::serve::{MountConfigBuilder, ServeOpts, ServeOptsInner};
 
 use crate::web_proxy::WebProxy;
 
+/// The `aether` subcommand that compiles the SSR module in a child process (D-407).
+pub const PRECOMPILE_SUBCOMMAND: &str = "precompile-ssr";
+
+/// `aether precompile-ssr <wasm> <out>`: the process exit code (0 when written).
+pub fn precompile_main(mut args: impl Iterator<Item = std::ffi::OsString>) -> i32 {
+    let (Some(wasm), Some(out)) = (args.next(), args.next()) else {
+        eprintln!("usage: aether {PRECOMPILE_SUBCOMMAND} <wasm> <out>");
+        return 2;
+    };
+    match vertigo_cli::serve::precompile(Path::new(&wasm), Path::new(&out)) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+/// Makes the SSR server load its module from `cache_dir` (D-407), compiled there first by a
+/// child process when this wasm and binary have none. Compiling in this process would leave
+/// Cranelift's peak heap (~100-300 MB, more with more cores) held by glibc for good. A failure
+/// is logged and the server compiles in process, as before.
+pub async fn precompile(build_dir: &Path, cache_dir: &Path) {
+    match precompiled(build_dir, cache_dir).await {
+        Ok(module) => vertigo_cli::serve::use_precompiled(module),
+        Err(e) => {
+            tracing::warn!(error = %format!("{e:#}"), "SSR module not precompiled, compiling in process");
+        }
+    }
+}
+
+async fn precompiled(build_dir: &Path, cache_dir: &Path) -> anyhow::Result<std::path::PathBuf> {
+    use sha2::{Digest, Sha256};
+    let dest = build_dir
+        .to_str()
+        .ok_or_else(|| anyhow!("AETHER_WEB_BUILD_DIR is not valid UTF-8"))?;
+    let mount = MountConfigBuilder::new("/", dest.to_owned())
+        .build()
+        .map_err(|e| anyhow!("{dest} has no usable index.json: {e:?}"))?;
+    let wasm = std::path::PathBuf::from(mount.get_wasm_fs_path());
+    let exe = std::env::current_exe().context("locating this binary")?;
+    // The module is the wasm compiled by this binary's wasmtime: both name the file.
+    let mut key = Sha256::new();
+    key.update(
+        tokio::fs::read(&wasm)
+            .await
+            .with_context(|| format!("reading {}", wasm.display()))?,
+    );
+    let meta = tokio::fs::metadata(&exe).await?;
+    key.update(meta.len().to_le_bytes());
+    key.update(format!("{:?}", meta.modified().ok()));
+    let name = format!("ssr-{}.cwasm", &hex::encode(key.finalize())[..16]);
+    let module = cache_dir.join(&name);
+    if tokio::fs::try_exists(&module).await? {
+        return Ok(module);
+    }
+    tokio::fs::create_dir_all(cache_dir)
+        .await
+        .with_context(|| format!("creating {}", cache_dir.display()))?;
+    let partial = cache_dir.join(format!("{name}.partial"));
+    let started = std::time::Instant::now();
+    let status = tokio::process::Command::new(&exe)
+        .arg(PRECOMPILE_SUBCOMMAND)
+        .arg(&wasm)
+        .arg(&partial)
+        .kill_on_drop(true)
+        .status()
+        .await
+        .context("starting the SSR compile process")?;
+    if !status.success() {
+        let _ = tokio::fs::remove_file(&partial).await;
+        bail!("the SSR compile process failed: {status}");
+    }
+    tokio::fs::rename(&partial, &module).await?;
+    tracing::info!(module = %module.display(), secs = started.elapsed().as_secs(), "SSR module compiled");
+    // Older modules (another release) are of no further use.
+    let mut dir = tokio::fs::read_dir(cache_dir).await?;
+    while let Some(entry) = dir.next_entry().await? {
+        let other = entry.file_name();
+        let other = other.to_string_lossy();
+        if other.starts_with("ssr-") && *other != *name {
+            let _ = tokio::fs::remove_file(entry.path()).await;
+        }
+    }
+    Ok(module)
+}
+
 /// How long the first start may take: wasmtime compiles the wasm before the port opens.
 const READY_TIMEOUT: Duration = Duration::from_secs(180);
 

@@ -81,6 +81,7 @@ pub struct PlanTrack {
     pub title: String,
     pub is_compilation: bool,
     pub disc_total: Option<i32>,
+    pub track_total: Option<i32>,
 }
 
 /// One album's rows in a run's preview: the group a page never splits.
@@ -640,7 +641,7 @@ pub async fn plan_tracks(
     sqlx::query_as(
         "SELECT t.id, t.path, ar.name AS album_artist, t.artist_name AS track_artist,
                 al.title AS album, al.year AS album_year, t.disc, t.track_no, t.title,
-                al.is_compilation, t.disc_total
+                al.is_compilation, t.disc_total, t.track_total
          FROM tracks t
          JOIN albums al ON al.id = t.album_id
          JOIN artists ar ON ar.id = al.artist_id
@@ -648,6 +649,39 @@ pub async fn plan_tracks(
          ORDER BY t.path",
     )
     .bind(album_ids)
+    .fetch_all(pool)
+    .await
+}
+
+/// The first track of up to `limit` albums, compilations or not, as examples for a folder
+/// pattern. `disc_total` is at least the album's largest disc number, as
+/// the planner counts it.
+pub async fn sample_plan_tracks(
+    pool: &PgPool,
+    compilation: bool,
+    limit: i64,
+) -> sqlx::Result<Vec<PlanTrack>> {
+    sqlx::query_as(
+        "SELECT * FROM (
+            SELECT DISTINCT ON (al.id)
+                   t.id, t.path, ar.name AS album_artist, t.artist_name AS track_artist,
+                   al.title AS album, al.year AS album_year, t.disc, t.track_no, t.title,
+                   al.is_compilation,
+                   GREATEST(t.disc_total, (SELECT max(t2.disc) FROM tracks t2
+                                           WHERE t2.album_id = al.id
+                                             AND t2.missing_since IS NULL)) AS disc_total,
+                   t.track_total
+            FROM tracks t
+            JOIN albums al ON al.id = t.album_id
+            JOIN artists ar ON ar.id = al.artist_id
+            WHERE t.missing_since IS NULL AND al.is_compilation = $1
+            ORDER BY al.id, t.disc, t.track_no, t.path
+         ) s
+         ORDER BY album_artist, album
+         LIMIT $2",
+    )
+    .bind(compilation)
+    .bind(limit)
     .fetch_all(pool)
     .await
 }

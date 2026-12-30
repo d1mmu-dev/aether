@@ -11,7 +11,8 @@ use uuid::Uuid;
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::names::{self, VARIOUS_ARTISTS};
+use crate::names;
+use crate::organize::template::{Templates, Var};
 
 /// Longest path component, in bytes.
 const MAX_COMPONENT: usize = 120;
@@ -26,6 +27,8 @@ pub struct Fields {
     pub disc: u32,
     pub disc_total: u32,
     pub track_no: u32,
+    /// Tracks on the disc (0 = unknown).
+    pub track_total: u32,
     pub title: String,
     /// File extension without the dot.
     pub ext: String,
@@ -144,32 +147,50 @@ fn file_name(stem: &str, ext: &str) -> String {
     }
 }
 
-/// The relative target path for a track. Always relative and free of `..`.
-pub fn target(f: &Fields) -> PathBuf {
-    let artist = if f.is_compilation {
-        VARIOUS_ARTISTS
+/// A variable's text for one track: empty when unknown, otherwise scrubbed, so a value can never
+/// add a folder (`AC/DC`).
+fn value(f: &Fields, v: Var) -> String {
+    let number = |n: u32| if n > 0 { n.to_string() } else { String::new() };
+    let raw = match v {
+        Var::AlbumArtist => f.album_artist.clone(),
+        Var::Artist => f.track_artist.clone(),
+        Var::Album => f.album.clone(),
+        Var::Year => f
+            .year
+            .filter(|y| *y > 0)
+            .map(|y| y.to_string())
+            .unwrap_or_default(),
+        Var::Title => f.title.clone(),
+        Var::Track if f.disc_total > 1 || f.disc > 1 => format!("{}-{:02}", f.disc, f.track_no),
+        Var::Track => format!("{:02}", f.track_no),
+        Var::Disc => number(f.disc.max(1)),
+        Var::DiscTotal => number(f.disc_total),
+        Var::TrackTotal => number(f.track_total),
+    };
+    if raw.is_empty() { raw } else { scrub(&raw) }
+}
+
+/// The relative target path for a track under `t` (the compilation pattern for a compilation).
+/// Always relative and free of `..`; every component is sanitised, the last one is the file name.
+pub fn target(f: &Fields, t: &Templates) -> PathBuf {
+    let template = if f.is_compilation {
+        &t.compilation
     } else {
-        &f.album_artist
+        &t.album
     };
-    let album = match f.year {
-        Some(y) if y > 0 => format!("{y} - {}", scrub(&f.album)),
-        _ => f.album.clone(), // sanitised below
-    };
-    let num = if f.disc_total > 1 || f.disc > 1 {
-        format!("{}-{:02}", f.disc, f.track_no)
-    } else {
-        format!("{:02}", f.track_no)
-    };
-    let stem = if f.is_compilation {
-        format!("{num} - {} - {}", scrub(&f.track_artist), scrub(&f.title))
-    } else {
-        format!("{num} - {}", scrub(&f.title))
-    };
-    let mut p = PathBuf::new();
-    p.push(sanitize_component(artist));
-    p.push(sanitize_component(&album));
-    p.push(file_name(&stem, &f.ext));
-    p
+    let parts = template.render(|v| value(f, v));
+    let last = parts.len().saturating_sub(1);
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, part)| {
+            if i == last {
+                file_name(part, &f.ext)
+            } else {
+                sanitize_component(part)
+            }
+        })
+        .collect()
 }
 
 /// Collision key: NFC, case-insensitive, per whole path.
@@ -190,20 +211,22 @@ fn with_suffix(p: &Path, n: u32) -> PathBuf {
 /// Plans every track's target. Deterministic: tracks are ordered by (target, track id) and the
 /// second and later claimants of a target get ` (2)`, ` (3)`. A track already at its target
 /// keeps it. `existing` holds paths already occupied at the destination; the planned tracks'
-/// own current paths are treated as vacated.
+/// own current paths are treated as vacated. Uses the default patterns.
 pub fn plan(tracks: &[(Uuid, Fields, PathBuf)], existing: &HashSet<PathBuf>) -> Vec<PlannedMove> {
-    plan_with(tracks, existing, &|_, _| false)
+    plan_with(tracks, existing, &Templates::default(), &|_, _| false)
 }
 
 /// Decides whether the file at the first path (a source) is a duplicate of the file already at
 /// the second (a planned target in `existing`): same size and SHA-256.
 pub type SameFile<'a> = &'a dyn Fn(&Path, &Path) -> bool;
 
-/// [`plan`], where a target that already exists and holds a duplicate of the track's file
-/// (per `same`) is `unchanged` at that path instead of a suffixed collision.
+/// [`plan`] with the patterns `templates`, where a target that already exists and holds a
+/// duplicate of the track's file (per `same`) is `unchanged` at that path instead of a suffixed
+/// collision.
 pub fn plan_with(
     tracks: &[(Uuid, Fields, PathBuf)],
     existing: &HashSet<PathBuf>,
+    templates: &Templates,
     same: SameFile<'_>,
 ) -> Vec<PlannedMove> {
     let own: HashSet<String> = tracks.iter().map(|(_, _, from)| path_key(from)).collect();
@@ -227,7 +250,7 @@ pub fn plan_with(
         .map(|(id, f, from)| {
             let mut f = f.clone();
             f.disc_total = discs[&album_key(&f)];
-            (target(&f), *id, from)
+            (target(&f, templates), *id, from)
         })
         .collect();
     items.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
@@ -421,6 +444,11 @@ pub fn plan_sidecars_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::organize::template::Template;
+
+    fn tgt(f: &Fields) -> PathBuf {
+        target(f, &Templates::default())
+    }
 
     fn f(artist: &str, album: &str, year: Option<i32>, no: u32, title: &str) -> Fields {
         Fields {
@@ -431,6 +459,7 @@ mod tests {
             disc: 1,
             disc_total: 1,
             track_no: no,
+            track_total: 0,
             title: title.into(),
             ext: "flac".into(),
             is_compilation: false,
@@ -439,10 +468,10 @@ mod tests {
 
     #[test]
     fn basic_pattern() {
-        let p = target(&f("Radiohead", "OK Computer", Some(1997), 1, "Airbag"));
+        let p = tgt(&f("Radiohead", "OK Computer", Some(1997), 1, "Airbag"));
         assert_eq!(
             p,
-            PathBuf::from("Radiohead/1997 - OK Computer/01 - Airbag.flac")
+            PathBuf::from("Radiohead/OK Computer (1997)/01 Airbag.flac")
         );
     }
 
@@ -452,15 +481,15 @@ mod tests {
         x.disc = 2;
         x.disc_total = 2;
         assert_eq!(
-            target(&x),
-            PathBuf::from("Pink Floyd/1979 - The Wall/2-05 - Hey You.flac")
+            tgt(&x),
+            PathBuf::from("Pink Floyd/The Wall (1979)/2-05 Hey You.flac")
         );
     }
 
     #[test]
     fn no_year() {
-        let p = target(&f("Radiohead", "Demo", None, 3, "Song"));
-        assert_eq!(p, PathBuf::from("Radiohead/Demo/03 - Song.flac"));
+        let p = tgt(&f("Radiohead", "Demo", None, 3, "Song"));
+        assert_eq!(p, PathBuf::from("Radiohead/Demo/03 Song.flac"));
     }
 
     #[test]
@@ -469,17 +498,17 @@ mod tests {
         x.track_artist = "Zed".into();
         x.is_compilation = true;
         assert_eq!(
-            target(&x),
-            PathBuf::from("Various Artists/2000 - Now 5/07 - Zed - Hit.flac")
+            tgt(&x),
+            PathBuf::from("Various Artists/Now 5 (2000)/07 Zed - Hit.flac")
         );
     }
 
     #[test]
     fn two_digit_padding() {
-        let p = target(&f("A", "B", None, 12, "T"));
-        assert_eq!(p, PathBuf::from("A/B/12 - T.flac"));
-        let p = target(&f("A", "B", None, 7, "T"));
-        assert_eq!(p, PathBuf::from("A/B/07 - T.flac"));
+        let p = tgt(&f("A", "B", None, 12, "T"));
+        assert_eq!(p, PathBuf::from("A/B/12 T.flac"));
+        let p = tgt(&f("A", "B", None, 7, "T"));
+        assert_eq!(p, PathBuf::from("A/B/07 T.flac"));
     }
 
     fn assert_safe(p: &Path) {
@@ -513,7 +542,7 @@ mod tests {
         assert_eq!(sanitize_component(". .x"), "x");
         assert_eq!(file_name(".hidden", "flac"), "hidden.flac");
         assert_eq!(file_name("...", "flac"), "_.flac");
-        let t = target(&f(
+        let t = tgt(&f(
             "...And You Will Know Us by the Trail of Dead",
             ".hidden",
             None,
@@ -542,14 +571,14 @@ mod tests {
             f("A", "B", None, 1, "ends with dot."),
         ];
         for c in &cases {
-            assert_safe(&target(c));
+            assert_safe(&tgt(c));
         }
-        let p = target(&cases[0]);
-        assert_eq!(p, PathBuf::from("AC_DC/1980 - _/01 - Back in Black.flac"));
-        let nfd = target(&f("Beyonce\u{301}", "B", None, 1, "T"));
-        let nfc = target(&f("Beyonc\u{e9}", "B", None, 1, "T"));
+        let p = tgt(&cases[0]);
+        assert_eq!(p, PathBuf::from("AC_DC/_ (1980)/01 Back in Black.flac"));
+        let nfd = tgt(&f("Beyonce\u{301}", "B", None, 1, "T"));
+        let nfc = tgt(&f("Beyonc\u{e9}", "B", None, 1, "T"));
         assert_eq!(nfd, nfc);
-        let name = target(&cases[3]);
+        let name = tgt(&cases[3]);
         assert!(name.file_name().unwrap().len() <= 120);
         assert!(name.to_str().unwrap().ends_with(".flac"));
     }
@@ -576,9 +605,9 @@ mod tests {
         assert!(out.iter().all(|m| m.collision));
         let by = |n: u128| out.iter().find(|m| m.track_id == id(n)).unwrap();
         // Sorted by (to, id): "ABBA/..." sorts before "Abba/..." (uppercase B first).
-        assert_eq!(by(2).to, PathBuf::from("ABBA/gold/01 - same.flac"));
-        assert_eq!(by(1).to, PathBuf::from("Abba/Gold/01 - Same (2).flac"));
-        assert_eq!(by(3).to, PathBuf::from("Abba/Gold/01 - Same (3).flac"));
+        assert_eq!(by(2).to, PathBuf::from("ABBA/gold/01 same.flac"));
+        assert_eq!(by(1).to, PathBuf::from("Abba/Gold/01 Same (2).flac"));
+        assert_eq!(by(3).to, PathBuf::from("Abba/Gold/01 Same (3).flac"));
         let keys: HashSet<_> = out.iter().map(|m| path_key(&m.to)).collect();
         assert_eq!(keys.len(), 3);
     }
@@ -586,16 +615,16 @@ mod tests {
     #[test]
     fn existing_paths_force_a_suffix() {
         let x = f("A", "B", None, 1, "T");
-        let existing = HashSet::from([PathBuf::from("a/b/01 - t.flac")]);
+        let existing = HashSet::from([PathBuf::from("a/b/01 t.flac")]);
         let out = plan(&[(id(1), x, PathBuf::from("in/1.flac"))], &existing);
-        assert_eq!(out[0].to, PathBuf::from("A/B/01 - T (2).flac"));
+        assert_eq!(out[0].to, PathBuf::from("A/B/01 T (2).flac"));
         assert!(out[0].collision);
     }
 
     #[test]
     fn unchanged_detected() {
         let x = f("A", "B", Some(2000), 1, "T");
-        let at = target(&x);
+        let at = tgt(&x);
         // The track's own path is in `existing`: it must not collide with itself.
         let existing = HashSet::from([at.clone()]);
         let out = plan(&[(id(1), x, at.clone())], &existing);
@@ -607,7 +636,7 @@ mod tests {
     #[test]
     fn unchanged_track_keeps_its_path_over_a_newcomer() {
         let x = f("A", "B", None, 1, "T");
-        let at = target(&x);
+        let at = tgt(&x);
         let out = plan(
             &[
                 (id(1), x.clone(), PathBuf::from("in/new.flac")),
@@ -618,7 +647,7 @@ mod tests {
         let stay = out.iter().find(|m| m.track_id == id(2)).unwrap();
         assert!(stay.unchanged && stay.to == at);
         let other = out.iter().find(|m| m.track_id == id(1)).unwrap();
-        assert_eq!(other.to, PathBuf::from("A/B/01 - T (2).flac"));
+        assert_eq!(other.to, PathBuf::from("A/B/01 T (2).flac"));
     }
 
     #[test]
@@ -644,7 +673,7 @@ mod tests {
         for s in &out {
             assert_eq!(
                 s.to.parent().unwrap(),
-                Path::new("Radiohead/1997 - OK Computer")
+                Path::new("Radiohead/OK Computer (1997)")
             );
             assert!(!s.collision);
         }
@@ -669,7 +698,7 @@ mod tests {
         for s in &out {
             assert_eq!(
                 s.to.parent().unwrap(),
-                Path::new("Radiohead/1997 - OK Computer")
+                Path::new("Radiohead/OK Computer (1997)")
             );
         }
     }
@@ -677,17 +706,17 @@ mod tests {
     #[test]
     fn a_duplicate_at_the_target_is_unchanged_not_suffixed() {
         let x = f("Abba", "Gold", None, 1, "Same");
-        let at = PathBuf::from("Abba/Gold/01 - Same.flac");
+        let at = PathBuf::from("Abba/Gold/01 Same.flac");
         let cover = PathBuf::from("Abba/Gold/c.jpg");
         let existing: HashSet<PathBuf> = [at.clone(), cover.clone()].into();
         let tracks = [(id(1), x, PathBuf::from("/src/a.flac"))];
         let sidecars = [PathBuf::from("/src/c.jpg")];
-        let moves = plan_with(&tracks, &existing, &|_, _| true);
+        let moves = plan_with(&tracks, &existing, &Templates::default(), &|_, _| true);
         assert!(moves[0].unchanged && !moves[0].collision && moves[0].to == at);
         let side = plan_sidecars_with(&moves, &sidecars, &existing, &|_, _| true);
         assert!(side[0].unchanged && !side[0].collision && side[0].to == cover);
 
-        let moves = plan_with(&tracks, &existing, &|_, _| false);
+        let moves = plan_with(&tracks, &existing, &Templates::default(), &|_, _| false);
         assert!(moves[0].collision && !moves[0].unchanged);
         let side = plan_sidecars_with(&moves, &sidecars, &existing, &|_, _| false);
         assert!(side[0].collision && !side[0].unchanged);
@@ -698,7 +727,7 @@ mod tests {
         let mut x = f("A", "B", None, 5, "T");
         x.disc = 2;
         x.disc_total = 0;
-        assert_eq!(target(&x), PathBuf::from("A/B/2-05 - T.flac"));
+        assert_eq!(tgt(&x), PathBuf::from("A/B/2-05 T.flac"));
 
         // Discs 1 and 2 present, no totals: both get the prefix in `plan`.
         let mut d1 = f("A", "B", Some(2000), 1, "One");
@@ -714,8 +743,8 @@ mod tests {
             ],
             &HashSet::new(),
         );
-        assert_eq!(out[0].to, PathBuf::from("A/2000 - B/1-01 - One.flac"));
-        assert_eq!(out[1].to, PathBuf::from("A/2000 - B/2-01 - Two.flac"));
+        assert_eq!(out[0].to, PathBuf::from("A/B (2000)/1-01 One.flac"));
+        assert_eq!(out[1].to, PathBuf::from("A/B (2000)/2-01 Two.flac"));
     }
 
     #[test]
@@ -754,11 +783,11 @@ mod tests {
     fn case_only_rename_is_flagged() {
         let x = f("Abba", "Gold", None, 1, "T");
         let out = plan(
-            &[(id(1), x, PathBuf::from("abba/gold/01 - T.flac"))],
+            &[(id(1), x, PathBuf::from("abba/gold/01 T.flac"))],
             &HashSet::new(),
         );
         assert!(!out[0].unchanged && out[0].case_only);
-        assert_eq!(out[0].to, PathBuf::from("Abba/Gold/01 - T.flac"));
+        assert_eq!(out[0].to, PathBuf::from("Abba/Gold/01 T.flac"));
     }
 
     #[test]
@@ -790,19 +819,19 @@ mod tests {
             &HashSet::new(),
         );
         assert_eq!(out[0].to.parent(), Some(Path::new("Beyonc\u{e9}/B")));
-        assert_eq!(out[1].to.file_name().unwrap(), "01 - T (2).flac");
+        assert_eq!(out[1].to.file_name().unwrap(), "01 T (2).flac");
         assert!(out.iter().all(|m| m.collision));
     }
 
     #[test]
     fn nonpositive_year_is_no_year() {
         assert_eq!(
-            target(&f("A", "B", Some(0), 1, "T")),
-            PathBuf::from("A/B/01 - T.flac")
+            tgt(&f("A", "B", Some(0), 1, "T")),
+            PathBuf::from("A/B/01 T.flac")
         );
         assert_eq!(
-            target(&f("A", "B", Some(-5), 1, "T")),
-            PathBuf::from("A/B/01 - T.flac")
+            tgt(&f("A", "B", Some(-5), 1, "T")),
+            PathBuf::from("A/B/01 T.flac")
         );
     }
 
@@ -814,5 +843,67 @@ mod tests {
         let out = plan_sidecars(&moves, &[PathBuf::from("a/Cover.jpg")], &existing);
         assert_eq!(out[0].to, PathBuf::from("A/B/Cover (2).jpg"));
         assert!(out[0].collision);
+    }
+
+    fn custom(album: &str, compilation: &str) -> Templates {
+        Templates {
+            album: Template::parse(album).unwrap(),
+            compilation: Template::parse(compilation).unwrap(),
+        }
+    }
+
+    #[test]
+    fn custom_patterns_are_sanitised_per_folder() {
+        let t = custom(
+            "$albumartist/[$year] $album/$disc of $disctotal/$track of $tracktotal - $title",
+            "Comps/$album/$artist - $title",
+        );
+        let mut x = f("AC/DC", "..", Some(1980), 3, "Hells: Bells");
+        x.track_total = 10;
+        assert_eq!(
+            target(&x, &t),
+            PathBuf::from("AC_DC/[1980] _/1 of 1/03 of 10 - Hells_ Bells.flac")
+        );
+        x.year = None;
+        x.album = "Back in Black".into();
+        x.disc = 2;
+        x.disc_total = 2;
+        assert_eq!(
+            target(&x, &t),
+            PathBuf::from("AC_DC/Back in Black/2 of 2/2-03 of 10 - Hells_ Bells.flac")
+        );
+        x.is_compilation = true;
+        x.track_artist = "CON".into();
+        assert_eq!(
+            target(&x, &t),
+            PathBuf::from("Comps/Back in Black/CON - Hells_ Bells.flac")
+        );
+        // A folder that renders empty becomes `_`; a reserved name is escaped.
+        let t = custom("$album/$tracktotal/$artist", "$title");
+        let mut y = f("A", "CON", None, 1, "T");
+        y.track_artist = "NUL".into();
+        assert_eq!(target(&y, &t), PathBuf::from("_CON/_/_NUL.flac"));
+    }
+
+    #[test]
+    fn plan_with_a_custom_pattern_keeps_collision_rules() {
+        let t = custom("$albumartist/$title", "$title");
+        let a = f("Abba", "Gold", None, 1, "Same");
+        let b = f("Abba", "Other", None, 4, "same");
+        let out = plan_with(
+            &[
+                (id(1), a, PathBuf::from("in/1.flac")),
+                (id(2), b, PathBuf::from("Abba/same.flac")),
+            ],
+            &HashSet::new(),
+            &t,
+            &|_, _| false,
+        );
+        let by = |n: u128| out.iter().find(|m| m.track_id == id(n)).unwrap();
+        // The track already at its target keeps it; the newcomer differs only in case and is
+        // suffixed.
+        assert!(by(2).unchanged && by(2).to == Path::new("Abba/same.flac"));
+        assert_eq!(by(1).to, PathBuf::from("Abba/Same (2).flac"));
+        assert!(by(1).collision);
     }
 }

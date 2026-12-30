@@ -1910,3 +1910,128 @@ async fn artists_with_more_tracks_are_claimed_first(pool: PgPool) {
     let enrich = aether_db::identity::claim_artists(&pool, 1).await.unwrap();
     assert_eq!(enrich.iter().map(|a| a.id).collect::<Vec<_>>(), [big]);
 }
+
+// ---- the discography pass ----
+
+/// The pass stores an artist's albums and EPs, without singles, live albums or compilations,
+/// and does not ask again before the refresh.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn the_discography_pass_stores_albums_and_eps(pool: PgPool) {
+    let a = seed(&pool, "Perturbator", "Dangerous Days").await;
+    set_mbid(&pool, a, M, "tag").await;
+    let g = |id: u32, title: &str, kind: &str, secondary: &[&str]| {
+        json!({"id": format!("00000000-0000-0000-0000-{id:012}"), "title": title,
+               "primary-type": kind, "secondary-types": secondary,
+               "first-release-date": "2014-06-17"})
+    };
+    let groups = json!({"release-group-count": 5, "release-groups": [
+        g(1, "Dangerous Days", "Album", &[]),
+        g(2, "The Uncanny Valley", "Album", &[]),
+        g(3, "Sentient", "EP", &[]),
+        g(4, "Live in Paris", "Album", &["Live"]),
+        g(5, "Future Club", "Single", &[]),
+    ]});
+    let w = World::default().get(&rg_url(M, 0), groups);
+    let f = fx(&pool, w, World::default()).await;
+
+    let report = aether_ident::discography::run_batch(&f.ctx, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!((report.claimed, report.done), (1, 1));
+    let stored: Vec<String> = aether_db::discography::of_artist(&pool, a)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| format!("{} {}", e.primary_type, e.title))
+        .collect();
+    assert_eq!(
+        stored,
+        [
+            "Album Dangerous Days",
+            "EP Sentient",
+            "Album The Uncanny Valley"
+        ]
+    );
+    let again = aether_ident::discography::run_batch(&f.ctx, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(again.claimed, 0);
+    // Another MBID: nothing shown until it is asked again.
+    set(&pool, a, "mbid = '11111111-1111-1111-1111-111111111111'").await;
+    assert!(
+        aether_db::discography::of_artist(&pool, a)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let changed = aether_db::discography::claim(&pool, 5).await.unwrap();
+    assert_eq!(changed.len(), 1);
+}
+
+// ---- the tracklist pass ----
+
+/// An album without MBIDs takes the release group of its artist's stored discography with the
+/// same edition-less title; its release's tracks are stored, and it is not asked again.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn the_tracklist_pass_stores_a_tracklist_through_the_discography(pool: PgPool) {
+    let a = seed(&pool, "Daft Punk", "Random Access Memories (Deluxe)").await;
+    set_mbid(&pool, a, M, "tag").await;
+    let rg = "00000000-0000-4000-8000-000000000077";
+    let rel = "00000000-0000-4000-8000-000000000078";
+    let entry = aether_db::discography::Entry {
+        release_group_mbid: rg.parse().unwrap(),
+        title: "Random Access Memories".into(),
+        primary_type: "Album".into(),
+        first_release_date: Some("2013-05-17".into()),
+    };
+    assert!(
+        aether_db::discography::save(&pool, a, M.parse().unwrap(), &[entry])
+            .await
+            .unwrap()
+    );
+    let rec = |n: u32| format!("00000000-0000-4000-8000-0000000001{n:02}");
+    let track = |n: u32, title: &str| {
+        json!({"id": rec(n + 50), "position": n, "title": title, "length": 240_400,
+               "recording": {"id": rec(n), "title": title}})
+    };
+    let w = World::default()
+        .get(
+            &format!("/release-group/{rg}?inc=releases+genres&fmt=json"),
+            json!({"id": rg, "title": "Random Access Memories",
+                   "releases": [{"id": rel, "status": "Official", "date": "2013-05-17"}]}),
+        )
+        .get(
+            &format!("/release/{rel}?inc=recordings+isrcs+labels+genres+artist-credits&fmt=json"),
+            json!({"id": rel, "title": "Random Access Memories", "media": [
+                {"position": 1, "tracks": [track(1, "Give Life Back to Music"), track(2, "The Game of Love"), track(3, "Giorgio by Moroder")]}
+            ]}),
+        );
+    let f = fx(&pool, w, World::default()).await;
+    let report = aether_ident::tracklist::run_batch(&f.ctx, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!((report.claimed, report.done), (1, 1));
+    let album: Uuid = sqlx::query_scalar("SELECT id FROM albums WHERE artist_id = $1")
+        .bind(a)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let stored: Vec<(i32, i32, String, Option<i32>)> = aether_db::tracklist::of_album(&pool, album)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.disc, e.number, e.title, e.length_secs))
+        .collect();
+    assert_eq!(
+        stored,
+        [
+            (1, 1, "Give Life Back to Music".to_string(), Some(240)),
+            (1, 2, "The Game of Love".to_string(), Some(240)),
+            (1, 3, "Giorgio by Moroder".to_string(), Some(240)),
+        ]
+    );
+    let again = aether_ident::tracklist::run_batch(&f.ctx, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(again.claimed, 0);
+}

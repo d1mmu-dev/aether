@@ -116,6 +116,8 @@ impl Drop for Session {
 pub struct SlskdSearches {
     sessions: Arc<Mutex<HashMap<Uuid, Session>>>,
     pub limits: Arc<SearchLimits>,
+    /// Album grabs (D-401), searched with [`Self::limits`] but a longer deadline.
+    pub grabs: crate::soulseek_album::Grabs,
 }
 
 impl Default for SlskdSearches {
@@ -135,6 +137,7 @@ impl SlskdSearches {
         SlskdSearches {
             sessions: Arc::default(),
             limits: Arc::new(limits),
+            grabs: crate::soulseek_album::Grabs::default(),
         }
     }
 

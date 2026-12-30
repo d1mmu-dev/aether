@@ -866,3 +866,280 @@ async fn a_discarded_search_keeps_its_slot_until_its_remote_cancel_is_answered(p
     }
     assert!(again.is_some(), "the slot never came back");
 }
+
+/// D-401: an admin asks for an album; the server searches once, picks the lossless folder that
+/// names it and queues its audio files into `<artist>/<album>/`. Members may not.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn an_album_grab_queues_the_best_folder(pool: PgPool) {
+    let answers = json!([
+        { "username": "mp3-peer", "hasFreeUploadSlot": true, "uploadSpeed": 9000, "queueLength": 0,
+          "files": [
+            { "filename": "M\\Bathory\\Octagon\\01 - A.mp3", "size": 9000000, "length": 240 },
+            { "filename": "M\\Bathory\\Octagon\\02 - B.mp3", "size": 9000000, "length": 240 }
+          ] },
+        { "username": "flac-peer", "hasFreeUploadSlot": false, "uploadSpeed": 100, "queueLength": 3,
+          "files": [
+            { "filename": "M\\Bathory - Octagon [FLAC]\\01 - A.flac", "size": 30000000, "length": 240 },
+            { "filename": "M\\Bathory - Octagon [FLAC]\\02 - B.flac", "size": 31000000, "length": 240 },
+            { "filename": "M\\Bathory - Octagon [FLAC]\\folder.jpg", "size": 90000 }
+          ] }
+    ]);
+    let slskd = stub(answers, true).await;
+    let mut state: AppState = common::state(pool.clone())
+        .with_slskd_search_limits(fast(Duration::from_secs(2)))
+        .with_slskd_downloads(true);
+    state = state.with_net(net(&pool));
+    let (_, admin) = common::user_with_token(&state, "ana").await;
+    let (_, member) = common::user_with_token(&state, "ben").await;
+    let server = TestServer::new(aether_api::router(state)).unwrap();
+    configure(
+        &server,
+        &admin,
+        json!({ "soulseekEnabled": true, "slskdUrl": slskd.url() }),
+    )
+    .await;
+    let body = json!({ "artist": "Bathory", "album": "Octagon" });
+
+    let refused = server
+        .post("/api/soulseek/albums")
+        .authorization_bearer(&member)
+        .json(&body)
+        .await;
+    assert_eq!(refused.status_code(), StatusCode::FORBIDDEN);
+    let res = server
+        .post("/api/soulseek/albums")
+        .authorization_bearer(&admin)
+        .json(&body)
+        .await;
+    assert_eq!(res.status_code(), StatusCode::ACCEPTED, "{}", res.text());
+    let id = res.json::<Value>()["id"].as_str().unwrap().to_string();
+    let mut status = Value::Null;
+    for _ in 0..200 {
+        status = server
+            .get(&format!("/api/soulseek/albums/{id}"))
+            .authorization_bearer(&admin)
+            .await
+            .json();
+        if status["state"] != "searching" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        status,
+        json!({ "state": "queued", "files": 2, "skipped": 0, "done": 0, "failed": 0, "pending": 2 })
+    );
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT remote_username, dest_rel FROM slskd_downloads ORDER BY dest_rel")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (
+                "flac-peer".to_string(),
+                "Bathory/Octagon/01 - A.flac".to_string()
+            ),
+            (
+                "flac-peer".to_string(),
+                "Bathory/Octagon/02 - B.flac".to_string()
+            ),
+        ]
+    );
+    let other = server
+        .get(&format!("/api/soulseek/albums/{id}"))
+        .authorization_bearer(&member)
+        .await;
+    assert_eq!(other.status_code(), StatusCode::FORBIDDEN);
+    // The status follows the downloads: one cancelled, one settled and pruned (gone).
+    sqlx::query(
+        "UPDATE slskd_downloads SET state = 'cancelled', finished_at = now() WHERE dest_rel LIKE '%01 - A.flac'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM slskd_downloads WHERE dest_rel LIKE '%02 - B.flac'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let status: Value = server
+        .get(&format!("/api/soulseek/albums/{id}"))
+        .authorization_bearer(&admin)
+        .await
+        .json();
+    assert_eq!(
+        status,
+        json!({ "state": "queued", "files": 2, "skipped": 0, "done": 1, "failed": 1, "pending": 0 })
+    );
+}
+
+/// D-412: the best peer gave nothing (refused or unreachable): the grab queues the next
+/// peer's folder by itself; the status follows the new downloads.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_grab_turns_to_the_next_peer_when_the_first_gives_nothing(pool: PgPool) {
+    let answers = json!([
+        { "username": "busy-peer", "hasFreeUploadSlot": true, "uploadSpeed": 9000, "queueLength": 0,
+          "files": [
+            { "filename": "M\\Bathory\\Octagon\\01 - A.flac", "size": 30000000, "length": 240 },
+            { "filename": "M\\Bathory\\Octagon\\02 - B.flac", "size": 31000000, "length": 240 }
+          ] },
+        { "username": "next-peer", "hasFreeUploadSlot": false, "uploadSpeed": 100, "queueLength": 3,
+          "files": [
+            { "filename": "S\\Bathory - Octagon\\1 A.flac", "size": 30000001, "length": 240 },
+            { "filename": "S\\Bathory - Octagon\\2 B.flac", "size": 31000001, "length": 240 }
+          ] }
+    ]);
+    let slskd = stub(answers, true).await;
+    let mut state: AppState = common::state(pool.clone())
+        .with_slskd_search_limits(fast(Duration::from_secs(2)))
+        .with_slskd_downloads(true);
+    state = state.with_net(net(&pool));
+    let (_, admin) = common::user_with_token(&state, "ana").await;
+    let server = TestServer::new(aether_api::router(state)).unwrap();
+    configure(
+        &server,
+        &admin,
+        json!({ "soulseekEnabled": true, "slskdUrl": slskd.url() }),
+    )
+    .await;
+    let res = server
+        .post("/api/soulseek/albums")
+        .authorization_bearer(&admin)
+        .json(&json!({ "artist": "Bathory", "album": "Octagon" }))
+        .await;
+    let id = res.json::<Value>()["id"].as_str().unwrap().to_string();
+    let peers = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT remote_username FROM slskd_downloads ORDER BY 1",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    for _ in 0..200 {
+        if !peers().await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(peers().await, ["busy-peer"]);
+    // The peer refused one file and could not be reached for the other.
+    sqlx::query(
+        "UPDATE slskd_downloads SET state = 'failed', failure_reason = 'remote_rejected', finished_at = now()
+         WHERE dest_rel LIKE '%01 - A.flac'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for step in [
+        "state = 'enqueue_sent'",
+        "state = 'needs_reconcile', reconcile_reason = 'enqueue_unknown'",
+    ] {
+        sqlx::query(&format!(
+            "UPDATE slskd_downloads SET {step} WHERE dest_rel LIKE '%02 - B.flac'"
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let status = |server: &TestServer| {
+        let req = server
+            .get(&format!("/api/soulseek/albums/{id}"))
+            .authorization_bearer(&admin);
+        async move { req.await.json::<Value>() }
+    };
+    // A request waiting for a person counts as failed. The follower polls every 5 s and may
+    // already be asking the next peer (`searching`) when this reads.
+    let first = status(&server).await;
+    if first["state"] != "searching" {
+        assert_eq!(
+            first,
+            json!({ "state": "queued", "files": 2, "skipped": 0, "done": 0, "failed": 2, "pending": 0 })
+        );
+    }
+    for _ in 0..100 {
+        if peers().await.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(peers().await, ["busy-peer", "next-peer"]);
+    assert_eq!(
+        status(&server).await,
+        json!({ "state": "queued", "files": 2, "skipped": 0, "done": 0, "failed": 0, "pending": 2 })
+    );
+}
+
+/// D-404: one song of an album, MP3 asked: the matching MP3 file, into `<artist>/<album>/`.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn a_track_grab_queues_one_file_of_the_asked_quality(pool: PgPool) {
+    let answers = json!([
+        { "username": "mp3-peer", "hasFreeUploadSlot": false, "uploadSpeed": 9000, "queueLength": 0,
+          "files": [
+            { "filename": "M\\Daft Punk\\RAM\\08 - Get Lucky.mp3", "size": 9600000, "length": 240 },
+            { "filename": "M\\Daft Punk\\RAM\\09 - Beyond.mp3", "size": 9600000, "length": 240 }
+          ] },
+        { "username": "flac-peer", "hasFreeUploadSlot": true, "uploadSpeed": 100, "queueLength": 0,
+          "files": [
+            { "filename": "M\\Daft Punk\\RAM\\08 - Get Lucky.flac", "size": 30000000, "length": 240 }
+          ] }
+    ]);
+    let slskd = stub(answers, true).await;
+    let mut state: AppState = common::state(pool.clone())
+        .with_slskd_search_limits(fast(Duration::from_secs(2)))
+        .with_slskd_downloads(true);
+    state = state.with_net(net(&pool));
+    let (_, admin) = common::user_with_token(&state, "ana").await;
+    let server = TestServer::new(aether_api::router(state)).unwrap();
+    configure(
+        &server,
+        &admin,
+        json!({ "soulseekEnabled": true, "slskdUrl": slskd.url() }),
+    )
+    .await;
+    let bad = server
+        .post("/api/soulseek/albums")
+        .authorization_bearer(&admin)
+        .json(&json!({ "artist": "Daft Punk", "album": "RAM", "track": " " }))
+        .await;
+    assert_eq!(bad.status_code(), StatusCode::BAD_REQUEST);
+    let res = server
+        .post("/api/soulseek/albums")
+        .authorization_bearer(&admin)
+        .json(
+            &json!({ "artist": "Daft Punk", "album": "Random Access Memories",
+                       "track": "Get Lucky (feat. Pharrell Williams)", "quality": "mp3" }),
+        )
+        .await;
+    assert_eq!(res.status_code(), StatusCode::ACCEPTED, "{}", res.text());
+    let id = res.json::<Value>()["id"].as_str().unwrap().to_string();
+    let mut status = Value::Null;
+    for _ in 0..200 {
+        status = server
+            .get(&format!("/api/soulseek/albums/{id}"))
+            .authorization_bearer(&admin)
+            .await
+            .json();
+        if status["state"] != "searching" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        status,
+        json!({ "state": "queued", "files": 1, "skipped": 0, "done": 0, "failed": 0, "pending": 1 })
+    );
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT remote_username, dest_rel FROM slskd_downloads")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        [(
+            "mp3-peer".to_string(),
+            "Daft Punk/Random Access Memories/08 - Get Lucky.mp3".to_string()
+        )]
+    );
+}

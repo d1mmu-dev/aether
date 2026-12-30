@@ -60,6 +60,13 @@ pub fn render(ctx: &Ctx, id: String) -> DomNode {
 fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> DomNode {
     let token = ctx.session.media_token();
     let name = artist_name(detail).to_owned();
+    crate::breadcrumbs::set(
+        ctx,
+        Route::Artist {
+            id: detail.artist.id.to_string(),
+        },
+        vec![crate::breadcrumbs::Crumb::name(&name, None)],
+    );
     let image = detail
         .artist
         .cover_art
@@ -127,7 +134,7 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
     let title_extra = dom! {
         <div class="flex items-center gap-2 shrink-0">
             {edited_mark(ctx, detail.has_user_overrides)}
-            {artist_editor(ctx, detail, reload)}
+            {artist_editor(ctx, detail, reload.clone())}
             {crate::library_delete::button(ctx, &ctx.is_admin(), crate::library_delete::Item { kind: crate::library_delete::Kind::Artist, id: detail.artist.id.to_string(), title: name.clone() }, crate::library_delete::HERO_BUTTON)}
             {crate::kids_allow::chips(ctx, "artist", detail.artist.id)}
         </div>
@@ -162,6 +169,7 @@ fn artist_body(ctx: &Ctx, detail: &Rc<ArtistDetail>, reload: Rc<dyn Fn()>) -> Do
                     </div>
                     {discography}
                 </section>
+                {not_in_library(ctx, detail, token.as_deref(), &reload)}
                 {similar_artists(ctx, &detail.similar_artists, token.as_deref())}
             </div>
         </div>
@@ -245,6 +253,247 @@ fn similar_artists(ctx: &Ctx, similar: &[SimilarArtist], token: Option<&str>) ->
 }
 
 /// The discography grid in `sort` order.
+/// The artist's MusicBrainz albums and EPs the library lacks (D-399), dimmed and without a page.
+fn not_in_library(
+    ctx: &Ctx,
+    detail: &ArtistDetail,
+    token: Option<&str>,
+    reload: &Rc<dyn Fn()>,
+) -> DomNode {
+    if detail.available_albums.is_empty() {
+        return dom! { <span class="hidden" /> };
+    }
+    let locale = ctx.prefs.locale.to_computed();
+    let can_grab = grab_capability(ctx);
+    let artist = detail.artist.name.clone();
+    let cards: Vec<DomNode> = detail
+        .available_albums
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let line = i18n::missing_album_line(a.year, &a.kind);
+            let card = media_card(
+                locale.clone(),
+                Card {
+                    href: String::new(),
+                    covers: crate::pages::podcasts::image_url(a.cover_url.as_deref(), 300, token)
+                        .into_iter()
+                        .collect(),
+                    title: a.title.clone(),
+                    subtitle: Computed::from(move |_| line.clone()),
+                    kind: Kind::Album,
+                    on_play: None,
+                    index: i,
+                },
+            );
+            let rg = a.rg_mbid.clone();
+            let action = grab_action(ctx, &can_grab, &artist, &a.title, Some(reload.clone()));
+            dom! {
+                <div data-testid="artist-missing-album" data-rg={rg} class="flex flex-col gap-1">
+                    <div class="opacity-55 grayscale hover:opacity-100 hover:grayscale-0 transition duration-200">{card}</div>
+                    {action}
+                </div>
+            }
+        })
+        .collect();
+    let count = detail.available_albums.len() as i64;
+    dom! {
+        <section data-testid="artist-not-in-library">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                {section_header(Kind::Album, ctx.prefs.text(Msg::ArtistNotInLibrary), count)}
+                {grab_quality_picker(ctx, &can_grab)}
+            </div>
+            {media_grid(cards)}
+        </section>
+    }
+}
+
+/// Whether this caller may grab albums: only an admin with Soulseek downloads gets
+/// `canAcquireSoulseek` (D-304). False until the server answers.
+pub(crate) fn grab_capability(ctx: &Ctx) -> Value<bool> {
+    let can_grab = Value::new(false);
+    get_driver().spawn(bind!(ctx, can_grab, async move {
+        if let Ok(cap) = ctx
+            .client
+            .get::<crate::api::soulseek::Capability>(crate::api::soulseek::PUBLIC_CONFIG_PATH)
+            .await
+        {
+            can_grab.set(cap.soulseek);
+        }
+    }));
+    can_grab
+}
+
+/// Where the chosen grab quality is kept (this browser, D-404).
+const GRAB_QUALITY_KEY: &str = "aether.grabQuality";
+
+fn grab_quality() -> crate::api::soulseek::GrabQuality {
+    use crate::auth::Storage;
+    crate::auth::BrowserStorage
+        .get(GRAB_QUALITY_KEY)
+        .map(|q| crate::api::soulseek::GrabQuality::parse(&q))
+        .unwrap_or_default()
+}
+
+/// The grab quality choice (best, lossless only, MP3), kept in this browser; hidden without
+/// the grab capability.
+pub(crate) fn grab_quality_picker(ctx: &Ctx, can: &Value<bool>) -> DomNode {
+    use crate::api::soulseek::GrabQuality;
+    can.render_value(bind!(ctx, |can| {
+        if !can {
+            return dom! { <span class="hidden" /> };
+        }
+        let current = grab_quality();
+        let options: Vec<DomNode> = GrabQuality::ALL
+            .into_iter()
+            .map(|q| {
+                let msg = match q {
+                    GrabQuality::Best => Msg::GrabQualityBest,
+                    GrabQuality::Lossless => Msg::GrabQualityLossless,
+                    GrabQuality::Mp3 => Msg::GrabQualityMp3,
+                };
+                let option = DomElement::new("option")
+                    .attr("value", q.name())
+                    .child(dom! { <span>{ctx.prefs.text(msg)}</span> });
+                if q == current {
+                    option.attr("selected", "selected").into()
+                } else {
+                    option.into()
+                }
+            })
+            .collect();
+        let on_change = |value: String| {
+            use crate::auth::Storage;
+            crate::auth::BrowserStorage.set(GRAB_QUALITY_KEY, GrabQuality::parse(&value).name());
+        };
+        dom! {
+            <label class="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                {ctx.prefs.text(Msg::GrabQuality)}
+                <select data-testid="grab-quality" on_change={on_change}
+                    class="rounded-md border border-white/15 bg-(--bg-hover) px-2 py-1 text-xs text-white focus-visible:ring-2 focus-visible:ring-brand/60">
+                    {..options}
+                </select>
+            </label>
+        }
+    }))
+}
+
+/// The "Download" button of a missing album (D-401) or song (D-404) and the grab's answer
+/// after it. Without a `label`, the icon-only button of a track row.
+pub(crate) fn grab_action(
+    ctx: &Ctx,
+    can: &Value<bool>,
+    artist: &str,
+    album: &str,
+    on_done: Option<Rc<dyn Fn()>>,
+) -> DomNode {
+    let request = crate::api::soulseek::GrabRequest {
+        artist: artist.to_owned(),
+        album: album.to_owned(),
+        track: None,
+    };
+    grab_button(ctx, can, request, Some(Msg::ArtistGrab), on_done)
+}
+
+/// Runs `reload` once the downloads settled, and again later: the library takes the new files
+/// in shortly after they land.
+fn reload_after_import(reload: Rc<dyn Fn()>) {
+    get_driver().spawn(async move {
+        for wait in [3_000, 30_000] {
+            get_driver().sleep(wait).await;
+            reload();
+        }
+    });
+}
+
+pub(crate) fn grab_button(
+    ctx: &Ctx,
+    can: &Value<bool>,
+    request: crate::api::soulseek::GrabRequest,
+    label: Option<Msg>,
+    on_done: Option<Rc<dyn Fn()>>,
+) -> DomNode {
+    use crate::api::soulseek::{Grab, grab, grab_status};
+    // `None`: not asked yet; `Some(None)`: the POST is out.
+    let state: Value<Option<Option<Grab>>> = Value::new(None);
+    can.render_value(bind!(ctx, state, request, on_done, |can| {
+        if !can {
+            return dom! { <span class="hidden" /> };
+        }
+        state.render_value(bind!(ctx, state, request, on_done, |now| {
+            let note = |msg: Computed<String>| dom! {
+                <p data-testid="artist-grab-state" class="px-1 text-xs text-white/60">{msg}</p>
+            };
+            match now {
+                None => {
+                    let start = bind!(ctx, state, request, on_done, |_| {
+                        state.set(Some(None));
+                        get_driver().spawn(bind!(ctx, state, request, on_done, async move {
+                            let Ok(id) = grab(&ctx.client, &request, grab_quality()).await else {
+                                state.set(Some(Some(Grab::Failed)));
+                                return;
+                            };
+                            // A search runs up to 30 s (2 s apart), then the files download:
+                            // followed 5 s apart until all settled, within the server's 6 h.
+                            let (mut searching, mut searches) = (true, 0);
+                            loop {
+                                if searching && searches == 40 {
+                                    return state.set(Some(Some(Grab::Failed)));
+                                }
+                                searches += 1;
+                                get_driver().sleep(if searching { 2000 } else { 5000 }).await;
+                                match grab_status(&ctx.client, &id).await {
+                                    Ok(Grab::Searching) => {}
+                                    Ok(g @ Grab::Queued { pending: 1.., .. }) => {
+                                        searching = false;
+                                        state.set(Some(Some(g)));
+                                    }
+                                    Ok(end) => {
+                                        let settled = matches!(end, Grab::Queued { done: 1.., .. });
+                                        state.set(Some(Some(end)));
+                                        if let (true, Some(reload)) = (settled, on_done.clone()) {
+                                            reload_after_import(reload);
+                                        }
+                                        return;
+                                    }
+                                    // Expired or unreachable: the last answer stays shown.
+                                    Err(_) if !searching => return,
+                                    Err(_) => return state.set(Some(Some(Grab::Failed))),
+                                }
+                            }
+                        }));
+                    });
+                    if let Some(label) = label {
+                        dom! {
+                            <button type="button" data-testid="artist-grab" on_click={start}
+                                class="self-start rounded-full border border-white/15 px-3 py-1 text-xs hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-brand/60">
+                                {ctx.prefs.text(label)}
+                            </button>
+                        }
+                    } else {
+                        dom! {
+                            <button type="button" data-testid="track-grab" on_click={start}
+                                title={ctx.prefs.text(Msg::GrabTrack)} aria-label={ctx.prefs.text(Msg::GrabTrack)}
+                                class="rounded-full p-1.5 text-[var(--text-secondary)] hover:text-white hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-brand/60">
+                                {icon("download", "w-4 h-4")}
+                            </button>
+                        }
+                    }
+                }
+                Some(None | Some(Grab::Searching)) => note(ctx.prefs.text(Msg::ArtistGrabSearching)),
+                Some(Some(Grab::Queued { files, done, failed, pending, .. })) => note(
+                    ctx.prefs
+                        .locale
+                        .to_computed()
+                        .map(move |l| i18n::grab_progress(l, files, done, failed, pending)),
+                ),
+                Some(Some(Grab::NotFound)) => note(ctx.prefs.text(Msg::ArtistGrabNotFound)),
+                Some(Some(Grab::Failed)) => note(ctx.prefs.text(Msg::ArtistGrabFailed)),
+            }
+        }))
+    }))
+}
+
 fn discography(ctx: &Ctx, detail: &ArtistDetail, sort: AlbumSort, token: Option<&str>) -> DomNode {
     let ordered = sorted_albums(detail, sort);
     if ordered.is_empty() {

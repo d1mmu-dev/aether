@@ -3,6 +3,17 @@
 
 use super::*;
 
+/// Stops the `<audio>` the new track replaces. Removing it from the page is not enough: WebKit
+/// (an installed iPhone app) kept a removed element playing, so two songs sounded at once and only
+/// the new one answered the lock screen. Without a `src` it cannot be resumed either.
+fn retire(old: Option<DomElementRef>) {
+    if let Some(old) = old {
+        js! { #old.pause() };
+        js! { #old.removeAttribute("src") };
+        js! { #old.load() };
+    }
+}
+
 impl Player {
     /// The hidden `<audio>` of the current track; mounted once for the signed-in shell. It also starts the
     /// sampling ticker and the restore of the saved queue.
@@ -12,7 +23,7 @@ impl Player {
         self.current()
             .render_value(bind!(me, |item: Option<QueueItem>| match item {
                 None => {
-                    *me.0.audio.borrow_mut() = None;
+                    retire(me.0.audio.borrow_mut().take());
                     *me.0.audio_track.borrow_mut() = None;
                     dom! { <span /> }
                 }
@@ -33,7 +44,7 @@ impl Player {
                     let audio = element.get_ref();
                     let generation = me.0.audio_generation.get().wrapping_add(1);
                     me.0.audio_generation.set(generation);
-                    *me.0.audio.borrow_mut() = Some(audio.clone());
+                    retire(me.0.audio.borrow_mut().replace(audio.clone()));
                     *me.0.audio_track.borrow_mut() = Some(item.id.clone());
                     *me.0.library_listen.borrow_mut() = LibraryListen::default();
                     me.arm_episode(Some(&item.id));
@@ -528,8 +539,8 @@ impl Player {
                 <div class="relative bg-black border-t border-white/[0.08] min-h-24 flex">
                     <canvas data-visualizer="true" aria-hidden="true" class="absolute inset-0 w-full h-full pointer-events-none text-brand opacity-20"></canvas>
                     <div class="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-brand/40 to-transparent"></div>
-                    <div class="relative flex items-center flex-1 px-6 py-2 gap-6">
-                        <div class="flex items-center gap-4 flex-1 min-w-0">
+                    <div data-testid="player-bar-columns" class="relative grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center flex-1 px-6 py-2 gap-6">
+                        <div class="flex items-center gap-4 min-w-0">
                             {cover}
                             <div class="flex-1 min-w-0">
                                 <h4 class="text-white font-semibold line-clamp-2 break-words leading-snug text-sm" data-testid="player-title" title={title.clone()}>{title}</h4>
@@ -578,8 +589,6 @@ impl Player {
                                     disabled={no_track.clone()} on_click={bind!(me, |_| me.cycle_repeat())}>
                                     {repeat_icon}
                                 </button>
-                                {vibe}
-                                {expand}
                             </div>
                             <div class="w-full flex items-center gap-3">
                                 <span class={times_class}>{position_text}</span>
@@ -599,7 +608,9 @@ impl Player {
                                 <span class={total_class}>{duration_text}</span>
                             </div>
                         </div>
-                        <div class="flex items-center gap-3 w-60 shrink-0 justify-end">
+                        <div class="flex items-center gap-3 justify-end min-w-0">
+                            {vibe}
+                            {expand}
                             {shortcuts_help}
                             <button class="text-[var(--text-secondary)] hover:text-white transition-all duration-200 hover:scale-110" aria-label={t(Msg::Mute)}
                                 on_click={bind!(me, |_| me.toggle_mute())}>

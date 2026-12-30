@@ -1027,9 +1027,9 @@ catalogue! {
     SearchOpenArtist => ("View artist", "Otwórz wykonawcę"),
     SearchLibraryMode => ("Your library", "Twoja biblioteka"),
     SearchCombinedMode => ("Library + Soulseek", "Biblioteka + Soulseek"),
-    SearchDiscoverMode => ("Find podcasts", "Znajdź podcasty"),
+    SearchDiscoverMode => ("Discover", "Odkrywaj"),
     SearchModes => ("Search source", "Źródło wyszukiwania"),
-    SearchDiscoverHint => ("Apple podcast catalogue. Up to 8 shows; open a preview before following. Music discovery is not available here.", "Katalog podcastów Apple. Do 8 audycji; przed obserwowaniem otwórz podgląd. Odkrywanie muzyki nie jest tu dostępne."),
+    SearchDiscoverHint => ("Artists from MusicBrainz and podcasts from Apple's catalogue (up to 8 shows; open a preview before following).", "Wykonawcy z MusicBrainz i podcasty z katalogu Apple (do 8 audycji; przed obserwowaniem otwórz podgląd)."),
     SearchAll => ("All", "Wszystko"),
     SearchFilters => ("Filter search results", "Filtruj wyniki wyszukiwania"),
     SearchGroupLimit => ("Maximum results per group", "Maksymalna liczba wyników w grupie"),
@@ -1184,6 +1184,27 @@ catalogue! {
     ArtistLoadFailed => ("Couldn't load this artist", "Nie udało się wczytać tego wykonawcy"),
     ArtistAbout => ("About", "O wykonawcy"),
     Discography => ("Discography", "Dyskografia"),
+    ArtistNotInLibrary => ("Not in your library", "Brak w bibliotece"),
+    DiscoverInLibrary => ("Open in your library", "Otwórz w bibliotece"),
+    DiscoverNoAlbums => ("MusicBrainz lists no albums or EPs for this artist.", "MusicBrainz nie zna albumów ani EP tego wykonawcy."),
+    DiscoverArtists => ("Artists", "Wykonawcy"),
+    DiscoverAlbums => ("Albums", "Albumy"),
+    DiscoverSongs => ("Songs", "Utwory"),
+    DiscoverInLibraryBadge => ("In library", "W bibliotece"),
+    AlbumTrackMissing => ("Not in your library", "Brak w bibliotece"),
+    ArtistGrab => ("Download", "Pobierz"),
+    GrabAlbum => ("Download the album", "Pobierz album"),
+    GrabTrack => ("Download this song from Soulseek", "Pobierz ten utwór z Soulseek"),
+    SearchOutsideLibrary => ("Outside your library", "Spoza biblioteki"),
+    DiscoverNoTracks => ("MusicBrainz lists no songs for this album.", "MusicBrainz nie podaje utworów tego albumu."),
+    Breadcrumbs => ("You are here", "Jesteś tutaj"),
+    GrabQuality => ("Quality", "Jakość"),
+    GrabQualityBest => ("Best available", "Najlepsza dostępna"),
+    GrabQualityLossless => ("Lossless only (FLAC)", "Tylko bezstratna (FLAC)"),
+    GrabQualityMp3 => ("MP3 (320 first)", "MP3 (najpierw 320)"),
+    ArtistGrabSearching => ("Searching Soulseek…", "Szukam w Soulseek…"),
+    ArtistGrabNotFound => ("Not found on Soulseek", "Brak w Soulseek"),
+    ArtistGrabFailed => ("Download failed", "Nie udało się pobrać"),
     ArtistRadio => ("Start artist radio", "Uruchom radio wykonawcy"),
     ArtistRadioTooFew => (
         "Not enough similar music in your library for artist radio",
@@ -1484,26 +1505,182 @@ catalogue! {
         "Playing the original file, not transcoded (bit rate: the file's average, from its metadata)",
         "Odtwarzany jest oryginalny plik, bez transkodowania (przepływność: średnia z metadanych pliku)",
     ),
-    // metadata identification review (read-only, admin on the main profile only; D-315)
+    // library organizer: folder pattern, preview, apply, undo (admin on the main profile only; D-414)
+    OrgTitle => ("Library organizer", "Porządkowanie biblioteki"),
+    OrgIntro => (
+        "Choose how folders and file names are built, check the examples, then preview, apply or undo the moves.",
+        "Ustal, jak powstają foldery i nazwy plików, sprawdź przykłady, a potem przejrzyj, zastosuj lub cofnij przeniesienia.",
+    ),
+    OrgAdminOnly => (
+        "Only the administrator's main profile can organize the library.",
+        "Porządkowanie biblioteki jest dostępne tylko dla głównego profilu administratora.",
+    ),
+    OrgSettingsRow => ("Folders and file names", "Foldery i nazwy plików"),
+    OrgSettingsHint => (
+        "The folder pattern for your files, a preview of the moves, apply and undo.",
+        "Wzorzec folderów dla plików, podgląd przeniesień, zastosowanie i cofnięcie.",
+    ),
+    OrgOpen => ("Open the organizer", "Otwórz porządkowanie"),
+    OrgPattern => ("Folder pattern", "Wzorzec folderów"),
+    OrgPatternAlbum => ("Albums", "Albumy"),
+    OrgPatternCompilation => ("Compilations", "Składanki"),
+    OrgPatternHint => (
+        "A slash starts a new folder. The file extension is added automatically.",
+        "Ukośnik zaczyna nowy folder. Rozszerzenie pliku jest dodawane automatycznie.",
+    ),
+    OrgExamples => ("Examples from your library", "Przykłady z twojej biblioteki"),
+    OrgNoExamples => ("There are no albums in the library yet.", "W bibliotece nie ma jeszcze albumów."),
+    OrgVariables => ("Variables", "Zmienne"),
+    OrgBracketsHint => (
+        "A part in ( ) or [ ] whose variables are all empty is left out together with one space next to it: an album without a year gives \"Album\", not \"Album ()\".",
+        "Część w ( ) lub [ ], której wszystkie zmienne są puste, jest pomijana razem z jedną sąsiednią spacją: album bez roku daje „Album”, a nie „Album ()”.",
+    ),
+    OrgVarAlbumArtist => ("Album artist", "Wykonawca albumu"),
+    OrgVarArtist => ("Track artist", "Wykonawca utworu"),
+    OrgVarAlbum => ("Album title", "Tytuł albumu"),
+    OrgVarYear => ("Album year", "Rok albumu"),
+    OrgVarTitle => ("Track title", "Tytuł utworu"),
+    OrgVarTrack => (
+        "Track number, two digits; 2-05 on albums with more than one disc",
+        "Numer utworu, dwie cyfry; 2-05 na albumach z więcej niż jedną płytą",
+    ),
+    OrgVarDisc => ("Disc number", "Numer płyty"),
+    OrgVarDiscTotal => ("Number of discs", "Liczba płyt"),
+    OrgVarTrackTotal => ("Number of tracks on the disc, when tagged", "Liczba utworów na płycie, jeśli jest w tagach"),
+    OrgSave => ("Save pattern", "Zapisz wzorzec"),
+    OrgSaved => ("Pattern saved", "Wzorzec zapisany"),
+    OrgDefaults => ("Restore defaults", "Przywróć domyślne"),
+    OrgPreviewTitle => ("Preview and apply", "Podgląd i zastosowanie"),
+    OrgPreviewMove => ("Preview organizing", "Podgląd porządkowania"),
+    OrgPreviewCopy => ("Preview a copy", "Podgląd kopii"),
+    OrgPreviewHint => (
+        "The preview moves nothing. Files are moved inside the library folder only when you apply it.",
+        "Podgląd niczego nie przenosi. Pliki są przenoszone w folderze biblioteki dopiero po zastosowaniu.",
+    ),
+    OrgReadOnly => (
+        "The library folder is read-only, so files cannot be moved.",
+        "Folder biblioteki jest tylko do odczytu, więc plików nie można przenieść.",
+    ),
+    OrgSaveFirst => (
+        "Save the pattern first: the preview uses the saved one.",
+        "Najpierw zapisz wzorzec: podgląd używa zapisanego.",
+    ),
+    OrgStatePlanning => ("Planning…", "Planowanie…"),
+    OrgStatePreviewed => ("Preview ready", "Podgląd gotowy"),
+    OrgStateApplying => ("Moving files…", "Przenoszenie plików…"),
+    OrgStateDone => ("Applied", "Zastosowano"),
+    OrgStateFailed => ("Failed", "Niepowodzenie"),
+    OrgStateUndoing => ("Undoing…", "Cofanie…"),
+    OrgStateUndone => ("Undone", "Cofnięto"),
+    OrgStateSuperseded => ("Out of date", "Nieaktualny"),
+    OrgModeMove => ("Move", "Przenoszenie"),
+    OrgModeCopy => ("Copy", "Kopiowanie"),
+    OrgCollision => ("Name taken", "Nazwa zajęta"),
+    OrgCaseOnly => ("Letter case only", "Tylko wielkość liter"),
+    OrgNothingToDo => ("Everything is already in place.", "Wszystko jest już na swoim miejscu."),
+    OrgMore => ("Show more albums", "Pokaż więcej albumów"),
+    OrgRuns => ("Recent runs", "Ostatnie przebiegi"),
+    OrgNoRuns => ("No runs yet.", "Brak przebiegów."),
+    OrgShow => ("Show", "Pokaż"),
+    OrgNoAlbum => ("Other files", "Inne pliki"),
+    OrgRowDone => ("Done", "Gotowe"),
+    OrgRowSkipped => ("Skipped", "Pominięto"),
+    OrgRowStaged => ("In progress", "W toku"),
+    // duplicate songs and albums (admin on the main profile only; D-416)
+    DupTitle => ("Duplicates", "Duplikaty"),
+    DupIntro => (
+        "Songs and albums you have more than once. The suggested copy to keep is marked; nothing is deleted unless you confirm it twice.",
+        "Utwory i albumy, które masz więcej niż raz. Proponowana kopia do zostawienia jest oznaczona; nic nie zostanie usunięte bez podwójnego potwierdzenia.",
+    ),
+    DupAdminOnly => (
+        "Only the administrator's main profile can manage duplicates.",
+        "Duplikatami może zarządzać tylko główny profil administratora.",
+    ),
+    DupSettingsRow => ("Duplicate songs and albums", "Zduplikowane utwory i albumy"),
+    DupSettingsHint => (
+        "Find copies, see which one to keep and delete the rest.",
+        "Znajdź kopie, zobacz, którą zostawić, i usuń pozostałe.",
+    ),
+    DupOpen => ("Find duplicates", "Znajdź duplikaty"),
+    DupTabTracks => ("Songs", "Utwory"),
+    DupTabAlbums => ("Albums", "Albumy"),
+    DupNone => ("No duplicates found.", "Nie znaleziono duplikatów."),
+    DupKeep => ("Keep", "Zostaw"),
+    DupLossless => ("Lossless", "Bezstratny"),
+    DupFolderCopy => ("One folder of the album", "Jeden folder albumu"),
+    DupMatchRecording => ("Same recording (MusicBrainz)", "To samo nagranie (MusicBrainz)"),
+    DupMatchSong => ("Same artist, title and length", "Ten sam wykonawca, tytuł i długość"),
+    DupMatchReleaseGroup => ("Same release group (MusicBrainz)", "Ta sama grupa wydań (MusicBrainz)"),
+    DupMatchRelease => ("Same release (MusicBrainz)", "To samo wydanie (MusicBrainz)"),
+    DupMatchAlbum => ("Same album artist and title", "Ten sam wykonawca albumu i tytuł"),
+    DupDeleteNote => (
+        "Delete removes that copy's files from disk for good.",
+        "Usuń kasuje pliki tej kopii z dysku na zawsze.",
+    ),
+    DupMore => ("Show more groups", "Pokaż więcej grup"),
+    DupDeleted => ("Deleted. The list was refreshed.", "Usunięto. Lista została odświeżona."),
+    DupQueued => (
+        "The delete is waiting behind other library work; refresh later.",
+        "Usuwanie czeka na inne zadania biblioteki; odśwież później.",
+    ),
+    // library health (admin on the main profile only; D-417)
+    HealthTitle => ("Library health", "Stan biblioteki"),
+    HealthIntro => (
+        "What the library is missing: covers, lyrics, MusicBrainz matches and files. Each list links to the album and offers the fix that exists.",
+        "Czego brakuje w bibliotece: okładek, tekstów, dopasowań MusicBrainz i plików. Każda lista prowadzi do albumu i proponuje dostępną naprawę.",
+    ),
+    HealthAdminOnly => (
+        "Only the administrator's main profile can see the library health.",
+        "Stan biblioteki widzi tylko główny profil administratora.",
+    ),
+    HealthSettingsRow => ("Library health", "Stan biblioteki"),
+    HealthSettingsHint => (
+        "Albums without a cover, lyrics or a MusicBrainz match, and missing or unreadable files.",
+        "Albumy bez okładki, tekstów lub dopasowania MusicBrainz oraz brakujące i nieczytelne pliki.",
+    ),
+    HealthOpen => ("Check the library", "Sprawdź bibliotekę"),
+    HealthNoCover => ("Albums without a cover", "Albumy bez okładki"),
+    HealthNoLyrics => ("Albums with songs without lyrics", "Albumy z utworami bez tekstu"),
+    HealthNoMbid => ("Albums without a MusicBrainz match", "Albumy bez dopasowania MusicBrainz"),
+    HealthMissing => ("Missing files", "Brakujące pliki"),
+    HealthUnreadable => ("Unreadable files", "Nieczytelne pliki"),
+    HealthDuplicatesHint => ("Songs and albums you have twice", "Utwory i albumy, które masz podwójnie"),
+    HealthNotes => (
+        "Lyrics are fetched from LRCLIB when asked for, so most songs have none until then. Cover sizes are not stored, so small covers are not checked.",
+        "Teksty są pobierane z LRCLIB dopiero na żądanie, więc do tego czasu większość utworów ich nie ma. Rozmiary okładek nie są zapisywane, więc małe okładki nie są sprawdzane.",
+    ),
+    HealthNone => ("Nothing to fix here.", "Nic tu do naprawy."),
+    HealthFetchCover => ("Fetch the cover", "Pobierz okładkę"),
+    HealthCoverQueued => (
+        "Queued: the cover arrives with the artist's enrichment",
+        "W kolejce: okładka przyjdzie z wzbogacaniem wykonawcy",
+    ),
+    HealthCoverNotNow => (
+        "Enrichment does not take this artist now",
+        "Wzbogacanie nie obejmie teraz tego wykonawcy",
+    ),
+    HealthFetchLyrics => ("Fetch the lyrics", "Pobierz teksty"),
+    HealthLyricsDone => (
+        "Lyrics fetched where LRCLIB had them. The list was refreshed.",
+        "Pobrano teksty, które miał LRCLIB. Lista została odświeżona.",
+    ),
+    HealthIdentify => ("Identify", "Identyfikuj"),
+    // metadata identification (admin on the main profile only; D-315 review, D-415 actions)
     IdentTitle => ("Metadata identification", "Identyfikacja metadanych"),
     IdentIntro => (
-        "Albums whose tags may need attention, with the identification proposals already stored on the server.",
-        "Albumy, których tagi mogą wymagać uwagi, wraz z propozycjami identyfikacji zapisanymi już na serwerze.",
-    ),
-    IdentReadOnly => (
-        "Read-only: this page only shows stored data. It does not search MusicBrainz, write tags, or apply, skip or undo anything.",
-        "Tylko do odczytu: ta strona pokazuje wyłącznie zapisane dane. Nie przeszukuje MusicBrainz, nie zapisuje tagów i niczego nie stosuje, nie pomija ani nie cofa.",
+        "Search MusicBrainz for an album, compare the proposals and write the chosen one into the files. Undo restores the previous tags.",
+        "Wyszukaj album w MusicBrainz, porównaj propozycje i zapisz wybraną w plikach. Cofnij przywraca poprzednie tagi.",
     ),
     IdentAdminOnly => (
         "Only the administrator's main profile can review metadata identification.",
         "Przegląd identyfikacji metadanych jest dostępny tylko dla głównego profilu administratora.",
     ),
     IdentSettingsHint => (
-        "A read-only review of albums whose tags may need attention and of the stored identification proposals.",
-        "Przegląd (tylko do odczytu) albumów, których tagi mogą wymagać uwagi, i zapisanych propozycji identyfikacji.",
+        "Find albums in MusicBrainz, compare the proposals and write the chosen tags into the files.",
+        "Znajdź albumy w MusicBrainz, porównaj propozycje i zapisz wybrane tagi w plikach.",
     ),
-    IdentReview => ("Review stored proposals", "Przegląd zapisanych propozycji"),
-    IdentOpen => ("Open the review", "Otwórz przegląd"),
+    IdentReview => ("Identify albums", "Identyfikacja albumów"),
+    IdentOpen => ("Open identification", "Otwórz identyfikację"),
     IdentSearchLabel => ("Artist or album", "Wykonawca lub album"),
     IdentStateFilter => ("State", "Stan"),
     IdentRecommendationFilter => ("Recommendation", "Rekomendacja"),
@@ -1517,10 +1694,10 @@ catalogue! {
     ),
     IdentTracks => ("Tracks in the library", "Utwory w bibliotece"),
     IdentNoProposals => (
-        "No proposals are stored for this album. This page does not query MusicBrainz.",
-        "Dla tego albumu nie zapisano żadnych propozycji. Ta strona nie przeszukuje MusicBrainz.",
+        "No proposals are stored for this album. Search MusicBrainz to find some.",
+        "Dla tego albumu nie zapisano żadnych propozycji. Wyszukaj je w MusicBrainz.",
     ),
-    IdentCandidates => ("Stored proposals", "Zapisane propozycje"),
+    IdentCandidates => ("Proposals", "Propozycje"),
     IdentShown => ("Shown", "Wyświetlana"),
     IdentStale => ("Stale: fetched more than 30 days ago", "Nieaktualna: pobrana ponad 30 dni temu"),
     IdentDistance => ("Distance", "Odległość"),
@@ -1596,6 +1773,35 @@ catalogue! {
     IdentFieldArtistMbids => ("Artist MBIDs", "MBID wykonawców"),
     IdentFieldRecordingMbid => ("Recording MBID", "MBID nagrania"),
     IdentFieldReleaseTrackMbid => ("Release track MBID", "MBID utworu wydania"),
+    IdentActions => ("Actions", "Działania"),
+    IdentSearch => ("Search MusicBrainz", "Szukaj w MusicBrainz"),
+    IdentSearching => ("Searching MusicBrainz…", "Szukam w MusicBrainz…"),
+    IdentWriting => ("Writing tags into the files…", "Zapisuję tagi w plikach…"),
+    IdentUndoing => ("Undoing the changes…", "Cofam zmiany…"),
+    IdentSkip => ("Skip", "Pomiń"),
+    IdentApplyHint => (
+        "Apply writes the shown proposal's tags into this album's files. Undo puts the previous tags back.",
+        "Zastosuj zapisuje tagi wyświetlanej propozycji w plikach tego albumu. Cofnij przywraca poprzednie tagi.",
+    ),
+    IdentLookupsOff => (
+        "Outbound lookups are turned off on the server, so MusicBrainz cannot be searched.",
+        "Wyszukiwanie w sieci jest wyłączone na serwerze, więc nie można przeszukać MusicBrainz.",
+    ),
+    IdentFilesUnavailable => ("Tags cannot be written into the files", "Nie można zapisać tagów w plikach"),
+    IdentLastRun => ("Last apply", "Ostatnie zastosowanie"),
+    IdentOrganize => ("Organize this album", "Uporządkuj ten album"),
+    IdentOrganizeHint => (
+        "Prepares a move preview of this album's files under the folder pattern; nothing moves until you apply it.",
+        "Przygotowuje podgląd przeniesienia plików tego albumu według wzorca folderów; nic się nie przenosi, dopóki go nie zastosujesz.",
+    ),
+    IdentRunQueued => ("Queued", "W kolejce"),
+    IdentRunWriting => ("Writing tags", "Zapisywanie tagów"),
+    IdentRunOrganizing => ("Organizing files", "Porządkowanie plików"),
+    IdentRunDone => ("Done", "Gotowe"),
+    IdentRunFailed => ("Failed", "Nieudane"),
+    IdentRunUndoing => ("Undoing", "Cofanie"),
+    IdentRunUndone => ("Undone", "Cofnięte"),
+    IdentRunUndoFailed => ("Undo failed", "Cofanie nieudane"),
     // changelog
     ChangelogTitle => ("Changelog", "Dziennik zmian"),
     ChangelogIntro => (
@@ -2504,8 +2710,28 @@ fn dot_joined(year: Option<i32>, rest: Option<String>) -> String {
 }
 
 /// A discography card's subtitle: `2004 • 6 tracks` (upstream `[year, plural(trackCount, "track")]`).
+/// An album card's line for an album the library lacks: year and kind (`Album`, `EP`).
+pub fn missing_album_line(year: Option<i32>, kind: &str) -> String {
+    dot_joined(year, Some(kind.to_owned()))
+}
+
 pub fn album_card_line(locale: Locale, year: Option<i32>, tracks: i64) -> String {
     dot_joined(year, (tracks > 0).then(|| track_count(locale, tracks)))
+}
+
+/// Where a grab's downloads are: queued (none followed), downloading, or all settled.
+pub fn grab_progress(locale: Locale, files: u32, done: u32, failed: u32, pending: u32) -> String {
+    let total = done + failed + pending;
+    match (locale, total, pending, failed) {
+        (Locale::En, 0, ..) => format!("Queued: {files} files"),
+        (Locale::Pl, 0, ..) => format!("W kolejce: {files} plików"),
+        (Locale::En, _, 1.., _) => format!("Downloading: {done}/{total}"),
+        (Locale::Pl, _, 1.., _) => format!("Pobieranie: {done}/{total}"),
+        (Locale::En, _, _, 0) => format!("Downloaded: {done}/{total}"),
+        (Locale::Pl, _, _, 0) => format!("Pobrano: {done}/{total}"),
+        (Locale::En, ..) => format!("Downloaded: {done}/{total}, failed: {failed}"),
+        (Locale::Pl, ..) => format!("Pobrano: {done}/{total}, nieudane: {failed}"),
+    }
 }
 
 /// A row's "add to queue" label; `title` is the track's own title.
@@ -3426,6 +3652,172 @@ fn remote_ml_reason(locale: Locale, error: &str) -> String {
     }
 }
 
+/// `5 to move · 1 name taken · 3 in place`.
+pub fn org_summary(locale: Locale, planned: i64, collisions: i64, unchanged: i64) -> String {
+    match locale {
+        Locale::En => format!(
+            "{planned} to move · {collisions} {} taken · {unchanged} in place",
+            if collisions == 1 { "name" } else { "names" }
+        ),
+        Locale::Pl => format!(
+            "Do przeniesienia: {planned} · zajęte nazwy: {collisions} · na miejscu: {unchanged}"
+        ),
+    }
+}
+
+/// `3 files already in place`.
+pub fn org_unchanged(locale: Locale, files: usize) -> String {
+    match locale {
+        Locale::En => format!(
+            "{files} {} already in place",
+            if files == 1 { "file" } else { "files" }
+        ),
+        Locale::Pl => format!("Plików już na miejscu: {files}"),
+    }
+}
+
+/// The apply button: `Apply` / `Move 5 files? Click again` (a copy says copy).
+pub fn org_apply(locale: Locale, copy: bool, files: i64, armed: bool) -> String {
+    match (locale, armed, copy) {
+        (Locale::En, false, _) => "Apply".into(),
+        (Locale::Pl, false, _) => "Zastosuj".into(),
+        (Locale::En, true, false) => format!("Move {files} files? Click again"),
+        (Locale::En, true, true) => format!("Copy {files} files? Click again"),
+        (Locale::Pl, true, false) => format!("Przenieść pliki ({files})? Kliknij ponownie"),
+        (Locale::Pl, true, true) => format!("Skopiować pliki ({files})? Kliknij ponownie"),
+    }
+}
+
+/// The undo button: `Undo` / `Undo this run? Click again`.
+pub fn org_undo(locale: Locale, armed: bool) -> String {
+    match (locale, armed) {
+        (Locale::En, false) => "Undo".into(),
+        (Locale::Pl, false) => "Cofnij".into(),
+        (Locale::En, true) => "Undo this run? Click again".into(),
+        (Locale::Pl, true) => "Cofnąć ten przebieg? Kliknij ponownie".into(),
+    }
+}
+
+/// The identification apply button: `Apply` / `Write tags into 12 files? Click again`.
+pub fn ident_apply(locale: Locale, files: usize, armed: bool) -> String {
+    match (locale, armed) {
+        (Locale::En, false) => "Apply".into(),
+        (Locale::Pl, false) => "Zastosuj".into(),
+        (Locale::En, true) => format!(
+            "Write tags into {files} {}? Click again",
+            if files == 1 { "file" } else { "files" }
+        ),
+        (Locale::Pl, true) => format!("Zapisać tagi w plikach ({files})? Kliknij ponownie"),
+    }
+}
+
+/// The identification undo button: `Undo` / `Undo this apply? Click again`.
+pub fn ident_undo(locale: Locale, armed: bool) -> String {
+    match (locale, armed) {
+        (Locale::En, false) => "Undo".into(),
+        (Locale::Pl, false) => "Cofnij".into(),
+        (Locale::En, true) => "Undo this apply? Click again".into(),
+        (Locale::Pl, true) => "Cofnąć to zastosowanie? Kliknij ponownie".into(),
+    }
+}
+
+/// A duplicate copy's delete button: `Delete` / `Delete the file from disk? Click again` (an album copy
+/// counts its files).
+pub fn dup_delete(locale: Locale, files: usize, armed: bool) -> String {
+    match (locale, armed, files) {
+        (Locale::En, false, _) => "Delete".into(),
+        (Locale::Pl, false, _) => "Usuń".into(),
+        (Locale::En, true, 1) => "Delete the file from disk? Click again".into(),
+        (Locale::Pl, true, 1) => "Usunąć plik z dysku? Kliknij ponownie".into(),
+        (Locale::En, true, n) => format!("Delete {n} files from disk? Click again"),
+        (Locale::Pl, true, n) => format!("Usunąć pliki z dysku ({n})? Kliknij ponownie"),
+    }
+}
+
+/// A group's button for every copy but the suggested one.
+pub fn dup_delete_rest(locale: Locale, files: usize, armed: bool) -> String {
+    match (locale, armed) {
+        (Locale::En, false) => "Delete the others in the group".into(),
+        (Locale::Pl, false) => "Usuń pozostałe w grupie".into(),
+        (Locale::En, true) => format!("Delete {files} other files from disk? Click again"),
+        (Locale::Pl, true) => format!("Usunąć pozostałe pliki z dysku ({files})? Kliknij ponownie"),
+    }
+}
+
+/// How often a copy was played: `3 plays` / `Odtworzenia: 3`.
+pub fn dup_plays(locale: Locale, plays: i64) -> String {
+    match locale {
+        Locale::En => format!("{plays} {}", if plays == 1 { "play" } else { "plays" }),
+        Locale::Pl => format!("Odtworzenia: {plays}"),
+    }
+}
+
+/// An album copy's size: `12 songs` / `Utwory: 12`.
+pub fn dup_songs(locale: Locale, songs: i64) -> String {
+    match locale {
+        Locale::En => format!("{songs} {}", if songs == 1 { "song" } else { "songs" }),
+        Locale::Pl => format!("Utwory: {songs}"),
+    }
+}
+
+/// How many groups there are: `4 groups` / `Grupy: 4`.
+pub fn dup_groups(locale: Locale, groups: i64) -> String {
+    match locale {
+        Locale::En => format!("{groups} {}", if groups == 1 { "group" } else { "groups" }),
+        Locale::Pl => format!("Grupy: {groups}"),
+    }
+}
+
+/// The library totals above the health cards.
+pub fn health_totals(locale: Locale, albums: i64, tracks: i64, with_lyrics: i64) -> String {
+    match locale {
+        Locale::En => format!("{albums} albums · {tracks} songs · {with_lyrics} with lyrics"),
+        Locale::Pl => format!("Albumy: {albums} · utwory: {tracks} · z tekstem: {with_lyrics}"),
+    }
+}
+
+/// An album's share of songs with stored lyrics.
+pub fn health_lyrics_share(locale: Locale, with: i64, all: i64) -> String {
+    match locale {
+        Locale::En => format!("Lyrics for {with} of {all} songs"),
+        Locale::Pl => format!("Teksty: {with} z {all} utworów"),
+    }
+}
+
+/// A running fix: `Fetching… 2/5`.
+pub fn health_working(locale: Locale, done: usize, all: usize) -> String {
+    match locale {
+        Locale::En => format!("Fetching… {done}/{all}"),
+        Locale::Pl => format!("Pobieram… {done}/{all}"),
+    }
+}
+
+/// The button under a partial list.
+pub fn health_more(locale: Locale, left: i64) -> String {
+    match locale {
+        Locale::En => format!("Show more ({left} left)"),
+        Locale::Pl => format!("Pokaż więcej (zostało: {left})"),
+    }
+}
+
+/// The batch search button: every album without a release match.
+pub fn ident_search_all(locale: Locale, armed: bool) -> String {
+    match (locale, armed) {
+        (Locale::En, false) => "Search for every unmatched album".into(),
+        (Locale::Pl, false) => "Szukaj dla wszystkich bez dopasowania".into(),
+        (Locale::En, true) => "Search for every unmatched album? Click again".into(),
+        (Locale::Pl, true) => "Szukać dla wszystkich bez dopasowania? Kliknij ponownie".into(),
+    }
+}
+
+/// `Albums queued for search: 5`.
+pub fn ident_queued(locale: Locale, albums: i64) -> String {
+    match locale {
+        Locale::En => format!("Albums queued for search: {albums}"),
+        Locale::Pl => format!("Albumy w kolejce do wyszukania: {albums}"),
+    }
+}
+
 /// `Working on CUDA · 12 tracks`.
 pub fn remote_ml_ok(locale: Locale, provider: &str, tracks: u64) -> String {
     let on = provider.to_uppercase();
@@ -3616,6 +4008,19 @@ pub fn time_ago(locale: Locale, secs: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_grab_reads_queued_then_its_download_progress() {
+        use super::{Locale::Pl, grab_progress};
+        assert_eq!(grab_progress(Pl, 7, 0, 0, 0), "W kolejce: 7 plików");
+        assert_eq!(grab_progress(Pl, 7, 3, 0, 4), "Pobieranie: 3/7");
+        assert_eq!(grab_progress(Pl, 7, 7, 0, 0), "Pobrano: 7/7");
+        assert_eq!(grab_progress(Pl, 7, 6, 1, 0), "Pobrano: 6/7, nieudane: 1");
+        assert_eq!(
+            grab_progress(super::Locale::En, 7, 3, 0, 4),
+            "Downloading: 3/7"
+        );
+    }
+
     use super::*;
 
     #[test]

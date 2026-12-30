@@ -45,22 +45,22 @@ fn messy() -> Vec<(&'static str, Tags, &'static str)> {
         (
             "messy/a.flac",
             tags("Alpha", "First", "2001", "1", "One"),
-            "Alpha/2001 - First/01 - One.flac",
+            "Alpha/First (2001)/01 One.flac",
         ),
         (
             "messy/b.flac",
             tags("Alpha", "First", "2001", "2", "Two"),
-            "Alpha/2001 - First/02 - Two.flac",
+            "Alpha/First (2001)/02 Two.flac",
         ),
         (
             "other/c.mp3",
             tags("Beta", "Second", "2005", "1", "Three"),
-            "Beta/2005 - Second/01 - Three.mp3",
+            "Beta/Second (2005)/01 Three.mp3",
         ),
         (
             "other/deep/d.mp3",
             tags("Beta", "Second", "2005", "2", "Four"),
-            "Beta/2005 - Second/02 - Four.mp3",
+            "Beta/Second (2005)/02 Four.mp3",
         ),
     ]
 }
@@ -226,7 +226,7 @@ async fn preview_touches_nothing(pool: PgPool) {
         .collect();
     want.push((
         "messy/cover.jpg".into(),
-        "Alpha/2001 - First/cover.jpg".into(),
+        "Alpha/First (2001)/cover.jpg".into(),
     ));
     want.sort();
     assert_eq!(planned, want);
@@ -239,6 +239,56 @@ async fn preview_touches_nothing(pool: PgPool) {
         .find(|r| r.from_path.ends_with("cover.jpg"))
         .unwrap();
     assert_eq!(sidecar.track_id, None);
+}
+
+/// D-414: the preview plans with the saved folder pattern; an invalid saved one fails the run
+/// instead of planning with something else.
+#[sqlx::test(migrator = "aether_db::MIGRATOR")]
+async fn preview_uses_the_saved_folder_pattern(pool: PgPool) {
+    if !require_ffmpeg() {
+        return;
+    }
+    use aether_db::settings_kv::{self, Key};
+    let lib = library(&pool, &messy()).await;
+    let pattern = serde_json::json!("$albumartist/[$year] $album/$track. $title");
+    settings_kv::set_plain(&pool, Key::OrganizerPathTemplate, Some(&pattern))
+        .await
+        .unwrap();
+    let run = new_run(&lib, "move").await;
+    let mut planned: Vec<String> = rows(&lib, run)
+        .await
+        .into_iter()
+        .map(|r| r.to_path)
+        .collect();
+    planned.sort();
+    assert_eq!(
+        planned,
+        [
+            "Alpha/[2001] First/01. One.flac",
+            "Alpha/[2001] First/02. Two.flac",
+            "Beta/[2005] Second/01. Three.mp3",
+            "Beta/[2005] Second/02. Four.mp3",
+        ]
+    );
+
+    let bad = serde_json::json!("$albumartist/$nope");
+    settings_kv::set_plain(&pool, Key::OrganizerPathTemplate, Some(&bad))
+        .await
+        .unwrap();
+    let run = db::create_run(
+        &pool,
+        Uuid::now_v7(),
+        "move",
+        &lib.root.display().to_string(),
+        &lib.root.display().to_string(),
+        None,
+    )
+    .await
+    .unwrap();
+    let err = apply::run_action(&lib.ctx, run.id, Action::Preview, &Hooks::default())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("Unknown variable $nope"), "{err}");
 }
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
@@ -293,7 +343,7 @@ async fn copy_verify_detects_corruption(pool: PgPool) {
     start(&lib, run, &["previewed"], "applying").await;
     let hooks = Hooks {
         after_copy: Some(Arc::new(|part: &Path| {
-            if part.to_string_lossy().contains("02 - Two") {
+            if part.to_string_lossy().contains("02 Two") {
                 let mut bytes = std::fs::read(part).unwrap();
                 bytes[100] ^= 0xff;
                 std::fs::write(part, bytes).unwrap();
@@ -304,10 +354,7 @@ async fn copy_verify_detects_corruption(pool: PgPool) {
     apply_with(&lib, run, &hooks).await.unwrap();
 
     let rows = rows(&lib, run).await;
-    let bad = rows
-        .iter()
-        .find(|r| r.to_path.contains("02 - Two"))
-        .unwrap();
+    let bad = rows.iter().find(|r| r.to_path.contains("02 Two")).unwrap();
     assert_eq!(bad.state, "failed");
     assert_eq!(bad.note.as_deref(), Some("the copy did not verify"));
     let to = lib.target.join(&bad.to_path);
@@ -453,7 +500,7 @@ async fn never_overwrites(pool: PgPool) {
     let lib = library(&pool, &files).await;
     let run = new_run(&lib, "move").await;
     // Something appears at a planned target after the preview.
-    let squatter = lib.root.join("Alpha/2001 - First/01 - One.flac");
+    let squatter = lib.root.join("Alpha/First (2001)/01 One.flac");
     std::fs::create_dir_all(squatter.parent().unwrap()).unwrap();
     std::fs::write(&squatter, b"not yours").unwrap();
     let source = sha(&lib.root.join("messy/a.flac"));
@@ -474,13 +521,13 @@ async fn never_overwrites(pool: PgPool) {
 
     // Copy mode too.
     let copy = new_run(&lib, "copy").await;
-    let taken = lib.target.join("Beta/2005 - Second/01 - Three.mp3");
+    let taken = lib.target.join("Beta/Second (2005)/01 Three.mp3");
     std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
     std::fs::write(&taken, b"mine").unwrap();
     apply_run(&lib, copy).await;
     assert_eq!(std::fs::read(&taken).unwrap(), b"mine");
     let rows = db::all_rows(&pool, copy).await.unwrap();
-    let row = rows.iter().find(|r| r.to_path.ends_with("01 - Three.mp3"));
+    let row = rows.iter().find(|r| r.to_path.ends_with("01 Three.mp3"));
     // The preview saw the file was there and planned around it, or the row was skipped.
     assert!(row.is_none_or(|r| r.state == "skipped"));
 }
@@ -495,7 +542,7 @@ fn many(n: usize) -> Vec<(String, Tags, String)> {
             (
                 format!("dump/{i:02}.flac"),
                 tags("Gamma", &album, "1999", &no.to_string(), &title),
-                format!("Gamma/1999 - {album}/{no:02} - {title}.flac"),
+                format!("Gamma/{album} (1999)/{no:02} {title}.flac"),
             )
         })
         .collect()
@@ -595,7 +642,7 @@ async fn undo_move_restores_all(pool: PgPool) {
     let original_paths = track_paths(&pool).await;
     let run = new_run(&lib, "move").await;
     apply_run(&lib, run).await;
-    assert!(lib.root.join("Alpha/2001 - First/cover.jpg").exists());
+    assert!(lib.root.join("Alpha/First (2001)/cover.jpg").exists());
     undo_run(&lib, run).await;
     assert_eq!(state(&lib, run).await, "undone");
     assert_eq!(tree(&lib.root), original);
@@ -616,21 +663,21 @@ async fn undo_copy_removes_only_matching_copies(pool: PgPool) {
     let run = new_run(&lib, "copy").await;
     apply_run(&lib, run).await;
     // The owner edits one copy afterwards.
-    let edited = lib.target.join("Beta/2005 - Second/01 - Three.mp3");
+    let edited = lib.target.join("Beta/Second (2005)/01 Three.mp3");
     std::fs::write(&edited, b"edited").unwrap();
 
     undo_run(&lib, run).await;
     assert_eq!(state(&lib, run).await, "undone");
     assert_eq!(
         tree(&lib.target).keys().cloned().collect::<Vec<_>>(),
-        vec!["Beta/2005 - Second/01 - Three.mp3".to_string()]
+        vec!["Beta/Second (2005)/01 Three.mp3".to_string()]
     );
     assert_eq!(std::fs::read(&edited).unwrap(), b"edited");
     assert_eq!(tree(&lib.root), original);
     let rows = rows(&lib, run).await;
     let kept = rows
         .iter()
-        .find(|r| r.to_path.ends_with("01 - Three.mp3"))
+        .find(|r| r.to_path.ends_with("01 Three.mp3"))
         .unwrap();
     assert_eq!(kept.state, "skipped");
     assert_eq!(
@@ -780,13 +827,13 @@ async fn watcher_follows_a_switched_root(pool: PgPool) {
     tokio::time::sleep(Duration::from_millis(400)).await;
     make_audio(
         &lib.target,
-        "New/2020 - N/01 - N.flac",
+        "New/N (2020)/01 N.flac",
         tags("New", "N", "2020", "1", "N"),
     );
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let n: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM jobs WHERE payload ->> 'path' = 'New/2020 - N/01 - N.flac'",
+            "SELECT count(*) FROM jobs WHERE payload ->> 'path' = 'New/N (2020)/01 N.flac'",
         )
         .fetch_one(&pool)
         .await
@@ -813,14 +860,14 @@ async fn swap_cycle_moves_through_staging(pool: PgPool) {
     // Each file sits where the other one belongs.
     let files = vec![
         (
-            "Alpha/2001 - First/01 - One.flac",
+            "Alpha/First (2001)/01 One.flac",
             tags("Alpha", "First", "2001", "2", "Two"),
-            "Alpha/2001 - First/02 - Two.flac",
+            "Alpha/First (2001)/02 Two.flac",
         ),
         (
-            "Alpha/2001 - First/02 - Two.flac",
+            "Alpha/First (2001)/02 Two.flac",
             tags("Alpha", "First", "2001", "1", "One"),
-            "Alpha/2001 - First/01 - One.flac",
+            "Alpha/First (2001)/01 One.flac",
         ),
     ];
     let lib = library(&pool, &files).await;
@@ -862,14 +909,14 @@ async fn swap_cycle_resumes_from_staging(pool: PgPool) {
     // Stopped before the first row, mid-staging, and mid-second-pass.
     let files = vec![
         (
-            "Alpha/2001 - First/01 - One.flac",
+            "Alpha/First (2001)/01 One.flac",
             tags("Alpha", "First", "2001", "2", "Two"),
-            "Alpha/2001 - First/02 - Two.flac",
+            "Alpha/First (2001)/02 Two.flac",
         ),
         (
-            "Alpha/2001 - First/02 - Two.flac",
+            "Alpha/First (2001)/02 Two.flac",
             tags("Alpha", "First", "2001", "1", "One"),
-            "Alpha/2001 - First/01 - One.flac",
+            "Alpha/First (2001)/01 One.flac",
         ),
     ];
     for stop in 0..3 {
@@ -923,9 +970,9 @@ async fn case_only_rename(pool: PgPool) {
         return;
     }
     let files = vec![(
-        "alpha/2001 - first/01 - one.flac",
+        "alpha/first (2001)/01 one.flac",
         tags("Alpha", "First", "2001", "1", "One"),
-        "Alpha/2001 - First/01 - One.flac",
+        "Alpha/First (2001)/01 One.flac",
     )];
     let lib = library(&pool, &files).await;
     let original = tree(&lib.root);
@@ -937,14 +984,14 @@ async fn case_only_rename(pool: PgPool) {
     let after = tree(&lib.root);
     assert_eq!(
         after.keys().cloned().collect::<Vec<_>>(),
-        vec!["Alpha/2001 - First/01 - One.flac".to_string()]
+        vec!["Alpha/First (2001)/01 One.flac".to_string()]
     );
     assert_eq!(after.values().next(), original.values().next());
     assert!(!lib.root.join("alpha").exists());
     let paths = track_paths(&pool).await;
     assert_eq!(
         paths.values().next().unwrap(),
-        "Alpha/2001 - First/01 - One.flac"
+        "Alpha/First (2001)/01 One.flac"
     );
     undo_run(&lib, run).await;
     assert_eq!(tree(&lib.root), original);
@@ -1020,14 +1067,14 @@ async fn crash_between_link_and_unlink_resumes(pool: PgPool) {
 fn swap_files() -> Vec<(&'static str, Tags, &'static str)> {
     vec![
         (
-            "Alpha/2001 - First/01 - One.flac",
+            "Alpha/First (2001)/01 One.flac",
             tags("Alpha", "First", "2001", "2", "Two"),
-            "Alpha/2001 - First/02 - Two.flac",
+            "Alpha/First (2001)/02 Two.flac",
         ),
         (
-            "Alpha/2001 - First/02 - Two.flac",
+            "Alpha/First (2001)/02 Two.flac",
             tags("Alpha", "First", "2001", "1", "One"),
-            "Alpha/2001 - First/01 - One.flac",
+            "Alpha/First (2001)/01 One.flac",
         ),
     ]
 }
@@ -1053,7 +1100,7 @@ async fn undo_refuses_when_track_moved_since(pool: PgPool) {
     let moved_to = "Elsewhere/one.flac";
     std::fs::create_dir_all(lib.root.join("Elsewhere")).unwrap();
     std::fs::rename(
-        lib.root.join("Alpha/2001 - First/01 - One.flac"),
+        lib.root.join("Alpha/First (2001)/01 One.flac"),
         lib.root.join(moved_to),
     )
     .unwrap();
@@ -1186,9 +1233,9 @@ async fn parked_file_goes_back_when_its_place_is_free(pool: PgPool) {
         return;
     }
     let files = vec![(
-        "alpha/2001 - first/01 - one.flac",
+        "alpha/first (2001)/01 one.flac",
         tags("Alpha", "First", "2001", "1", "One"),
-        "Alpha/2001 - First/01 - One.flac",
+        "Alpha/First (2001)/01 One.flac",
     )];
     let lib = library(&pool, &files).await;
     let original = tree(&lib.root);
@@ -1199,21 +1246,21 @@ async fn parked_file_goes_back_when_its_place_is_free(pool: PgPool) {
         ..Default::default()
     };
     assert!(apply_with(&lib, run, &hooks).await.is_err());
-    let target = lib.root.join("Alpha/2001 - First/01 - One.flac");
+    let target = lib.root.join("Alpha/First (2001)/01 One.flac");
     std::fs::write(&target, b"squatter").unwrap();
     apply_with(&lib, run, &Hooks::default()).await.unwrap();
     let row = rows(&lib, run).await.pop().unwrap();
     assert_eq!(row.state, "skipped");
     assert_eq!(std::fs::read(&target).unwrap(), b"squatter");
     let mut want = original.clone();
-    want.insert("Alpha/2001 - First/01 - One.flac".into(), sha(&target));
+    want.insert("Alpha/First (2001)/01 One.flac".into(), sha(&target));
     assert_eq!(tree(&lib.root), want);
     assert_eq!(
         db::track_path(&pool, row.track_id.unwrap())
             .await
             .unwrap()
             .as_deref(),
-        Some("alpha/2001 - first/01 - one.flac")
+        Some("alpha/first (2001)/01 one.flac")
     );
     assert!(all_files(&lib.root).iter().all(|f| !f.contains(".aether-")));
 }
@@ -1324,14 +1371,14 @@ async fn unchanged_rows_are_journaled_and_left_alone(pool: PgPool) {
     }
     let files = vec![
         (
-            "Alpha/2001 - First/01 - One.flac",
+            "Alpha/First (2001)/01 One.flac",
             tags("Alpha", "First", "2001", "1", "One"),
-            "Alpha/2001 - First/01 - One.flac",
+            "Alpha/First (2001)/01 One.flac",
         ),
         (
             "messy/b.flac",
             tags("Alpha", "First", "2001", "2", "Two"),
-            "Alpha/2001 - First/02 - Two.flac",
+            "Alpha/First (2001)/02 Two.flac",
         ),
     ];
     let lib = library(&pool, &files).await;
@@ -1340,7 +1387,7 @@ async fn unchanged_rows_are_journaled_and_left_alone(pool: PgPool) {
     let in_place = rows(&lib, run)
         .await
         .into_iter()
-        .find(|r| r.from_path == "Alpha/2001 - First/01 - One.flac")
+        .find(|r| r.from_path == "Alpha/First (2001)/01 One.flac")
         .unwrap();
     assert_eq!(in_place.state, "unchanged");
     assert_eq!(in_place.from_path, in_place.to_path);
@@ -1489,7 +1536,7 @@ async fn undo_ends_undone_despite_apply_time_failures(pool: PgPool) {
     let hooks = Hooks {
         force_cross_fs: true,
         after_copy: Some(Arc::new(|part: &Path| {
-            if part.to_string_lossy().contains("02 - Two") {
+            if part.to_string_lossy().contains("02 Two") {
                 let mut bytes = std::fs::read(part).unwrap();
                 bytes[100] ^= 0xff;
                 std::fs::write(part, bytes).unwrap();
@@ -1712,14 +1759,14 @@ async fn scoped_preview_never_claims_another_albums_name(pool: PgPool) {
     seed_row(
         &pool,
         &s,
-        one("Gamma", "Third", "Other", "Alpha/2001 - First/01 - One.mp3"),
+        one("Gamma", "Third", "Other", "Alpha/First (2001)/01 One.mp3"),
     )
     .await;
     let run = scoped_preview(&s, "move", Some(&[album_a])).await;
     let rows = run_rows(&s, run).await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].track_id, Some(ta));
-    assert_eq!(rows[0].to_path, "Alpha/2001 - First/01 - One (2).mp3");
+    assert_eq!(rows[0].to_path, "Alpha/First (2001)/01 One (2).mp3");
     assert!(rows[0].collision);
 }
 
@@ -1771,8 +1818,8 @@ async fn disc_total_used_in_names(pool: PgPool) {
     assert_eq!(
         to,
         vec![
-            "Alpha/2001 - First/1-01 - One.mp3",
-            "Beta/2001 - Second/01 - Two.mp3"
+            "Alpha/First (2001)/1-01 One.mp3",
+            "Beta/Second (2001)/01 Two.mp3"
         ]
     );
 }
@@ -1852,8 +1899,8 @@ async fn lrc_and_nfo_travel_with_album(pool: PgPool) {
     apply_run(&lib, run).await;
     assert_eq!(state(&lib, run).await, "done");
     let after = tree(&lib.root);
-    assert!(after.contains_key("Alpha/2001 - First/a.lrc"), "{after:?}");
-    assert!(after.contains_key("Alpha/2001 - First/album.nfo"));
+    assert!(after.contains_key("Alpha/First (2001)/a.lrc"), "{after:?}");
+    assert!(after.contains_key("Alpha/First (2001)/album.nfo"));
     assert!(!lib.root.join("messy/album.nfo").exists());
 }
 
@@ -1883,7 +1930,7 @@ async fn second_copy_run_plans_no_duplicates(pool: PgPool) {
     assert_eq!(tree(&lib.target), copied);
 
     // A file changed in the target is still a collision, and is not overwritten.
-    let edited = lib.target.join("Alpha/2001 - First/01 - One.flac");
+    let edited = lib.target.join("Alpha/First (2001)/01 One.flac");
     std::fs::write(&edited, b"edited").unwrap();
     let third = new_run(&lib, "copy").await;
     let planned = rows(&lib, third).await;
@@ -1909,7 +1956,7 @@ async fn sidecar_undo_checks_content(pool: PgPool) {
     let run = new_run(&lib, "move").await;
     apply_run(&lib, run).await;
     assert_eq!(state(&lib, run).await, "done");
-    let moved = lib.root.join("Alpha/2001 - First/cover.jpg");
+    let moved = lib.root.join("Alpha/First (2001)/cover.jpg");
     std::fs::write(&moved, b"someone else's picture").unwrap();
 
     undo_run(&lib, run).await;
@@ -1938,17 +1985,17 @@ async fn hard_linked_duplicates_keep_waiting(pool: PgPool) {
         (
             "a/a.flac",
             tags("Alpha", "First", "2001", "1", "One"),
-            "Alpha/2001 - First/01 - One.flac",
+            "Alpha/First (2001)/01 One.flac",
         ),
         (
-            "Alpha/2001 - First/01 - Three.flac",
+            "Alpha/First (2001)/01 Three.flac",
             tags("Alpha", "First", "2001", "2", "Two"),
-            "Alpha/2001 - First/02 - Two.flac",
+            "Alpha/First (2001)/02 Two.flac",
         ),
         (
             "c/c.flac",
             tags("Alpha", "First", "2001", "1", "Three"),
-            "Alpha/2001 - First/01 - Three.flac",
+            "Alpha/First (2001)/01 Three.flac",
         ),
     ];
     let lib = library(&pool, &files).await;
@@ -1986,7 +2033,7 @@ async fn resume_fsyncs_up_to_root(pool: PgPool) {
     db::set_sha(&pool, row.id, &sha(&lib.root.join(&row.from_path)))
         .await
         .unwrap();
-    let folder = lib.root.join("Alpha/2001 - First");
+    let folder = lib.root.join("Alpha/First (2001)");
     std::fs::create_dir_all(&folder).unwrap();
 
     let synced: Arc<std::sync::Mutex<Vec<PathBuf>>> = Arc::default();
@@ -2037,7 +2084,7 @@ async fn unchanged_row_reverified_before_switch_root(pool: PgPool) {
     assert!(rows(&lib, second).await.iter().all(|r| r.sha256.is_some()));
 
     // A target is edited after the apply: it no longer counts as copied.
-    let edited = lib.target.join("Alpha/2001 - First/01 - One.flac");
+    let edited = lib.target.join("Alpha/First (2001)/01 One.flac");
     let mut bytes = std::fs::read(&edited).unwrap();
     bytes[10] ^= 1;
     std::fs::write(&edited, bytes).unwrap();
@@ -2049,7 +2096,7 @@ async fn unchanged_row_reverified_before_switch_root(pool: PgPool) {
     let row = rows(&lib, second)
         .await
         .into_iter()
-        .find(|r| r.to_path.ends_with("01 - One.flac"))
+        .find(|r| r.to_path.ends_with("01 One.flac"))
         .unwrap();
     assert_eq!(row.state, "skipped");
     assert_eq!(
@@ -2058,7 +2105,7 @@ async fn unchanged_row_reverified_before_switch_root(pool: PgPool) {
     );
 
     // A deleted target is caught the same way.
-    std::fs::remove_file(lib.target.join("Beta/2005 - Second/01 - Three.mp3")).unwrap();
+    std::fs::remove_file(lib.target.join("Beta/Second (2005)/01 Three.mp3")).unwrap();
     let err = apply::run_action(&lib.ctx, second, Action::SwitchRoot, &Hooks::default()).await;
     assert!(matches!(err, Err(OrganizeError::Invalid(_))), "{err:?}");
     assert_eq!(track_paths(&pool).await, before);
@@ -2073,13 +2120,13 @@ async fn unchanged_row_reverified_at_apply(pool: PgPool) {
     let lib = library(&pool, &files).await;
     let (_, second) = copied_twice(&lib).await;
     // The target is edited between the preview and the apply.
-    let edited = lib.target.join("Alpha/2001 - First/02 - Two.flac");
+    let edited = lib.target.join("Alpha/First (2001)/02 Two.flac");
     std::fs::write(&edited, b"edited").unwrap();
     apply_run(&lib, second).await;
     let row = rows(&lib, second)
         .await
         .into_iter()
-        .find(|r| r.to_path.ends_with("02 - Two.flac"))
+        .find(|r| r.to_path.ends_with("02 Two.flac"))
         .unwrap();
     assert_eq!(row.state, "skipped");
     assert_eq!(std::fs::read(&edited).unwrap(), b"edited");
@@ -2097,12 +2144,12 @@ async fn duplicate_tag_tracks_second_copy_run_keeps_one_to_one(pool: PgPool) {
             (
                 "x/a.flac",
                 tags("Alpha", "First", "2001", "1", "Same"),
-                "Alpha/2001 - First/01 - Same.flac",
+                "Alpha/First (2001)/01 Same.flac",
             ),
             (
                 "y/b.flac",
                 tags("Alpha", "First", "2001", "1", "Same"),
-                "Alpha/2001 - First/01 - Same (2).flac",
+                "Alpha/First (2001)/01 Same (2).flac",
             ),
         ];
         // Each pass in its own library and database state.
@@ -2203,8 +2250,8 @@ async fn mixed_disc_total_uses_the_album_maximum(pool: PgPool) {
     assert_eq!(
         to,
         vec![
-            "Alpha/2001 - First/1-01 - One.mp3",
-            "Alpha/2001 - First/1-02 - Two.mp3"
+            "Alpha/First (2001)/1-01 One.mp3",
+            "Alpha/First (2001)/1-02 Two.mp3"
         ]
     );
 }
@@ -2212,11 +2259,11 @@ async fn mixed_disc_total_uses_the_album_maximum(pool: PgPool) {
 // ---------------------------------------------------------------------------------------------
 // Task 11: symlinks (D-123) and scoped sidecars
 
-/// Moves the target's `Alpha/2001 - First` out of the target root and puts a symlink to it
+/// Moves the target's `Alpha/First (2001)` out of the target root and puts a symlink to it
 /// in its place: the same files, reached through a link.
 #[cfg(unix)]
 fn link_target_folder(lib: &Lib, outside: &Path) {
-    let folder = lib.target.join("Alpha/2001 - First");
+    let folder = lib.target.join("Alpha/First (2001)");
     let moved = outside.join("First");
     std::fs::rename(&folder, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, &folder).unwrap();
@@ -2235,7 +2282,7 @@ async fn symlinked_target_is_not_an_unchanged_copy_at_apply(pool: PgPool) {
     link_target_folder(&lib, outside.path());
     apply_run(&lib, second).await;
     for r in rows(&lib, second).await {
-        if r.to_path.starts_with("Alpha/2001 - First/") {
+        if r.to_path.starts_with("Alpha/First (2001)/") {
             assert_eq!(r.state, "skipped", "{r:?}");
             assert_eq!(
                 r.note.as_deref(),
@@ -2272,7 +2319,7 @@ async fn symlinked_target_is_not_copied_at_switch(pool: PgPool) {
     let linked: Vec<_> = rows(&lib, second)
         .await
         .into_iter()
-        .filter(|r| r.to_path.starts_with("Alpha/2001 - First/") && r.track_id.is_some())
+        .filter(|r| r.to_path.starts_with("Alpha/First (2001)/") && r.track_id.is_some())
         .collect();
     assert!(!linked.is_empty());
     for r in linked {

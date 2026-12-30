@@ -16,4 +16,5 @@ async fn pool_connections_carry_the_statement_limits(pool: sqlx::PgPool) {
     };
     assert_eq!(show("statement_timeout").await, "1min");
     assert_eq!(show("idle_in_transaction_session_timeout").await, "5min");
+    assert_eq!(show("jit").await, "off");
 }

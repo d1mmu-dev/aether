@@ -20,6 +20,35 @@ pub struct AlbumDetail {
     pub tracks: Vec<Track>,
 }
 
+impl AlbumDetail {
+    /// The album's tracks the library lacks (`missingTracks`, upstream's key; D-402), by disc
+    /// and number; entries that do not read as one are left out.
+    pub fn missing_tracks(&self) -> Vec<MissingTrack> {
+        self.album
+            .missing_tracks
+            .iter()
+            .filter_map(|v| serde_json::from_value(v.clone()).ok())
+            .collect()
+    }
+}
+
+/// One entry of `missingTracks`: upstream's `title`/`trackNumber` plus the disc and length.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingTrack {
+    #[serde(default = "first_disc", rename = "discNumber")]
+    pub disc: i32,
+    #[serde(default, rename = "trackNumber")]
+    pub number: i32,
+    pub title: String,
+    #[serde(default)]
+    pub duration_secs: Option<i32>,
+}
+
+fn first_disc() -> i32 {
+    1
+}
+
 /// `GET /api/library/artists/{id}`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +71,26 @@ pub struct ArtistDetail {
     /// Upstream "Fans also like": the stored similar artists, library ones resolved (server order, by match).
     #[serde(default)]
     pub similar_artists: Vec<SimilarArtist>,
+    /// The artist's MusicBrainz albums and EPs the library lacks (D-399), newest first; absent
+    /// on other servers.
+    #[serde(default)]
+    pub available_albums: Vec<AvailableAlbum>,
+}
+
+/// One entry of `availableAlbums`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AvailableAlbum {
+    pub rg_mbid: String,
+    pub title: String,
+    /// `Album` or `EP`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub year: Option<i32>,
+    /// A Cover Art Archive URL the server proxies.
+    #[serde(default)]
+    pub cover_url: Option<String>,
 }
 
 /// One entry of `similarArtists` (server `ResolvedSimilar`).
@@ -99,6 +148,60 @@ pub(crate) mod tests {
         through(include_str!(
             "../../tests/fixtures/library_artist_detail_response.json"
         ))
+    }
+
+    #[test]
+    fn missing_tracks_read_upstream_and_aether_entries() {
+        assert!(album_fixture().missing_tracks().is_empty());
+        let mut v: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/library_album_detail_response.json"
+        ))
+        .unwrap();
+        v["missingTracks"] = serde_json::json!([
+            {"title": "Gone", "trackNumber": 2, "discNumber": 2, "durationSecs": 200, "previewUrl": null},
+            {"title": "Upstream", "trackNumber": 5, "previewUrl": null},
+            {"trackNumber": 6},
+        ]);
+        let detail: AlbumDetail = decode(value_to_js(v)).unwrap();
+        assert_eq!(
+            detail.missing_tracks(),
+            [
+                MissingTrack {
+                    disc: 2,
+                    number: 2,
+                    title: "Gone".into(),
+                    duration_secs: Some(200)
+                },
+                MissingTrack {
+                    disc: 1,
+                    number: 5,
+                    title: "Upstream".into(),
+                    duration_secs: None
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn available_albums_decode_and_default_to_none() {
+        assert!(artist_fixture().available_albums.is_empty());
+        let mut v: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/library_artist_detail_response.json"
+        ))
+        .unwrap();
+        v["availableAlbums"] = serde_json::json!([{"rgMbid": ID, "title": "Missing",
+            "type": "EP", "year": null, "coverUrl": "https://coverartarchive.org/x"}]);
+        let detail: ArtistDetail = decode(value_to_js(v)).unwrap();
+        assert_eq!(
+            detail.available_albums,
+            [AvailableAlbum {
+                rg_mbid: ID.into(),
+                title: "Missing".into(),
+                kind: "EP".into(),
+                year: None,
+                cover_url: Some("https://coverartarchive.org/x".into()),
+            }]
+        );
     }
 
     #[test]

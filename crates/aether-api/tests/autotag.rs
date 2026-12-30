@@ -103,6 +103,8 @@ async fn apply_202_then_job_done_db_target(pool: PgPool) {
     };
     let (_, t) = common::user_with_token(&state, "admin").await;
     let s = TestServer::new(aether_api::router(state)).unwrap();
+    let detail = format!("albums/{}", a.album);
+    assert_eq!(get(&s, &t, &detail).await["lastRun"], Value::Null);
     let r = s
         .post(&format!("/api/library/autotag/albums/{}/apply", a.album))
         .authorization_bearer(&t)
@@ -129,6 +131,11 @@ async fn apply_202_then_job_done_db_target(pool: PgPool) {
         db::get_run(&pool, run).await.unwrap().unwrap().state,
         "done"
     );
+    // The album detail names its newest run, so the page can undo it after a reload.
+    let last = &get(&s, &t, &detail).await["lastRun"];
+    assert_eq!(last["id"], json!(run));
+    assert_eq!(last["state"], "done");
+    assert_eq!(last["target"], "db");
     assert_eq!(
         db::local_album(&pool, a.album)
             .await
@@ -173,6 +180,7 @@ async fn apply_202_then_job_done_db_target(pool: PgPool) {
         db::get_run(&pool, run).await.unwrap().unwrap().state,
         "undone"
     );
+    assert_eq!(get(&s, &t, &detail).await["lastRun"]["state"], "undone");
     assert_eq!(
         db::local_album(&pool, a.album)
             .await

@@ -15,9 +15,12 @@ pub mod auth_sessions;
 pub mod autotag;
 pub mod bookmarks;
 pub mod browse;
+pub mod discography;
+pub mod duplicates;
 pub mod enrichment;
 pub mod exclusions;
 pub mod genres;
+pub mod health;
 pub mod http_cache;
 pub mod identity;
 pub mod kids;
@@ -44,6 +47,7 @@ pub mod slskd_downloads;
 pub mod stages;
 pub mod stars;
 pub mod subsonic;
+pub mod tracklist;
 pub mod two_factor;
 pub mod unreadable;
 pub mod update_check;
@@ -56,6 +60,7 @@ pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 /// The application pool (audit D-3): a request waits at most 10 s for a connection, and no
 /// statement runs longer than 60 s unless its transaction raises the limit with `SET LOCAL`
 /// (the vibe, library and rerun transactions do). A transaction left idle for 5 min is ended.
+/// JIT is off (D-409).
 pub async fn connect(url: &str) -> sqlx::Result<PgPool> {
     PgPoolOptions::new()
         .max_connections(20)
@@ -69,6 +74,9 @@ pub async fn connect(url: &str) -> sqlx::Result<PgPool> {
                 sqlx::query("SET idle_in_transaction_session_timeout = '5min'")
                     .execute(&mut *conn)
                     .await?;
+                // D-409: LLVM JIT costs each connection ~40 MB and makes this library's
+                // queries slower (the matching-state check: ~360 ms with it, ~35 ms without).
+                sqlx::query("SET jit = off").execute(&mut *conn).await?;
                 Ok(())
             })
         })

@@ -546,6 +546,8 @@ struct Cleanup {
     pause: Duration,
     /// slskd answered the create.
     confirmed: bool,
+    /// The cancel was already answered 2xx ([`harvest`]): only the record is left to delete.
+    cancelled: bool,
 }
 
 impl Cleanup {
@@ -555,6 +557,7 @@ impl Cleanup {
         timeout: Duration,
         pause: Duration,
         confirmed: bool,
+        cancelled: bool,
     ) {
         let until = Instant::now() + timeout;
         // Spaced retries within the window; false once it is spent.
@@ -566,16 +569,18 @@ impl Cleanup {
             tokio::time::sleep_until(next).await;
             true
         };
-        loop {
-            let rb = endpoint.http.put(url.clone());
-            match endpoint.send(rb, MAX_BODY, until).await {
-                Answer::Body(_) => break,
-                Answer::Rejected => return,
-                Answer::Missing if confirmed => return,
-                Answer::Missing | Answer::Status | Answer::Silent | Answer::Bad => {}
-            }
-            if !wait().await {
-                return;
+        if !cancelled {
+            loop {
+                let rb = endpoint.http.put(url.clone());
+                match endpoint.send(rb, MAX_BODY, until).await {
+                    Answer::Body(_) => break,
+                    Answer::Rejected => return,
+                    Answer::Missing if confirmed => return,
+                    Answer::Missing | Answer::Status | Answer::Silent | Answer::Bad => {}
+                }
+                if !wait().await {
+                    return;
+                }
             }
         }
         loop {
@@ -602,6 +607,7 @@ impl Cleanup {
                 self.timeout,
                 self.pause,
                 self.confirmed,
+                self.cancelled,
             )
             .await;
         }
@@ -620,6 +626,7 @@ impl Drop for Cleanup {
                 self.timeout,
                 self.pause,
                 self.confirmed,
+                self.cancelled,
             ));
         }
     }
@@ -678,6 +685,7 @@ pub async fn search(
         timeout: limits.cleanup_timeout,
         pause: limits.poll_interval,
         confirmed: false,
+        cancelled: false,
     };
     // Not raced against `stop`: dropping an in-flight create would leave its outcome unknown.
     let created = endpoint
@@ -713,13 +721,84 @@ pub async fn search(
         return Err(error);
     }
 
+    let mut intake = Intake::new(limits);
     let end = tokio::select! {
         biased;
         () = stop.as_mut() => Ok(SearchEnd::Stopped),
-        end = poll(&endpoint, &search_path, limits, deadline, &mut on_response) => end,
+        end = poll(&endpoint, &search_path, limits, deadline, &mut intake, &mut on_response) => end,
+    };
+    let end = match end {
+        // Not raced against `stop`: bounded by one `request_timeout`.
+        Ok(SearchEnd::TimedOut) => {
+            harvest(
+                &endpoint,
+                &search_path,
+                limits,
+                &mut cleanup,
+                &mut intake,
+                &mut on_response,
+            )
+            .await
+        }
+        other => other,
     };
     cleanup.run().await;
     end
+}
+
+/// What one search has taken so far: each user's first response, at most `max_files` files.
+struct Intake {
+    seen_users: std::collections::HashSet<String>,
+    files_left: usize,
+}
+
+impl Intake {
+    fn new(limits: &SearchLimits) -> Self {
+        Intake {
+            seen_users: std::collections::HashSet::new(),
+            files_left: limits.max_files,
+        }
+    }
+
+    /// Takes a `/responses` answer (it repeats every response so far); `Some(Capped)` once a cap
+    /// is reached.
+    fn take(
+        &mut self,
+        body: &[u8],
+        limits: &SearchLimits,
+        on_response: &mut impl FnMut(SearchResponse),
+    ) -> Result<Option<SearchEnd>, SearchError> {
+        let wire: Vec<WireResponse> =
+            serde_json::from_slice(body).map_err(|_| SearchError::Unexpected)?;
+        for resp in wire {
+            if self.seen_users.len() >= limits.response_limit as usize || self.files_left == 0 {
+                return Ok(Some(SearchEnd::Capped));
+            }
+            // An invalid name skips the peer before it is stored or cloned.
+            let Some(username) = resp.username.filter(|u| bounded(u, MAX_USERNAME_BYTES)) else {
+                continue;
+            };
+            if !self.seen_users.insert(username.clone()) {
+                continue;
+            }
+            let files: Vec<SearchFile> = resp
+                .files
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(WireFile::into_file)
+                .take(self.files_left)
+                .collect();
+            self.files_left -= files.len();
+            on_response(SearchResponse {
+                username,
+                has_free_upload_slot: resp.has_free_upload_slot.unwrap_or(false),
+                upload_speed: resp.upload_speed.unwrap_or(0),
+                queue_length: resp.queue_length.unwrap_or(0),
+                files,
+            });
+        }
+        Ok((self.files_left == 0).then_some(SearchEnd::Capped))
+    }
 }
 
 async fn poll(
@@ -727,13 +806,12 @@ async fn poll(
     search_path: &str,
     limits: &SearchLimits,
     deadline: Instant,
+    intake: &mut Intake,
     on_response: &mut impl FnMut(SearchResponse),
 ) -> Result<SearchEnd, SearchError> {
     let budget = |now: Instant| deadline.min(now + limits.request_timeout);
     let responses_url = endpoint.url(&format!("{search_path}/responses"));
     let status_url = endpoint.url(search_path);
-    let mut seen_users = std::collections::HashSet::new();
-    let mut files_left = limits.max_files;
     loop {
         let now = Instant::now();
         if now >= deadline {
@@ -750,38 +828,8 @@ async fn poll(
             .await
         {
             Answer::Body(b) => {
-                let wire: Vec<WireResponse> =
-                    serde_json::from_slice(&b).map_err(|_| SearchError::Unexpected)?;
-                for resp in wire {
-                    if seen_users.len() >= limits.response_limit as usize || files_left == 0 {
-                        return Ok(SearchEnd::Capped);
-                    }
-                    // An invalid name skips the peer before it is stored or cloned.
-                    let Some(username) = resp.username.filter(|u| bounded(u, MAX_USERNAME_BYTES))
-                    else {
-                        continue;
-                    };
-                    if !seen_users.insert(username.clone()) {
-                        continue;
-                    }
-                    let files: Vec<SearchFile> = resp
-                        .files
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter_map(WireFile::into_file)
-                        .take(files_left)
-                        .collect();
-                    files_left -= files.len();
-                    on_response(SearchResponse {
-                        username,
-                        has_free_upload_slot: resp.has_free_upload_slot.unwrap_or(false),
-                        upload_speed: resp.upload_speed.unwrap_or(0),
-                        queue_length: resp.queue_length.unwrap_or(0),
-                        files,
-                    });
-                }
-                if files_left == 0 {
-                    return Ok(SearchEnd::Capped);
+                if let Some(end) = intake.take(&b, limits, on_response)? {
+                    return Ok(end);
                 }
             }
             Answer::Rejected => return Err(SearchError::Rejected),
@@ -803,6 +851,58 @@ async fn poll(
             Answer::Rejected => return Err(SearchError::Rejected),
             Answer::Bad | Answer::Missing | Answer::Status | Answer::Silent => {}
         }
+    }
+}
+
+/// After the deadline: slskd 0.26.2 answers `/responses` only for a finished search (`[]` while
+/// it runs), so a search still running at the deadline is cancelled (`PUT`, which finishes it
+/// with what it has) and its responses read once it reports complete, within one
+/// `request_timeout`. Whatever fails here leaves the search as it was: timed out. The cancel is
+/// the cleanup's own: answered 2xx, the cleanup only deletes; refused (401/403) or gone (404),
+/// the cleanup ends as it would on that answer; otherwise the cleanup retries it.
+async fn harvest(
+    endpoint: &Endpoint,
+    search_path: &str,
+    limits: &SearchLimits,
+    cleanup: &mut Cleanup,
+    intake: &mut Intake,
+    on_response: &mut impl FnMut(SearchResponse),
+) -> Result<SearchEnd, SearchError> {
+    let until = Instant::now() + limits.request_timeout;
+    let url = endpoint.url(search_path);
+    match endpoint
+        .send(endpoint.http.put(url.clone()), MAX_BODY, until)
+        .await
+    {
+        Answer::Body(_) => cleanup.cancelled = true,
+        Answer::Rejected | Answer::Missing => {
+            cleanup.disarm();
+            return Ok(SearchEnd::TimedOut);
+        }
+        Answer::Status | Answer::Silent | Answer::Bad => return Ok(SearchEnd::TimedOut),
+    }
+    let responses_url = endpoint.url(&format!("{search_path}/responses"));
+    loop {
+        if let Answer::Body(b) = endpoint
+            .send(endpoint.http.get(url.clone()), limits.max_body, until)
+            .await
+            && serde_json::from_slice::<Status>(&b).is_ok_and(|s| s.is_complete)
+        {
+            let rb = endpoint.http.get(responses_url.clone());
+            return match endpoint.send(rb, limits.max_responses_body, until).await {
+                Answer::Body(b) => Ok(intake
+                    .take(&b, limits, on_response)?
+                    .unwrap_or(SearchEnd::TimedOut)),
+                Answer::Rejected => Err(SearchError::Rejected),
+                Answer::Bad => Err(SearchError::Unexpected),
+                Answer::Missing | Answer::Status | Answer::Silent => Ok(SearchEnd::TimedOut),
+            };
+        }
+        let next = Instant::now() + limits.poll_interval;
+        if next >= until {
+            return Ok(SearchEnd::TimedOut);
+        }
+        tokio::time::sleep_until(next).await;
     }
 }
 

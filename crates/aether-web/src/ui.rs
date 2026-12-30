@@ -48,6 +48,8 @@ pub struct Ctx {
     pub playlists_rev: Value<u32>,
     /// Bumped after profile CRUD so both persistent header switchers refetch.
     pub profiles_rev: Value<u32>,
+    /// The page's own breadcrumb steps (D-406).
+    pub crumbs: crate::breadcrumbs::Tail,
     /// The search box of the top bar; the search page shows the results for it.
     pub query: Value<String>,
     /// Sort and page size of the collection tabs, and whether the Refine panel is open.
