@@ -1065,10 +1065,17 @@ async fn a_grab_turns_to_the_next_peer_when_the_first_gives_nothing(pool: PgPool
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(peers().await, ["busy-peer", "next-peer"]);
-    assert_eq!(
-        status(&server).await,
-        json!({ "state": "queued", "files": 2, "skipped": 0, "done": 0, "failed": 0, "pending": 2 })
-    );
+    // The downloads are stored a moment before the grab follows them.
+    let followed = json!({ "state": "queued", "files": 2, "skipped": 0, "done": 0, "failed": 0, "pending": 2 });
+    let mut last = status(&server).await;
+    for _ in 0..100 {
+        if last == followed {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        last = status(&server).await;
+    }
+    assert_eq!(last, followed);
 }
 
 /// D-404: one song of an album, MP3 asked: the matching MP3 file, into `<artist>/<album>/`.
