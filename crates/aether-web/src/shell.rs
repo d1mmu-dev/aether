@@ -205,7 +205,7 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
                 </main>
                 {side_panel(ctx, panel_open, clearing.clone())}
             </div>
-            {ctx.player.desktop_bar(vibe_button(ctx), crate::pages::full_player::entry(ctx, full_open.clone()), crate::play_count::play_count_line(ctx, "player-play-count", "mt-0.5"), crate::favorites::heart(ctx, ctx.player.current().map(|i| i.map(|i| i.id)), "md"), ctx.prefs.locale.to_computed())}
+            {ctx.player.desktop_bar(dom! { <div class="flex items-center gap-3">{vibe_button(ctx)}{crate::pages::settings::equalizer::button(ctx, false)}</div> }, crate::pages::full_player::entry(ctx, full_open.clone()), crate::play_count::play_count_line(ctx, "player-play-count", "mt-0.5"), crate::favorites::heart(ctx, ctx.player.current().map(|i| i.map(|i| i.id)), "md"), ctx.prefs.locale.to_computed())}
             {ctx.player.mobile_mini(ctx.prefs.locale.to_computed(), queue_button(ctx, sheet_open.clone()), { let (ctx, full_open) = (ctx.clone(), full_open.clone()); Rc::new(move || crate::pages::full_player::entry(&ctx, full_open.clone())) })}
             {bottom_nav(&ctx.prefs, route)}
             {queue_sheet(ctx, sheet_open, clearing.clone())}

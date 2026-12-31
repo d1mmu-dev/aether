@@ -136,6 +136,7 @@ pub fn render() -> DomNode {
                 get_driver().spawn(bind!(ctx, async move {
                     let generation = ctx.prefs.begin_session(token.is_some());
                     if token.is_none() {
+                        crate::equalizer::apply(None);
                         return;
                     }
                     match ctx
@@ -156,6 +157,13 @@ pub fn render() -> DomNode {
                             ctx.prefs.load_failed(generation);
                         }
                     }
+                    // The profile's equalizer (D-418); a failed read plays flat.
+                    let eq = ctx
+                        .client
+                        .get::<aether_api_types::equalizer::Equalizer>(crate::equalizer::PATH)
+                        .await
+                        .ok();
+                    crate::equalizer::apply(eq.as_ref());
                 }));
             }));
         // The root lives as long as the page; keep its subscription for that long.

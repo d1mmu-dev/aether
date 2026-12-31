@@ -5,6 +5,7 @@
 
 pub mod app_tokens;
 pub mod auth;
+pub mod equalizer;
 pub mod error;
 pub mod library;
 pub mod mixes;

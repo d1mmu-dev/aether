@@ -18,6 +18,7 @@ pub mod browse;
 pub mod discography;
 pub mod duplicates;
 pub mod enrichment;
+pub mod equalizer;
 pub mod exclusions;
 pub mod genres;
 pub mod health;

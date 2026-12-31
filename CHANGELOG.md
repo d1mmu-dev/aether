@@ -3,6 +3,12 @@
 Every difference from upstream kima-hub is recorded in [docs/DIVERGENCES.md](docs/DIVERGENCES.md) under the
 `D-…` number given here.
 
+## Unreleased
+
+- Equalizer in the web player: ten bands, presets and a pre-amp in Settings > Playback and from a button in the
+  player, applied at once and saved for each profile; your own slider settings stay under "Custom"
+  (`/api/settings/equalizer`, D-418).
+
 ## 0.3.0 — 2026-12-17
 
 The first release under the Aether name, and the first with the Rust/WASM web app (kima-web) as the only

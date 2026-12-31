@@ -9,6 +9,7 @@ mod breadcrumbs;
 mod carousel;
 mod components;
 mod country;
+mod equalizer;
 mod favorites;
 mod i18n;
 mod icons;
