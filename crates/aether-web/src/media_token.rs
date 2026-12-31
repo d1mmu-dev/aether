@@ -112,7 +112,8 @@ impl MediaTokens {
             .call()
             .await
             .into(|status, body| match body {
-                vertigo::RequestBody::Json(json) => Some(Ok((status, json))),
+                vertigo::ResponseBody::Json(json) => Some(Ok((status, json))),
+                vertigo::ResponseBody::Text(_) => None,
             });
         if let Ok((200, json)) = reply
             && let Ok(ticket) = crate::api::codec::decode::<Ticket>(json)

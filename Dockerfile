@@ -31,12 +31,12 @@ COPY scripts/build-soxr.sh /src/scripts/build-soxr.sh
 COPY native/soxr /src/native/soxr
 RUN sh /src/scripts/build-soxr.sh /opt/aether/soxr
 
-# Toolchain for `vertigo build`: vertigo-cli (same version as the `vertigo` crate, =0.14.5 in
+# Toolchain for `vertigo build`: vertigo-cli (same version as the `vertigo` crate, =0.15.4 in
 # crates/aether-web/Cargo.toml) and wasm-opt from a binaryen release (bookworm's apt binaryen is too old).
 # wasm-opt rewrites the shipped WASM, so its tarball is pinned by SHA-256 (audit E-4).
 FROM rust:1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS web-toolchain
 RUN rustup target add wasm32-unknown-unknown \
- && cargo install vertigo-cli --version 0.14.5 --locked \
+ && cargo install vertigo-cli --version 0.15.4 --locked \
  && case "$(uname -m)" in \
       x86_64) arch=x86_64 sha=2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489 ;; \
       aarch64) arch=aarch64 sha=89c07ea56faf38d0fbecf36ca8ec0721756716185f265b568e133d427f299bf8 ;; \

@@ -1,6 +1,6 @@
 //! M9 Task 3: the embedded vertigo SSR server and the allow-list proxy in front of it.
 //!
-//! * the proxy forwards exactly the `aether-web` routes (and the two build assets) and nothing else;
+//! * the proxy forwards exactly the `aether-web` routes (and the build's wasm and JavaScript) and nothing else;
 //! * a page fetched through it is markup rendered by the wasm in wasmtime, not an empty shell;
 //! * a dead SSR task ends the process with a non-zero status (crash and restart).
 //!
@@ -105,7 +105,11 @@ async fn stub_ssr() -> (u16, Arc<AtomicUsize>) {
     (base.rsplit(':').next().unwrap().parse().unwrap(), hits)
 }
 
-const ASSETS: [&str; 2] = ["/build/aether_web.AAAA.wasm", "/build/wasm_run.BBBB.js"];
+const ASSETS: [&str; 3] = [
+    "/build/aether_web.AAAA.wasm",
+    "/build/wasm_run.BBBB.js",
+    "/build/runtime.CCCC.js",
+];
 
 #[sqlx::test(migrator = "aether_db::MIGRATOR")]
 async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
@@ -126,7 +130,7 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         }
     };
 
-    // Proxied: the pages, below-page paths with a query, and exactly the two build assets.
+    // Proxied: the pages, below-page paths with a query, and exactly the build assets.
     for path in [
         "/",
         "/login",
@@ -160,6 +164,7 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "/changelog",
         ASSETS[0],
         ASSETS[1],
+        ASSETS[2],
     ] {
         let before = hits.load(Ordering::SeqCst);
         let (status, body) = get(path).await;
@@ -303,9 +308,23 @@ fn build_dir() -> Option<PathBuf> {
 async fn login_is_server_rendered_markup(pool: PgPool) {
     let Some(dir) = build_dir() else { return };
     let stop = CancellationToken::new();
-    let ssr = WebSsr::start(&dir, free_port(), "http://127.0.0.1:1".into(), stop.clone())
-        .await
-        .expect("the embedded SSR server starts");
+    let cache = tempfile::tempdir().unwrap();
+    let compiled = cache.path().join("ssr.cwasm");
+    let status = Command::new(env!("CARGO_BIN_EXE_aether"))
+        .args([web_ssr::PRECOMPILE_SUBCOMMAND.as_ref(), dir.as_os_str()])
+        .arg(&compiled)
+        .status()
+        .unwrap();
+    assert!(status.success() && compiled.is_file(), "{status}");
+    let ssr = WebSsr::start(
+        &dir,
+        free_port(),
+        "http://127.0.0.1:1".into(),
+        Some(compiled),
+        stop.clone(),
+    )
+    .await
+    .expect("the embedded SSR server starts");
     let app =
         aether_server::app_with_web(AppState::new(pool, "s"), &config(), Some(ssr.proxy.clone()));
     let base = serve(app).await;
@@ -314,6 +333,23 @@ async fn login_is_server_rendered_markup(pool: PgPool) {
     assert_eq!(res.status(), StatusCode::OK);
     let content_type = res.headers()["content-type"].to_str().unwrap().to_owned();
     assert!(content_type.starts_with("text/html"), "{content_type}");
+    // Every script of the build is served: `wasm_run.js` imports its chunks by these paths, and
+    // without them the page never starts.
+    let prefix = dir.to_str().unwrap();
+    let mut scripts = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if name.ends_with(".js") {
+            let script = reqwest::get(format!("{base}{prefix}/{name}"))
+                .await
+                .unwrap();
+            assert_eq!(script.status(), StatusCode::OK, "{name}");
+            let kind = script.headers()["content-type"].to_str().unwrap();
+            assert!(kind.contains("javascript"), "{name}: {kind}");
+            scripts += 1;
+        }
+    }
+    assert!(scripts > 1, "wasm_run.js and its chunks, found {scripts}");
     // The app-wide headers still apply to proxied pages.
     assert_eq!(res.headers()["x-content-type-options"], "nosniff");
     let html = res.text().await.unwrap();
@@ -639,6 +675,7 @@ async fn start_fails_on_a_busy_port_and_on_a_bad_build() {
         empty.path(),
         port,
         "http://127.0.0.1:1".into(),
+        None,
         stop.clone(),
     )
     .await
@@ -652,7 +689,7 @@ async fn start_fails_on_a_busy_port_and_on_a_bad_build() {
     // A real build dir but an occupied port: refused at once, not after vertigo's 20 s wait.
     let Some(dir) = build_dir() else { return };
     let started = Instant::now();
-    let err = WebSsr::start(&dir, port, "http://127.0.0.1:1".into(), stop)
+    let err = WebSsr::start(&dir, port, "http://127.0.0.1:1".into(), None, stop)
         .await
         .err()
         .expect("port in use");
