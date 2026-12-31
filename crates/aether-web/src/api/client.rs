@@ -192,7 +192,8 @@ impl ApiClient {
         }
         let (status, json) = response
             .into(|status, body| match body {
-                vertigo::RequestBody::Json(json) => Some(Ok((status, json))),
+                vertigo::ResponseBody::Json(json) => Some(Ok((status, json))),
+                vertigo::ResponseBody::Text(_) => None,
             })
             .map_err(|message| ApiError {
                 status: None,
@@ -225,7 +226,8 @@ pub async fn refresh_from_cookie() -> Option<String> {
         .await;
     let (status, json) = response
         .into(|status, body| match body {
-            vertigo::RequestBody::Json(json) => Some(Ok((status, json))),
+            vertigo::ResponseBody::Json(json) => Some(Ok((status, json))),
+            vertigo::ResponseBody::Text(_) => None,
         })
         .ok()?;
     if status != 200 {

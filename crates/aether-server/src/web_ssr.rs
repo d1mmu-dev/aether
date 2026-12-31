@@ -12,7 +12,7 @@
 
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,50 +20,67 @@ use anyhow::{Context, anyhow, bail};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use vertigo_cli::CommonOpts;
-use vertigo_cli::serve::{MountConfigBuilder, ServeOpts, ServeOptsInner};
+use vertigo_cli::serve::{MountConfig, MountConfigBuilder, ServeOpts, ServeOptsInner};
 
 use crate::web_proxy::WebProxy;
 
 /// The `aether` subcommand that compiles the SSR module in a child process (D-407).
 pub const PRECOMPILE_SUBCOMMAND: &str = "precompile-ssr";
 
-/// `aether precompile-ssr <wasm> <out>`: the process exit code (0 when written).
+/// `aether precompile-ssr <build dir> <out>`: the process exit code (0 when written).
 pub fn precompile_main(mut args: impl Iterator<Item = std::ffi::OsString>) -> i32 {
-    let (Some(wasm), Some(out)) = (args.next(), args.next()) else {
-        eprintln!("usage: aether {PRECOMPILE_SUBCOMMAND} <wasm> <out>");
+    let (Some(dir), Some(out)) = (args.next(), args.next()) else {
+        eprintln!("usage: aether {PRECOMPILE_SUBCOMMAND} <build dir> <out>");
         return 2;
     };
-    match vertigo_cli::serve::precompile(Path::new(&wasm), Path::new(&out)) {
+    // vertigo logs why it failed; its error is only a code.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .init();
+    match mount(Path::new(&dir)).and_then(|mount| {
+        mount
+            .save_compiled_wasm(PathBuf::from(out))
+            .map_err(|e| anyhow!("{e:?}"))
+    }) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("{e}");
+            eprintln!("{e:#}");
             1
         }
     }
 }
 
-/// Makes the SSR server load its module from `cache_dir` (D-407), compiled there first by a
+/// The `vertigo build` output in `build_dir`, read from its `index.json`.
+fn mount(build_dir: &Path) -> anyhow::Result<MountConfig> {
+    let dir = utf8(build_dir)?;
+    MountConfigBuilder::new("/", dir)
+        .build()
+        .map_err(|e| anyhow!("{dir} is not a `vertigo build` output (no usable index.json): {e:?}"))
+}
+
+fn utf8(build_dir: &Path) -> anyhow::Result<&str> {
+    build_dir
+        .to_str()
+        .ok_or_else(|| anyhow!("AETHER_WEB_BUILD_DIR is not valid UTF-8"))
+}
+
+/// The SSR module in `cache_dir` for [`WebSsr::start`] to load (D-407), compiled there first by a
 /// child process when this wasm and binary have none. Compiling in this process would leave
 /// Cranelift's peak heap (~100-300 MB, more with more cores) held by glibc for good. A failure
-/// is logged and the server compiles in process, as before.
-pub async fn precompile(build_dir: &Path, cache_dir: &Path) {
+/// is logged and the server compiles in process.
+pub async fn precompile(build_dir: &Path, cache_dir: &Path) -> Option<PathBuf> {
     match precompiled(build_dir, cache_dir).await {
-        Ok(module) => vertigo_cli::serve::use_precompiled(module),
+        Ok(module) => Some(module),
         Err(e) => {
             tracing::warn!(error = %format!("{e:#}"), "SSR module not precompiled, compiling in process");
+            None
         }
     }
 }
 
-async fn precompiled(build_dir: &Path, cache_dir: &Path) -> anyhow::Result<std::path::PathBuf> {
+async fn precompiled(build_dir: &Path, cache_dir: &Path) -> anyhow::Result<PathBuf> {
     use sha2::{Digest, Sha256};
-    let dest = build_dir
-        .to_str()
-        .ok_or_else(|| anyhow!("AETHER_WEB_BUILD_DIR is not valid UTF-8"))?;
-    let mount = MountConfigBuilder::new("/", dest.to_owned())
-        .build()
-        .map_err(|e| anyhow!("{dest} has no usable index.json: {e:?}"))?;
-    let wasm = std::path::PathBuf::from(mount.get_wasm_fs_path());
+    let wasm = PathBuf::from(mount(build_dir)?.get_wasm_fs_path());
     let exe = std::env::current_exe().context("locating this binary")?;
     // The module is the wasm compiled by this binary's wasmtime: both name the file.
     let mut key = Sha256::new();
@@ -83,21 +100,18 @@ async fn precompiled(build_dir: &Path, cache_dir: &Path) -> anyhow::Result<std::
     tokio::fs::create_dir_all(cache_dir)
         .await
         .with_context(|| format!("creating {}", cache_dir.display()))?;
-    let partial = cache_dir.join(format!("{name}.partial"));
     let started = std::time::Instant::now();
     let status = tokio::process::Command::new(&exe)
         .arg(PRECOMPILE_SUBCOMMAND)
-        .arg(&wasm)
-        .arg(&partial)
+        .arg(build_dir)
+        .arg(&module)
         .kill_on_drop(true)
         .status()
         .await
         .context("starting the SSR compile process")?;
     if !status.success() {
-        let _ = tokio::fs::remove_file(&partial).await;
         bail!("the SSR compile process failed: {status}");
     }
-    tokio::fs::rename(&partial, &module).await?;
     tracing::info!(module = %module.display(), secs = started.elapsed().as_secs(), "SSR module compiled");
     // Older modules (another release) are of no further use.
     let mut dir = tokio::fs::read_dir(cache_dir).await?;
@@ -109,6 +123,22 @@ async fn precompiled(build_dir: &Path, cache_dir: &Path) -> anyhow::Result<std::
         }
     }
     Ok(module)
+}
+
+/// The public paths of the build's files, the only assets the proxy lets through: the wasm and
+/// `wasm_run.js` that `index.json` names, and the chunks `wasm_run.js` imports from next to it.
+fn assets(build_dir: &Path) -> anyhow::Result<Vec<String>> {
+    let mount = mount(build_dir)?;
+    let run_js = mount.get_run_js_http_path();
+    let base = run_js.rsplit_once('/').map_or("", |(base, _)| base);
+    let mut assets = vec![mount.get_wasm_http_path()];
+    for entry in std::fs::read_dir(build_dir)? {
+        let name = entry?.file_name();
+        if let Some(name) = name.to_str().filter(|name| name.ends_with(".js")) {
+            assets.push(format!("{base}/{name}"));
+        }
+    }
+    Ok(assets)
 }
 
 /// How long the first start may take: wasmtime compiles the wasm before the port opens.
@@ -134,23 +164,16 @@ impl WebSsr {
     /// working directory and an absolute one appears in the public asset URLs.
     /// `fetch_base` is the origin relative fetches made during rendering resolve against
     /// (`aether-server` itself, so `/api/...` reaches the real API).
+    /// `compiled` is the SSR module from [`precompile`]; without a usable one it is compiled here.
     pub async fn start(
         build_dir: &Path,
         port: u16,
         fetch_base: String,
+        compiled: Option<PathBuf>,
         shutdown: CancellationToken,
     ) -> anyhow::Result<Self> {
-        let dest_dir = build_dir
-            .to_str()
-            .ok_or_else(|| anyhow!("AETHER_WEB_BUILD_DIR is not valid UTF-8"))?
-            .to_owned();
-        // Reads `index.json`; the file names it holds are the only assets the proxy lets through.
-        let mount = MountConfigBuilder::new("/", dest_dir.clone())
-            .build()
-            .map_err(|e| {
-                anyhow!("{dest_dir} is not a `vertigo build` output (no usable index.json): {e:?}")
-            })?;
-        let assets = vec![mount.get_wasm_http_path(), mount.get_run_js_http_path()];
+        let dest_dir = utf8(build_dir)?.to_owned();
+        let assets = assets(build_dir)?;
 
         // vertigo would wait 20 s for a busy port and only then fail; say so at once instead.
         drop(
@@ -168,13 +191,14 @@ impl WebSsr {
                 wasm_preload: false,
                 disable_hydration: false,
                 ssr_fetch_base: Some(fetch_base),
-                // vertigo-cli 0.14 options, kept at the 0.13 behaviour: no SSR-readable cookies, every
+                // Options since vertigo-cli 0.14, kept at the 0.13 behaviour: no SSR-readable cookies, every
                 // cookie on SSR fetches, responses compressed per request rather than at startup.
                 ssr_cookie: vec![],
                 ssr_fetch_cookie: vec![],
                 pretty_html: false,
                 disable_compression: false,
                 precompress: false,
+                compiled_wasm: compiled,
                 threads: Some(2),
             },
             common: CommonOpts {

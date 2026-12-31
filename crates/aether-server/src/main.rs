@@ -85,11 +85,13 @@ async fn hub() -> anyhow::Result<()> {
     // server and the SSR task are one unit: see `web_ssr` for the crash-and-restart policy.
     let mut web_ssr = match &config.web_build_dir {
         Some(dir) => Some({
-            aether_server::web_ssr::precompile(dir, &config.data_dir.join("cache/ssr")).await;
+            let compiled =
+                aether_server::web_ssr::precompile(dir, &config.data_dir.join("cache/ssr")).await;
             aether_server::web_ssr::WebSsr::start(
                 dir,
                 config.web_ssr_port,
                 format!("http://127.0.0.1:{}", config.bind_addr.port()),
+                compiled,
                 stop.clone(),
             )
             .await

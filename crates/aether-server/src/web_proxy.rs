@@ -1,7 +1,7 @@
 //! Reverse proxy from `aether-server` to the embedded vertigo SSR server (M9 spec §6.1).
 //!
-//! Only the pages `aether-web` implements ([`WEB_ROUTES`]) and the two build assets the rendered
-//! HTML names (the hashed `.wasm` and `wasm_run.*.js`) are forwarded, and only for `GET`/`HEAD`.
+//! Only the pages `aether-web` implements ([`WEB_ROUTES`]) and the build's hashed `.wasm`
+//! and `.js` files (`wasm_run.*.js` and the chunks it imports) are forwarded, and only for `GET`/`HEAD`.
 //! Every other request reaches `aether-server`'s own routing unchanged (so `/api`, `/rest`,
 //! `/podcasts`, the legacy export, 404s ... never touch the SSR server).
 

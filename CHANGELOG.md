@@ -8,6 +8,9 @@ Every difference from upstream kima-hub is recorded in [docs/DIVERGENCES.md](doc
 - Equalizer in the web player: ten bands, presets and a pre-amp in Settings > Playback and from a button in the
   player, applied at once and saved for each profile; your own slider settings stay under "Custom"
   (`/api/settings/equalizer`, D-418).
+- vertigo 0.15.4 (from 0.14.5) with wasmtime 52. It brings upstream security fixes for text in `<style>` and
+  `<script>` in server-rendered pages. The patched copy of vertigo-cli is gone: loading the SSR module compiled
+  ahead is upstream now (D-407). Building from source needs Rust 1.98.
 
 ## 0.3.0 — 2026-12-17
 

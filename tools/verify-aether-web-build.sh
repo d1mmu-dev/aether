@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Asserts `vertigo build` in crates/aether-web produces build/index.json (the manifest `vertigo serve` renders
-# index.html from), a hashed .wasm and a hashed wasm_run.<hash>.js. (vertigo 0.13+ writes no static index.html or
+# index.html from), a hashed .wasm, a hashed wasm_run.<hash>.js and its runtime chunk. (vertigo 0.13+ writes no static index.html or
 # unhashed wasm_run.js; the plan's original artifact list was written against an older layout.)
 # VERTIGO overrides the CLI (default: `vertigo` on PATH); its version should match the vertigo crate.
 set -euo pipefail
@@ -31,6 +31,10 @@ if ! ls build/*.wasm 2>/dev/null | grep -Eq '/[^/]*\.[A-Za-z0-9_-]{8,}\.wasm$'; 
 fi
 if ! ls build/wasm_run.*.js 2>/dev/null | grep -Eq '/wasm_run\.[A-Za-z0-9_-]{8,}\.js$'; then
   echo "FAIL: no hashed wasm_run.<hash>.js in build/" >&2
+  fail=1
+fi
+if ! ls build/runtime.*.js >/dev/null 2>&1; then
+  echo "FAIL: no runtime.<hash>.js in build/ (wasm_run.js imports it; is the vertigo CLI older than 0.15?)" >&2
   fail=1
 fi
 [ "$fail" = 0 ] || { ls -la build >&2 || true; exit 1; }
