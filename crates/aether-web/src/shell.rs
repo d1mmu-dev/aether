@@ -363,6 +363,46 @@ fn on_search_input(ctx: &Ctx, text: String) {
     }
 }
 
+/// Empties the search and puts the cursor in `field` for the next phrase. Within the tap, or iOS shows
+/// no keyboard.
+fn clear_search(ctx: &Ctx, field: &str) {
+    crate::ui::bridge(
+        "focusFirstVisible",
+        vec![crate::ui::js(format!("input[name={field}]"))],
+    );
+    ctx.query.set(String::new());
+}
+
+/// The round "x" at the end of the search box `field`, there while it holds text. The button is as tall
+/// as the box, the circle in it is small.
+fn search_clear(ctx: &Ctx, field: &'static str) -> DomNode {
+    let typed = ctx.query.map(|q| !q.is_empty());
+    typed.render_value(bind!(ctx, |typed: bool| {
+        if !typed {
+            return dom! { <span class="hidden" /> };
+        }
+        let clear = bind!(ctx, |_| clear_search(&ctx, field));
+        dom! {
+            <button type="button" data-testid="search-clear" on_click={clear}
+                class="group absolute right-0 inset-y-0 w-11 flex items-center justify-center rounded-full"
+                aria-label={ctx.prefs.text(Msg::ClearSearch)} title={ctx.prefs.text(Msg::ClearSearch)}>
+                <span class="w-5 h-5 flex items-center justify-center rounded-full bg-white/20 text-white transition-colors group-hover:bg-white/30">
+                    {icon("x", "w-3 h-3")}
+                </span>
+            </button>
+        }
+    }))
+}
+
+/// Escape empties a search box that holds text.
+fn on_search_key(ctx: &Ctx, field: &str, event: &vertigo::KeyDownEvent) -> bool {
+    let clears = event.key == "Escape" && !vertigo::transaction(|c| ctx.query.get(c)).is_empty();
+    if clears {
+        clear_search(ctx, field);
+    }
+    clears
+}
+
 fn on_search_submit(ctx: &Ctx) {
     if !vertigo::transaction(|c| ctx.query.get(c)).trim().is_empty() {
         ctx.router.set(Route::Search);
@@ -378,6 +418,9 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>, version_chip: DomNode) -> 
     let scan = bind!(ctx, scanning, |_| start_scan(&ctx, scanning.clone()));
 
     let on_input = bind!(ctx, |v: String| on_search_input(&ctx, v));
+    let on_key = bind!(ctx, |event: vertigo::KeyDownEvent| on_search_key(
+        &ctx, "q", &event
+    ));
     let on_submit = bind!(ctx, || on_search_submit(&ctx));
     let sync_class = scanning.map(|s| {
         if s {
@@ -417,9 +460,10 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>, version_chip: DomNode) -> 
                 <form class="flex-1 max-w-md" on_submit={on_submit}>
                     <div class="relative">
                         {icon("search", "absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[var(--text-secondary)]")}
-                        <input type="text" name="q" value={ctx.query.to_computed()} on_input={on_input}
+                        <input type="text" name="q" value={ctx.query.to_computed()} on_input={on_input} on_key_down={on_key}
                             placeholder={ctx.prefs.text(Msg::SearchPlaceholder)} aria-label={ctx.prefs.text(Msg::NavSearch)} autocapitalize="none" autocomplete="off"
-                            class="w-full h-12 pl-12 pr-4 bg-[var(--bg-hover)] hover:bg-(--border-subtle) border-2 border-transparent focus:border-white/20 rounded-full text-sm text-white placeholder-gray-400 transition-all duration-200 outline-none" />
+                            class="w-full h-12 pl-12 pr-11 bg-[var(--bg-hover)] hover:bg-(--border-subtle) border-2 border-transparent focus:border-white/20 rounded-full text-sm text-white placeholder-gray-400 transition-all duration-200 outline-none" />
+                        {search_clear(ctx, "q")}
                     </div>
                 </form>
             </div>
@@ -441,15 +485,19 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>, version_chip: DomNode) -> 
 /// The phone and tablet bar: search, alerts and the profile. Pages are in the bottom navigation.
 fn top_bar_mobile(ctx: &Ctx) -> DomNode {
     let on_input = bind!(ctx, |v: String| on_search_input(&ctx, v));
+    let on_key = bind!(ctx, |event: vertigo::KeyDownEvent| on_search_key(
+        &ctx, "q-mobile", &event
+    ));
     let on_submit = bind!(ctx, || on_search_submit(&ctx));
     dom! {
         <header class="fixed top-0 left-0 right-0 bg-black flex items-center px-3 pt-[env(safe-area-inset-top)] z-(--z-header) h-[var(--topbar-h)] min-[1025px]:hidden">
             <form class="flex-1 min-w-0" on_submit={on_submit}>
                 <div class="relative">
                     {icon("search", "absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-secondary)]")}
-                    <input type="text" name="q-mobile" value={ctx.query.to_computed()} on_input={on_input}
+                    <input type="text" name="q-mobile" value={ctx.query.to_computed()} on_input={on_input} on_key_down={on_key}
                         placeholder={ctx.prefs.text(Msg::SearchPlaceholderShort)} aria-label={ctx.prefs.text(Msg::NavSearch)} autocapitalize="none" autocomplete="off"
-                        class="w-full h-11 pl-10 pr-3 bg-[var(--bg-hover)] hover:bg-(--border-subtle) border-2 border-transparent focus:border-white/20 rounded-full text-sm text-white placeholder-gray-400 transition-all duration-200 outline-none" />
+                        class="w-full h-11 pl-10 pr-11 bg-[var(--bg-hover)] hover:bg-(--border-subtle) border-2 border-transparent focus:border-white/20 rounded-full text-sm text-white placeholder-gray-400 transition-all duration-200 outline-none" />
+                    {search_clear(ctx, "q-mobile")}
                 </div>
             </form>
             {crate::alerts::bell(ctx, true)}
