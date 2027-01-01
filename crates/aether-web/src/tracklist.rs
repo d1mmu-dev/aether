@@ -30,10 +30,15 @@ struct RowTap {
 }
 
 impl RowTap {
-    fn tap(&mut self, now: u64, pointer: bool, modified: bool) -> bool {
+    /// Whether this tap plays: the second of a pair, or any one on a touch screen, where a double tap
+    /// zooms the page and nothing says to try one.
+    fn tap(&mut self, now: u64, pointer: bool, modified: bool, touch: bool) -> bool {
         if !pointer || modified {
             self.previous = None;
             return false;
+        }
+        if touch {
+            return true;
         }
         let paired = self
             .previous
@@ -55,13 +60,25 @@ fn row_play(
 ) -> impl Fn(vertigo::ClickEvent) + 'static {
     let taps = std::cell::RefCell::new(RowTap::default());
     let play = play_from(ctx, tracks, i, source);
+    let (player, id) = (ctx.player.clone(), tracks[i].id.to_string());
     move |event| {
+        let touch = matches!(
+            crate::ui::bridge("touch", Vec::new()),
+            vertigo::JsJson::True
+        );
         if taps.borrow_mut().tap(
             get_driver().utc_now(),
             event.position.is_some(),
             event.alt_key || event.ctrl_key || event.shift_key || event.meta_key,
+            touch,
         ) {
-            play(event);
+            let (current, _) = vertigo::transaction(|c| player.now_playing().get(c));
+            if touch && current.as_deref() == Some(id.as_str()) {
+                // A tap on the playing row pauses it instead of starting it over.
+                player.toggle();
+            } else {
+                play(event);
+            }
         }
     }
 }
@@ -478,21 +495,21 @@ pub fn compact_rows(ctx: &Ctx, tracks: Vec<Track>) -> DomNode {
             let badge = quality_badge(ctx, t);
             let add = add_to_playlist(ctx, t.id.to_string(), "w-8 h-8 rounded-md flex items-center justify-center text-[var(--text-secondary)] hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all");
             dom! {
-                <div data-track-row="true" on_click={row_tap} class="flex items-center gap-3 p-2 rounded-md group transition-colors hover:bg-white/5">
+                <div data-track-row="true" on_click={row_tap} class="flex items-center gap-3 p-2 rounded-md group transition-colors cursor-pointer hover:bg-white/5">
                     <button class="w-10 h-10 flex items-center justify-center flex-shrink-0" aria-label={ctx.prefs.text(Msg::Play)} title={ctx.prefs.text(Msg::Play)} on_click={play}>
-                        <span class="text-sm text-[var(--text-secondary)] group-hover:hidden">{n}</span>
-                        {icon("play", "w-4 h-4 text-white hidden group-hover:block ml-0.5")}
+                        <span class="text-sm text-[var(--text-secondary)] group-hover:hidden touch:hidden">{n}</span>
+                        {icon("play", "w-4 h-4 text-white hidden group-hover:block touch:block ml-0.5")}
                     </button>
                     {cover}
                     <div class="flex-1 min-w-0">
                         <p class={title_class}>{title}</p>
                         <p class="text-xs text-[var(--text-secondary)] truncate">
-                            <a on_click={stop_row_tap} class="hover:underline hover:text-white" href={artist_href}>{artist}</a>
+                            <a on_click={stop_row_tap} class="hover:underline hover:text-white touch:pointer-events-none" href={artist_href}>{artist}</a>
                             <span class="mx-1">"•"</span>
-                            <a on_click={stop_row_tap} class="hover:underline hover:text-white" href={album_href}>{album_title}</a>
+                            <a on_click={stop_row_tap} class="hover:underline hover:text-white touch:pointer-events-none" href={album_href}>{album_title}</a>
                         </p>
                     </div>
-                    {badge}
+                    <div class="max-md:hidden shrink-0">{badge}</div>
                     {add}
                     <span class="text-sm text-[var(--text-secondary)] flex-shrink-0">{len}</span>
                 </div>
@@ -583,32 +600,46 @@ mod tests {
     #[test]
     fn row_plays_only_on_the_second_pointer_tap_within_300_ms() {
         let mut row = RowTap::default();
-        assert!(!row.tap(1000, true, false));
-        assert!(row.tap(1300, true, false));
+        assert!(!row.tap(1000, true, false, false));
+        assert!(row.tap(1300, true, false, false));
         assert!(
-            !row.tap(1400, true, false),
+            !row.tap(1400, true, false, false),
             "a triple tap must not play twice"
         );
-        assert!(!row.tap(1800, true, false), "late tap starts a new pair");
-        assert!(row.tap(1900, true, false));
+        assert!(
+            !row.tap(1800, true, false, false),
+            "late tap starts a new pair"
+        );
+        assert!(row.tap(1900, true, false, false));
     }
 
     #[test]
     fn modified_keyboard_or_backwards_taps_never_complete_a_pair() {
         let mut row = RowTap::default();
-        assert!(!row.tap(1000, true, false));
-        assert!(!row.tap(1100, true, true));
-        assert!(!row.tap(1200, true, false));
-        assert!(!row.tap(1250, false, false));
-        assert!(!row.tap(1300, true, false));
-        assert!(!row.tap(1200, true, false));
+        assert!(!row.tap(1000, true, false, false));
+        assert!(!row.tap(1100, true, true, false));
+        assert!(!row.tap(1200, true, false, false));
+        assert!(!row.tap(1250, false, false, false));
+        assert!(!row.tap(1300, true, false, false));
+        assert!(!row.tap(1200, true, false, false));
+    }
+
+    #[test]
+    fn one_tap_plays_on_a_touch_screen() {
+        let mut row = RowTap::default();
+        assert!(row.tap(1000, true, false, true));
+        assert!(row.tap(5000, true, false, true));
+        assert!(
+            !row.tap(6000, false, false, true),
+            "the keyboard has the button"
+        );
     }
 
     #[test]
     fn taps_on_different_rows_do_not_form_a_pair() {
         let (mut a, mut b) = (RowTap::default(), RowTap::default());
-        assert!(!a.tap(1000, true, false));
-        assert!(!b.tap(1100, true, false));
+        assert!(!a.tap(1000, true, false, false));
+        assert!(!b.tap(1100, true, false, false));
     }
 
     fn answer(added: i64) -> AddItemsResponse {

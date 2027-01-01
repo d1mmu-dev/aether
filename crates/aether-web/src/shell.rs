@@ -1,7 +1,8 @@
-//! The signed-in shell: top bar, sidebar, side panel, bottom navigation, mobile drawer and the player bars,
+//! The signed-in shell: top bar, sidebar, side panel, bottom navigation, its "More" sheet and the player bars,
 //! built from the legacy `AuthenticatedLayout` markup. One DOM serves every viewport: desktop (above 1024px)
 //! shows the top bar, sidebar, side-panel rail and the player bar; tablet and phone (1024px and below) show
-//! the compact top bar, the drawer, the bottom navigation and the floating mini player. The switch is pure
+//! the compact top bar, the floating mini player and the bottom navigation, whose last tab opens the sheet
+//! with every other page (D-419). The switch is pure
 //! CSS (`tablet:` / `min-[1025px]:`), so the server-rendered markup is the final layout.
 
 use std::rc::Rc;
@@ -189,9 +190,9 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
             {ctx.player.media_bridge(ctx.prefs.locale.to_computed())}
             {shortcut_listener(ctx)}
             {top_bar_desktop(ctx, route.clone(), version_chip(&ctx.prefs, &wn, open_whats_new.clone()))}
-            {top_bar_mobile(ctx, route.clone())}
+            {top_bar_mobile(ctx)}
             {crate::alerts::panel(ctx)}
-            {drawer(ctx, &wn, open_whats_new)}
+            {more_sheet(ctx, route.clone(), &wn, open_whats_new)}
             <div class="flex-1 flex gap-2 p-2 pt-0 overflow-hidden tablet:contents">
                 {sidebar(ctx, route.clone())}
                 <main id="main-content" tabindex="-1"
@@ -207,7 +208,7 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
             </div>
             {ctx.player.desktop_bar(dom! { <div class="flex items-center gap-3">{vibe_button(ctx)}{crate::pages::settings::equalizer::button(ctx, false)}</div> }, crate::pages::full_player::entry(ctx, full_open.clone()), crate::play_count::play_count_line(ctx, "player-play-count", "mt-0.5"), crate::favorites::heart(ctx, ctx.player.current().map(|i| i.map(|i| i.id)), "md"), ctx.prefs.locale.to_computed())}
             {ctx.player.mobile_mini(ctx.prefs.locale.to_computed(), queue_button(ctx, sheet_open.clone()), { let (ctx, full_open) = (ctx.clone(), full_open.clone()); Rc::new(move || crate::pages::full_player::entry(&ctx, full_open.clone())) })}
-            {bottom_nav(&ctx.prefs, route)}
+            {bottom_nav(ctx, route)}
             {queue_sheet(ctx, sheet_open, clearing.clone())}
             </div>
             {crate::pages::full_player::overlay(ctx, full_open, clearing.clone())}
@@ -220,22 +221,12 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
 
 // ---- top bars ---------------------------------------------------------------------------------------------
 
-/// The round Home button beside the search field (upstream `TopBar`): white while on `/`. `compact` is the
-/// phone/tablet bar's smaller button.
-fn home_link_class(route: &Route, compact: bool) -> &'static str {
-    match (*route == Route::Home, compact) {
-        (true, true) => {
-            "w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 mr-2 bg-white text-black"
-        }
-        (true, false) => {
-            "w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 bg-white text-black"
-        }
-        (false, true) => {
-            "w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 mr-2 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white"
-        }
-        (false, false) => {
-            "w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white hover:scale-105"
-        }
+/// The round Home button beside the desktop search field (upstream `TopBar`): white while on `/`.
+fn home_link_class(route: &Route) -> &'static str {
+    if *route == Route::Home {
+        "w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 bg-white text-black"
+    } else {
+        "w-12 h-12 rounded-full flex items-center justify-center transition-all duration-200 flex-shrink-0 bg-[var(--bg-primary)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-white hover:scale-105"
     }
 }
 
@@ -419,7 +410,7 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>, version_chip: DomNode) -> 
                 {version_chip}
             </div>
             <div class="flex-1 flex items-center justify-center gap-3 max-w-3xl mx-auto">
-                <a class={route.map(|r| home_link_class(&r, false).to_owned())} data-testid="top-bar-home"
+                <a class={route.map(|r| home_link_class(&r).to_owned())} data-testid="top-bar-home"
                     aria-label={ctx.prefs.text(Msg::Home)} title={ctx.prefs.text(Msg::Home)} href={Route::Home.to_string()}>
                     {icon("house", "w-6 h-6")}
                 </a>
@@ -447,20 +438,12 @@ fn top_bar_desktop(ctx: &Ctx, route: Computed<Route>, version_chip: DomNode) -> 
     }
 }
 
-fn top_bar_mobile(ctx: &Ctx, route: Computed<Route>) -> DomNode {
+/// The phone and tablet bar: search, alerts and the profile. Pages are in the bottom navigation.
+fn top_bar_mobile(ctx: &Ctx) -> DomNode {
     let on_input = bind!(ctx, |v: String| on_search_input(&ctx, v));
     let on_submit = bind!(ctx, || on_search_submit(&ctx));
-    let open_menu = bind!(ctx, |_| ctx.menu_open.set(true));
     dom! {
         <header class="fixed top-0 left-0 right-0 bg-black flex items-center px-3 pt-[env(safe-area-inset-top)] z-(--z-header) h-[var(--topbar-h)] min-[1025px]:hidden">
-            <button class="w-11 h-11 flex items-center justify-center bg-[var(--bg-secondary)] border border-[var(--border-interactive)] rounded-md text-white hover:bg-[var(--bg-tertiary)] transition-colors duration-200 mr-2 flex-shrink-0"
-                aria-label={ctx.prefs.text(Msg::OpenMenu)} on_click={open_menu}>
-                {icon("menu", "w-5 h-5")}
-            </button>
-            <a class={route.map(|r| home_link_class(&r, true).to_owned())} data-testid="top-bar-home-compact"
-                aria-label={ctx.prefs.text(Msg::Home)} title={ctx.prefs.text(Msg::Home)} href={Route::Home.to_string()}>
-                {icon("house", "w-5 h-5")}
-            </a>
             <form class="flex-1 min-w-0" on_submit={on_submit}>
                 <div class="relative">
                     {icon("search", "absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-secondary)]")}
@@ -823,7 +806,27 @@ fn queue_button(ctx: &Ctx, open: Value<bool>) -> Rc<dyn Fn() -> DomNode> {
     })
 }
 
-// ---- phone / tablet: bottom navigation and drawer ---------------------------------------------------------
+// ---- phone / tablet: bottom navigation and "More" ---------------------------------------------------------
+
+const TAB_ICON: &str = "w-5 h-5 mb-1 transition-all duration-200 landscape-short:mb-0";
+
+fn tab_class(active: bool) -> String {
+    if active {
+        "flex flex-col items-center justify-center flex-1 h-full py-2 transition-colors duration-200 landscape-short:flex-row landscape-short:gap-2 landscape-short:py-0 text-white"
+    } else {
+        "flex flex-col items-center justify-center flex-1 h-full py-2 transition-colors duration-200 landscape-short:flex-row landscape-short:gap-2 landscape-short:py-0 text-[var(--text-muted)] active:text-gray-300"
+    }
+    .to_owned()
+}
+
+fn tab_label_class(active: bool) -> String {
+    if active {
+        "text-micro tracking-wide transition-colors duration-200 font-semibold"
+    } else {
+        "text-micro tracking-wide transition-colors duration-200 font-medium"
+    }
+    .to_owned()
+}
 
 fn bottom_nav_item(
     href: String,
@@ -831,82 +834,90 @@ fn bottom_nav_item(
     name: &'static str,
     active: Computed<bool>,
 ) -> DomNode {
-    let class = active.map(|a| {
-        if a {
-            "flex flex-col items-center justify-center flex-1 h-full py-2 transition-colors duration-200 landscape-short:flex-row landscape-short:gap-2 landscape-short:py-0 text-white"
-        } else {
-            "flex flex-col items-center justify-center flex-1 h-full py-2 transition-colors duration-200 landscape-short:flex-row landscape-short:gap-2 landscape-short:py-0 text-[var(--text-muted)] active:text-gray-300"
-        }
-        .to_owned()
-    });
-    let label_class = active.map(|a| {
-        if a {
-            "text-micro tracking-wide transition-colors duration-200 font-semibold"
-        } else {
-            "text-micro tracking-wide transition-colors duration-200 font-medium"
-        }
-        .to_owned()
-    });
-    let glyph = active.render_value(move |a| {
-        if a {
-            icon(
-                name,
-                "w-5 h-5 mb-1 transition-all duration-200 landscape-short:mb-0 text-white",
-            )
-        } else {
-            icon(
-                name,
-                "w-5 h-5 mb-1 transition-all duration-200 landscape-short:mb-0",
-            )
-        }
-    });
+    let current = active.map(|a| a.then(|| "page".to_owned()));
     dom! {
-        <a class={class} aria-label={label.clone()} href={href}>
-            {glyph}
-            <span class={label_class}>{label}</span>
+        <a class={active.map(tab_class)} aria-label={label.clone()} aria-current={current} href={href}>
+            {icon(name, TAB_ICON)}
+            <span class={active.map(tab_label_class)}>{label}</span>
         </a>
     }
 }
 
-fn bottom_nav(prefs: &crate::prefs::Prefs, route: Computed<Route>) -> DomNode {
+/// The bottom navigation's tabs (D-419).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Home,
+    Collection,
+    Search,
+    Playlists,
+    /// Every page without a tab of its own.
+    More,
+}
+
+fn tab_of(route: &Route) -> Tab {
+    match route {
+        Route::Home => Tab::Home,
+        // Artists and albums outside the library are found by the search.
+        Route::Search | Route::DiscoverArtist { .. } | Route::DiscoverAlbum { .. } => Tab::Search,
+        r if is_collection(r) => Tab::Collection,
+        r if is_playlists(r) => Tab::Playlists,
+        _ => Tab::More,
+    }
+}
+
+fn bottom_nav(ctx: &Ctx, route: Computed<Route>) -> DomNode {
+    let prefs = &ctx.prefs;
+    let on = |tab: Tab| route.map(move |r| tab_of(&r) == tab);
+    let home = bottom_nav_item(
+        Route::Home.to_string(),
+        prefs.text(Msg::NavHome),
+        "house",
+        on(Tab::Home),
+    );
     let collection = bottom_nav_item(
         Route::Artists.to_string(),
         prefs.text(Msg::NavCollection),
         "library",
-        route.map(|r| is_collection(&r)),
-    );
-    let vibe = bottom_nav_item(
-        Route::Vibe { track: None }.to_string(),
-        prefs.text(Msg::NavVibe),
-        "orbit",
-        route.map(|r| is_vibe(&r)),
+        on(Tab::Collection),
     );
     let search = bottom_nav_item(
         Route::Search.to_string(),
         prefs.text(Msg::NavSearch),
         "search",
-        route.map(|r| r == Route::Search),
+        on(Tab::Search),
     );
     let playlists = bottom_nav_item(
         Route::Playlists.to_string(),
         prefs.text(Msg::NavPlaylists),
         "list-music",
-        route.map(|r| is_playlists(&r)),
+        on(Tab::Playlists),
     );
-    let podcasts = bottom_nav_item(
-        Route::Podcasts.to_string(),
-        prefs.text(Msg::NavPodcasts),
-        "mic-vocal",
-        route.map(|r| is_podcasts(&r)),
+    // A second tap on Search goes to the field; within the tap, or iOS shows no keyboard.
+    let focus_search = bind!(ctx, |_| {
+        if vertigo::transaction(|c| ctx.router.get(c)) == Route::Search {
+            crate::ui::bridge(
+                "focusFirstVisible",
+                vec![crate::ui::js("input[name=q-mobile]")],
+            );
+        }
+    });
+    let open = bind!(ctx, |_| ctx.menu_open.set(true));
+    let expanded = ctx.menu_open.map(|o| o.to_string());
+    let (class, label_class) = (
+        on(Tab::More).map(tab_class),
+        on(Tab::More).map(tab_label_class),
     );
     dom! {
         <nav class="fixed bottom-0 left-0 right-0 z-(--z-nav) bg-black border-t border-white/10 min-[1025px]:hidden" role="navigation" aria-label={prefs.text(Msg::MainNavigation)}>
-            <div class="flex items-center justify-around" style="height: var(--nav-h);">
+            <div class="flex items-center justify-around" style="height: var(--nav-h); padding-bottom: env(safe-area-inset-bottom, 0px);">
+                {home}
                 {collection}
-                {vibe}
-                {search}
+                <div class="contents" on_click={focus_search}>{search}</div>
                 {playlists}
-                {podcasts}
+                <button type="button" data-testid="nav-more" class={class} aria-haspopup="dialog" aria-expanded={expanded} on_click={open}>
+                    {icon("menu", TAB_ICON)}
+                    <span class={label_class}>{prefs.text(Msg::NavMore)}</span>
+                </button>
             </div>
         </nav>
     }
@@ -918,7 +929,7 @@ fn version_chip(prefs: &Prefs, wn: &WhatsNew, open: Rc<dyn Fn()>) -> DomNode {
     whats_new::chip(prefs, wn, open)
 }
 
-/// The phone menu's "What's new in vX" row above Sign out (upstream `MobileSidebar`): closes the menu first.
+/// The "More" sheet's "What's new in vX" row: closes the sheet first.
 fn whats_new_entry(
     prefs: &Prefs,
     wn: &WhatsNew,
@@ -935,100 +946,110 @@ fn whats_new_entry(
     )
 }
 
-fn drawer(ctx: &Ctx, wn: &WhatsNew, open_whats_new: Rc<dyn Fn()>) -> DomNode {
+const MORE_ROW: &str = "w-full min-h-12 flex items-center gap-3 px-3 rounded-lg text-left transition-colors duration-200 text-[var(--text-secondary)] hover:text-white hover:bg-white/5 aria-[current=page]:bg-white/10 aria-[current=page]:text-white disabled:opacity-50";
+
+/// The "More" tab's bottom sheet: every page without a tab, then the library's upkeep. Signing out and
+/// switching profiles stay in the profile menu of the top bar.
+fn more_sheet(
+    ctx: &Ctx,
+    route: Computed<Route>,
+    wn: &WhatsNew,
+    open_whats_new: Rc<dyn Fn()>,
+) -> DomNode {
     let scanning = Value::new(false);
     let admin = ctx.is_admin();
-    ctx.menu_open
-        .to_computed()
-        .render_value(bind!(ctx, scanning, admin, wn, open_whats_new, |open: bool| {
+    ctx.menu_open.to_computed().render_value(bind!(
+        ctx,
+        route,
+        scanning,
+        admin,
+        wn,
+        open_whats_new,
+        |open: bool| {
             if !open {
-                return dom! { <span /> };
+                return dom! { <span class="hidden" /> };
             }
             let close = bind!(ctx, |_| ctx.menu_open.set(false));
-            let scan = bind!(ctx, scanning, |_| {
-                ctx.menu_open.set(false);
-                start_scan(&ctx, scanning.clone());
+            let on_key = bind!(ctx, |event: vertigo::KeyDownEvent| {
+                if event.key == "Escape" {
+                    ctx.menu_open.set(false);
+                    return true;
+                }
+                false
             });
-            let sign_out = bind!(ctx, |_| {
-                ctx.menu_open.set(false);
-                ctx.sign_out();
-            });
-            // Upstream's phone menu adds its quick links (discover, radio, releases, stats) to the tab bar's
-            // destinations; aether-web has radio of those so far.
-            let on_radio = is_radio(&vertigo::transaction(|c| ctx.router.get(c)));
-            let radio_class = if on_radio {
-                "flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 bg-white/10 text-white"
-            } else {
-                "flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-[var(--text-secondary)] hover:text-white hover:bg-white/5"
+            let link = |target: Route, name: &'static str, label: Msg, on: fn(&Route) -> bool| {
+                let current = route.map(move |r| on(&r).then(|| "page".to_owned()));
+                dom! {
+                    <a class={MORE_ROW} href={target.to_string()} aria-current={current} on_click={close.clone()}>
+                        {icon(name, "w-5 h-5 shrink-0")}
+                        <span class="text-sm font-medium">{ctx.prefs.text(label)}</span>
+                    </a>
+                }
             };
-            let radio_current = Value::new(on_radio.then(|| "page".to_owned())).to_computed();
-            let soulseek_link = admin.render_value(bind!(ctx, close, |admin: bool| {
+            let vibe = link(Route::Vibe { track: None }, "orbit", Msg::NavVibe, is_vibe);
+            let radio = link(Route::Radio, "radio", Msg::NavRadio, is_radio);
+            let podcasts = link(Route::Podcasts, "mic-vocal", Msg::NavPodcasts, is_podcasts);
+            let stats = link(Route::Stats, "history", Msg::NavStats, |r| *r == Route::Stats);
+            let settings = link(Route::Settings, "settings", Msg::SettingsTitle, |r| {
+                *r == Route::Settings
+            });
+            let upkeep = admin.render_value(bind!(ctx, close, scanning, |admin: bool| {
                 if !admin {
                     return dom! { <span class="hidden" /> };
                 }
+                let scan = bind!(ctx, scanning, |_| {
+                    ctx.menu_open.set(false);
+                    start_scan(&ctx, scanning.clone());
+                });
                 dom! {
-                    <a class="flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-[var(--text-secondary)] hover:text-white hover:bg-white/5"
-                        href={Route::Soulseek.to_string()} on_click={close.clone()}>
-                        {icon("download", "w-5 h-5")}
-                        <span class="text-sm font-medium">{ctx.prefs.text(Msg::NavSoulseek)}</span>
-                    </a>
+                    <div class="contents">
+                        <a class={MORE_ROW} href={Route::Soulseek.to_string()} on_click={close.clone()}>
+                            {icon("download", "w-5 h-5 shrink-0")}
+                            <span class="text-sm font-medium">{ctx.prefs.text(Msg::NavSoulseek)}</span>
+                        </a>
+                        <button type="button" class={MORE_ROW} on_click={scan} disabled={flag(scanning.to_computed())}>
+                            {icon("refresh-cw", "w-5 h-5 shrink-0")}
+                            <span class="text-sm font-medium">{ctx.prefs.text(Msg::SyncLibraryAction)}</span>
+                        </button>
+                    </div>
                 }
             }));
+            crate::ui::bridge_after_paint(
+                "focusFirst",
+                vec![vertigo::JsJson::List(vec![crate::ui::js("more-close")])],
+            );
             dom! {
-                <div class="min-[1025px]:hidden">
-                    <div class="fixed inset-0 bg-black/60 z-(--z-drawer-backdrop) transition-opacity duration-200" on_click={close.clone()}></div>
-                    <div class="fixed inset-y-0 left-0 w-[280px] bg-[var(--bg-primary)] z-(--z-drawer) flex flex-col overflow-hidden border-r border-white/[0.06] pt-[env(safe-area-inset-top)]">
-                        <div class="flex items-center justify-between px-5 py-4 border-b border-white/[0.06]">
-                            <a class="flex items-center gap-3" href={Route::Home.to_string()} on_click={close.clone()}>
-                                {aether_mark(32, "aether-mark inline-block shrink-0")}
-                                <span class="text-lg font-bold text-white tracking-tight">{PRODUCT_NAME}</span>
-                            </a>
-                            <button class="w-9 h-9 flex items-center justify-center text-[var(--text-muted)] hover:text-white transition-colors duration-200 rounded-full hover:bg-white/10"
+                <div class="fixed inset-0 z-(--z-drawer) min-[1025px]:hidden" on_key_down={on_key}>
+                    <div class="absolute inset-0 bg-black/70" on_click={close.clone()}></div>
+                    <div role="dialog" aria-modal="true" aria-label={ctx.prefs.text(Msg::NavMore)} data-testid="more-sheet"
+                        class="absolute inset-x-0 bottom-0 mx-auto max-w-xl max-h-[85vh] overflow-y-auto rounded-t-2xl bg-[var(--bg-secondary)] border-t border-white/10 px-3 pt-2 animate-panel-up"
+                        style="padding-bottom: max(1rem, env(safe-area-inset-bottom));">
+                        <div class="flex items-center justify-between pl-3">
+                            <h2 class="text-base font-semibold text-white">{ctx.prefs.text(Msg::NavMore)}</h2>
+                            <button type="button" id="more-close" class="w-11 h-11 flex items-center justify-center rounded-full text-[var(--text-muted)] hover:text-white hover:bg-white/10"
                                 aria-label={ctx.prefs.text(Msg::CloseMenu)} on_click={close.clone()}>
                                 {icon("x", "w-5 h-5")}
                             </button>
                         </div>
-                        <nav class="flex-1 overflow-y-auto py-4" role="navigation" aria-label={ctx.prefs.text(Msg::MobileMenu)}>
-                            <div class="px-3 mb-6">
-                                <div class="text-xs font-semibold text-[var(--text-muted)] px-3 mb-2">{ctx.prefs.text(Msg::QuickLinks)}</div>
-                                <a class={radio_class} href={Route::Radio.to_string()} aria-current={radio_current} on_click={close.clone()}>
-                                    {icon("radio", "w-5 h-5")}
-                                    <span class="text-sm font-medium">{ctx.prefs.text(Msg::NavRadio)}</span>
-                                </a>
-                                {soulseek_link}
-                                <a class="flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-[var(--text-secondary)] hover:text-white hover:bg-white/5"
-                                    href={Route::Stats.to_string()} on_click={close.clone()}>
-                                    <span class="text-sm font-medium">{ctx.prefs.text(Msg::NavStats)}</span>
-                                </a>
-                            </div>
-                            <div class="px-3">
-                                <div class="text-xs font-semibold text-[var(--text-muted)] px-3 mb-2">{ctx.prefs.text(Msg::DrawerActions)}</div>
-                                <button class="w-full flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-left text-[var(--text-secondary)] hover:text-white hover:bg-white/5 disabled:opacity-50" on_click={scan} disabled={flag(admin.map(|allowed| !allowed))}>
-                                    {icon("refresh-cw", "w-5 h-5")}
-                                    <span class="text-sm font-medium">{ctx.prefs.text(Msg::SyncLibraryAction)}</span>
-                                </button>
-                                <a class="flex items-center gap-3 px-3 py-3 rounded-lg transition-colors duration-200 text-[var(--text-secondary)] hover:text-white hover:bg-white/5" href={Route::Settings.to_string()} on_click={close}>
-                                    {icon("settings", "w-5 h-5")}
-                                    <span class="text-sm font-medium">{ctx.prefs.text(Msg::SettingsTitle)}</span>
-                                </a>
-                            </div>
+                        <nav aria-label={ctx.prefs.text(Msg::NavMore)}>
+                            <h3 class="t-label px-3 pt-2 pb-1">{ctx.prefs.text(Msg::MoreListen)}</h3>
+                            <div class="grid grid-cols-2 gap-1">{vibe}{radio}{podcasts}{stats}</div>
+                            <h3 class="t-label px-3 pt-4 pb-1">{ctx.prefs.text(Msg::MoreManage)}</h3>
+                            <div class="grid grid-cols-2 gap-1">{settings}{upkeep}</div>
                         </nav>
-                        <div class="border-t border-white/[0.06] p-3">
+                        <div class="mt-3 pt-2 border-t border-white/10">
                             {whats_new_entry(&ctx.prefs, &wn, ctx.menu_open.clone(), open_whats_new.clone())}
-                            <button class="w-full flex items-center gap-3 px-3 py-3 rounded-lg text-danger-light hover:brightness-125 hover:bg-danger/10 transition-colors duration-200" on_click={sign_out}>
-                                {icon("power", "w-5 h-5")}
-                                <span class="text-sm font-medium">{ctx.prefs.text(Msg::Logout)}</span>
-                            </button>
                         </div>
                     </div>
                 </div>
             }
-        }))
+        }
+    ))
 }
 
 #[cfg(test)]
 mod nav_tests {
-    use super::{home_link_class, is_collection};
+    use super::{Tab, home_link_class, is_collection, tab_of};
     use crate::route::Route;
 
     const ID: &str = "00000000-0000-0000-0000-000000000001";
@@ -1036,19 +1057,37 @@ mod nav_tests {
     /// Upstream `NAV.home.match` is `["/"]` and `isCurrentNav` never treats `/` as a prefix.
     #[test]
     fn the_home_button_is_lit_only_on_home() {
-        for compact in [false, true] {
-            assert!(home_link_class(&Route::Home, compact).contains("bg-white text-black"));
-            for other in [
-                Route::Artists,
-                Route::Album { id: ID.into() },
-                Route::Mix { id: "m".into() },
-                Route::Search,
-                Route::Changelog,
-            ] {
-                let class = home_link_class(&other, compact);
-                assert!(!class.contains("bg-white"), "{other} {class}");
-                assert!(class.contains("bg-[var(--bg-primary)]"), "{other} {class}");
-            }
+        assert!(home_link_class(&Route::Home).contains("bg-white text-black"));
+        for other in [
+            Route::Artists,
+            Route::Album { id: ID.into() },
+            Route::Mix { id: "m".into() },
+            Route::Search,
+            Route::Changelog,
+        ] {
+            let class = home_link_class(&other);
+            assert!(!class.contains("bg-white"), "{other} {class}");
+            assert!(class.contains("bg-[var(--bg-primary)]"), "{other} {class}");
+        }
+    }
+
+    /// Every page lights one tab; those without their own light "More", which lists them.
+    #[test]
+    fn every_page_has_a_tab() {
+        for (route, tab) in [
+            (Route::Home, Tab::Home),
+            (Route::Album { id: ID.into() }, Tab::Collection),
+            (Route::Search, Tab::Search),
+            (Route::DiscoverAlbum { mbid: ID.into() }, Tab::Search),
+            (Route::Playlist { id: ID.into() }, Tab::Playlists),
+            (Route::Vibe { track: None }, Tab::More),
+            (Route::Radio, Tab::More),
+            (Route::Podcasts, Tab::More),
+            (Route::Stats, Tab::More),
+            (Route::Soulseek, Tab::More),
+            (Route::Settings, Tab::More),
+        ] {
+            assert_eq!(tab_of(&route), tab, "{route}");
         }
     }
 

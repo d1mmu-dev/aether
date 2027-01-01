@@ -55,7 +55,7 @@ pub struct Ctx {
     /// Sort and page size of the collection tabs, and whether the Refine panel is open.
     pub refine: Value<Refine>,
     pub refine_open: Value<bool>,
-    /// The phone / tablet menu drawer.
+    /// The phone / tablet "More" sheet.
     pub menu_open: Value<bool>,
     /// A transient message `(id, text)` shown by the shell for a few seconds.
     pub toast: Value<Option<(u32, String)>>,

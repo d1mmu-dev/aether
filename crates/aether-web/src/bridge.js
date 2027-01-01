@@ -84,6 +84,8 @@ if (!window.aether) {
                 if (e) { e.focus({ preventScroll: preventScroll === true }); return; }
             }
         },
+        // A phone or tablet: a finger is the main pointer.
+        touch() { return matchMedia('(hover: none) and (pointer: coarse)').matches; },
         focusSelector(selector) { document.querySelector(selector)?.focus(); },
         focusFirstVisible(selector) {
             Array.from(document.querySelectorAll(selector)).find(visible)?.focus();
