@@ -116,21 +116,48 @@ pub fn render(ctx: &Ctx) -> DomNode {
     }
 }
 
-/// The admin's page: the capability decides whether search exists; the list is always shown.
-fn admin(ctx: &Ctx) -> DomNode {
-    let page = Page::new(ctx);
+/// The search page's Soulseek panel (D-420): searches for `q` at once. Its downloads are listed on
+/// `/soulseek`.
+pub fn render_search(ctx: &Ctx, q: &str) -> DomNode {
+    let page = Page::new(ctx, q.to_owned());
+    let search = when_ready(&page, |page| {
+        if get_driver().is_browser() {
+            // Writes are not allowed while rendering: start the search afterwards.
+            get_driver().spawn(bind!(page, async move { page.start_search() }));
+        }
+        search_section(page, true)
+    });
+    let root = DomElement::new("div").attr_static("class", "space-y-4");
+    root.append_drop_resource(DropResource::new(bind!(page, || page.retire())));
+    root.child(search)
+        .child(dom! {
+            <a class="inline-flex min-h-11 items-center text-sm text-brand hover:underline" href={Route::Soulseek.to_string()}>{ctx.prefs.text(Msg::SearchSoulseekDownloads)}</a>
+        })
+        .into()
+}
+
+/// `view` once the server's slskd is signed in to the network; otherwise what is missing.
+fn when_ready(page: &Page, view: fn(&Page) -> DomNode) -> DomNode {
+    let ctx = &page.ctx;
     let readiness = load(bind!(ctx, async move { api::readiness(&ctx.client).await }));
-    let search = readiness.render_value(bind!(page, |state: Resource<Rc<Readiness>>| {
+    readiness.render_value(bind!(page, |state: Resource<Rc<Readiness>>| {
         match state {
             Resource::Ready(r) => match r.as_ref() {
-                Readiness::Ready => search_section(&page),
+                Readiness::Ready => view(&page),
                 Readiness::Unavailable => unavailable(&page.ctx),
                 Readiness::Offline(net) => offline(&page.ctx, net),
             },
             Resource::Error(message) => error_row(message),
             Resource::Loading => loading_row(&page.ctx.prefs),
         }
-    }));
+    }))
+}
+
+/// The admin's page: the capability decides whether search exists; the list is always shown.
+fn admin(ctx: &Ctx) -> DomNode {
+    // The top bar's text carries over.
+    let page = Page::new(ctx, transaction(|c| ctx.query.get(c)));
+    let search = when_ready(&page, |page| search_section(page, false));
     let root = DomElement::new("div").attr_static("class", "space-y-8");
     root.append_drop_resource(DropResource::new(bind!(page, || page.retire())));
     if get_driver().is_browser() {
@@ -190,12 +217,11 @@ fn done_note(ctx: &Ctx, value: Value<Option<Msg>>) -> DomNode {
 }
 
 impl Page {
-    fn new(ctx: &Ctx) -> Self {
+    fn new(ctx: &Ctx, query: String) -> Self {
         Page {
             ctx: ctx.clone(),
             alive: Rc::new(Cell::new(true)),
-            // The top bar's text, so "Search Soulseek" from the search page carries the query over.
-            query: Value::new(transaction(|c| ctx.query.get(c))),
+            query: Value::new(query),
             search_gen: Rc::new(Cell::new(0)),
             search_id: Rc::new(RefCell::new(None)),
             starting: Value::new(false),
@@ -448,7 +474,8 @@ impl Page {
     }
 }
 
-fn search_section(page: &Page) -> DomNode {
+/// `panel`: inside the search page, which has its own heading.
+fn search_section(page: &Page, panel: bool) -> DomNode {
     let ctx = &page.ctx;
     let submit = bind!(page, || page.start_search());
     let state = page.search.to_computed();
@@ -479,17 +506,14 @@ fn search_section(page: &Page) -> DomNode {
     .render_value(bind!(page, |(hits, state): (Rc<Vec<Hit>>, SearchState)| {
         results_view(&page, &hits, state)
     }));
-    let chosen =
-        page.chosen
-            .to_computed()
-            .render_value(bind!(page, |hit: Option<Hit>| match hit {
-                Some(hit) => download_form(&page, hit),
-                None => dom! { <span class="hidden" /> },
-            }));
-    dom! {
-        <section class="space-y-4" aria-labelledby="soulseek-search-heading">
-            <h2 id="soulseek-search-heading" class="text-lg font-bold text-white">{ctx.prefs.text(Msg::SoulseekQueryLabel)}</h2>
-            <p class="text-xs text-[var(--text-muted)] max-w-3xl">{ctx.prefs.text(Msg::SoulseekLimitations)}</p>
+    // The page's own field already asks for the panel.
+    let intro = if panel {
+        dom! { <span class="hidden" /> }
+    } else {
+        dom! {
+            <div class="space-y-4">
+                <h2 class="text-lg font-bold text-white">{ctx.prefs.text(Msg::SoulseekQueryLabel)}</h2>
+                <p class="text-xs text-[var(--text-muted)] max-w-3xl">{ctx.prefs.text(Msg::SoulseekLimitations)}</p>
             <form class="flex flex-col sm:flex-row gap-2 max-w-3xl" on_submit={submit} data-soulseek="search-form">
                 <input id="soulseek-query" type="search" name="soulseek-query" autocomplete="off" spellcheck="false"
                     aria-label={ctx.prefs.text(Msg::SoulseekQueryLabel)} placeholder={ctx.prefs.text(Msg::SoulseekQueryPlaceholder)}
@@ -497,10 +521,15 @@ fn search_section(page: &Page) -> DomNode {
                     on_input={bind!(page, |v: String| page.query.set(v))} />
                 <button type="submit" class={BTN_PRIMARY} disabled={flag(page.starting.to_computed())}>{ctx.prefs.text(Msg::SoulseekSearchButton)}</button>
             </form>
+            </div>
+        }
+    };
+    dom! {
+        <section class="space-y-4" aria-label={ctx.prefs.text(Msg::SoulseekQueryLabel)}>
+            {intro}
             {note(ctx, page.search_error.clone(), "text-sm text-danger-light")}
             {status}
             {done_note(ctx, page.notice.clone())}
-            {chosen}
             {results}
         </section>
     }
@@ -550,17 +579,29 @@ fn result_row(page: &Page, hit: &Hit) -> DomNode {
         hit.username.clone(),
         hit.format.to_uppercase(),
     );
+    // The form opens under its row: above the list it was off a phone's screen.
+    let own = hit.clone();
+    let form = page
+        .chosen
+        .map(move |chosen| chosen.filter(|c| *c == own))
+        .render_value(bind!(page, |chosen: Option<Hit>| match chosen {
+            Some(hit) => download_form(&page, hit),
+            None => dom! { <span class="hidden" /> },
+        }));
     dom! {
-        <li class="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between" data-soulseek="result">
+        <li class="p-3 space-y-3" data-soulseek="result">
+            <div class="flex items-center justify-between gap-3">
             <div class="min-w-0 space-y-0.5">
-                <p class="text-sm font-medium text-white break-all">{filename}</p>
-                <p class="text-xs text-[var(--text-muted)] break-all">{path}</p>
+                <p class="text-sm font-medium text-white break-words">{filename}</p>
+                <p class="text-xs text-[var(--text-muted)] truncate" title={path.clone()}>{path}</p>
                 <p class="text-xs text-[var(--text-secondary)]">
                     <span>{format}</span>{" · "}<span>{details}</span>{" · "}
-                    <span>{ctx.prefs.text(Msg::SoulseekSharedBy)}</span>{" "}<span class="break-all">{peer}</span>
+                    <span>{ctx.prefs.text(Msg::SoulseekSharedBy)}</span>{" "}<span class="break-words">{peer}</span>
                 </p>
             </div>
-            <button type="button" class={BUTTON} on_click={choose}>{ctx.prefs.text(Msg::SoulseekChoose)}</button>
+            <button type="button" class={format!("{BUTTON} shrink-0")} on_click={choose}>{ctx.prefs.text(Msg::SoulseekChoose)}</button>
+            </div>
+            {form}
         </li>
     }
 }

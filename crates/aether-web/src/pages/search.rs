@@ -95,7 +95,7 @@ use crate::i18n::{Msg, album_count};
 use crate::icons::icon;
 use crate::route::Route;
 use crate::tracklist::compact_rows;
-use crate::ui::{Ctx, cover_url, empty_state, fixed_text, resource_view};
+use crate::ui::{BTN_PRIMARY, Ctx, cover_url, empty_state, fixed_text, resource_view};
 
 /// How long the box must be idle before a request goes out.
 const DEBOUNCE_MS: u32 = 300;
@@ -121,58 +121,75 @@ pub fn encode_query(q: &str) -> String {
     out
 }
 
+/// What the page lists: the library first, or everything found outside it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Library,
     Discover,
-    Soulseek,
 }
 
-impl Mode {
-    /// Which result body owns the debounced top-bar query, independently of the peer form.
-    fn query_body(self) -> Self {
-        match self {
-            Self::Soulseek => Self::Library,
-            other => other,
+/// Songs, albums and artists of the library; a podcast hit does not mean the music is held.
+fn music_count(found: &SearchResponse) -> usize {
+    found.artists.len() + found.albums.len() + found.tracks.len()
+}
+
+/// The way on to Soulseek above the library's results (D-420): a card when the library has no such music,
+/// one line otherwise. A tap searches for `q` at once, in place. Only for who may download (`can`); it
+/// lives as long as the results of `q`.
+fn soulseek_offer(ctx: &Ctx, can: &Value<bool>, q: &str, held: bool) -> DomNode {
+    let open = Value::new(false);
+    let q = q.to_owned();
+    let state = Computed::from(bind!(can, open, |c| (can.get(c), open.get(c))));
+    state.render_value(bind!(ctx, open, q, |(can, opened)| {
+        if !can {
+            return dom! { <span class="hidden" /> };
         }
-    }
-}
-
-fn mode_bar(ctx: &Ctx, mode: &Value<Mode>) -> DomNode {
-    let buttons: Vec<DomNode> = [
-        (Mode::Library, "library", Msg::SearchLibraryMode),
-        (Mode::Discover, "discover", Msg::SearchDiscoverMode),
-    ].into_iter().map(|(value, id, label)| {
-        let pressed = mode.map(move |current| (current == value).to_string());
-        let pick = bind!(mode, |_| mode.set(value));
-        let id = format!("search-mode-{id}");
+        if opened {
+            let close = bind!(open, |_| open.set(false));
+            let panel = crate::pages::soulseek::render_search(&ctx, &q);
+            return dom! {
+                <section data-testid="search-peer-panel" class="mb-8 md:rounded-xl md:border md:border-white/10 md:bg-white/5 md:p-4">
+                    <div class="mb-2 flex items-center justify-between gap-2">
+                        <h2 class="text-base font-semibold text-white">{ctx.prefs.text(Msg::NavSoulseek)}</h2>
+                        <button type="button" data-testid="search-soulseek-close" on_click={close}
+                            class="w-11 h-11 -mr-2 flex items-center justify-center rounded-full text-[var(--text-muted)] hover:text-white hover:bg-white/10"
+                            aria-label={ctx.prefs.text(Msg::SearchCloseSoulseek)} title={ctx.prefs.text(Msg::SearchCloseSoulseek)}>
+                            {icon("x", "w-5 h-5")}
+                        </button>
+                    </div>
+                    {panel}
+                </section>
+            };
+        }
+        let start = bind!(open, |_| open.set(true));
+        if held {
+            return dom! {
+                <div data-testid="search-soulseek-offer" class="mb-6 flex items-center justify-between gap-3">
+                    <p class="text-sm text-[var(--text-secondary)]">{ctx.prefs.text(Msg::SearchMissing)}</p>
+                    <button type="button" data-testid="search-soulseek" on_click={start}
+                        class="shrink-0 inline-flex min-h-11 items-center gap-2 rounded-full border border-brand/40 px-4 text-sm font-medium text-brand hover:bg-brand/10">
+                        {icon("download", "w-4 h-4")}{ctx.prefs.text(Msg::SearchSoulseek)}
+                    </button>
+                </div>
+            };
+        }
+        let asked = q.clone();
+        let heading = ctx
+            .prefs
+            .format(move |l| crate::i18n::not_in_library(l, &asked));
         dom! {
-            <button type="button" data-testid={id} aria-pressed={pressed} on_click={pick}
-                class="rounded-full border border-white/10 px-4 py-2 text-sm aria-pressed:bg-brand/20 aria-pressed:text-brand focus-visible:ring-2 focus-visible:ring-brand/60">
-                {ctx.prefs.text(label)}
-            </button>
-        }
-    }).collect();
-    let peer = ctx.is_admin().render_value(bind!(ctx, mode, |admin| {
-        if !admin { return dom! { <span class="hidden" /> }; }
-        let capability = load(bind!(ctx, async move {
-            ctx.client.get::<crate::api::soulseek::Capability>(crate::api::soulseek::PUBLIC_CONFIG_PATH).await
-        }));
-        capability.render_value(bind!(ctx, mode, |state| {
-            if !matches!(state, vertigo::Resource::Ready(ref cap) if cap.soulseek) {
-                return dom! { <span class="hidden" /> };
-            }
-            let pressed = mode.map(|current| (current == Mode::Soulseek).to_string());
-            let pick = bind!(mode, |_| mode.set(Mode::Soulseek));
-            dom! {
-                <button type="button" data-testid="search-mode-soulseek" aria-pressed={pressed} on_click={pick}
-                    class="rounded-full border border-white/10 px-4 py-2 text-sm aria-pressed:bg-brand/20 aria-pressed:text-brand focus-visible:ring-2 focus-visible:ring-brand/60">
-                    {ctx.prefs.text(Msg::SearchCombinedMode)}
+            <div data-testid="search-soulseek-offer" class="mb-8 rounded-xl border border-white/10 bg-white/5 p-5 md:flex md:items-center md:justify-between md:gap-6">
+                <div class="min-w-0">
+                    <h2 class="text-lg font-semibold text-white break-words">{heading}</h2>
+                    <p class="t-body mt-1">{ctx.prefs.text(Msg::SearchSoulseekHelp)}</p>
+                </div>
+                <button type="button" data-testid="search-soulseek" on_click={start}
+                    class={format!("{BTN_PRIMARY} mt-4 w-full md:mt-0 md:w-auto md:shrink-0")}>
+                    {icon("download", "w-5 h-5")}{ctx.prefs.text(Msg::SearchSoulseek)}
                 </button>
-            }
-        }))
-    }));
-    dom! { <div role="group" aria-label={ctx.prefs.text(Msg::SearchModes)} class="page-shell flex flex-wrap gap-2 pt-6">{..buttons}{peer}</div> }
+            </div>
+        }
+    }))
 }
 
 /// MusicBrainz artists the library lacks, under the library results (D-406). Quiet: nothing
@@ -463,7 +480,7 @@ fn discovery_results(
 
 pub fn render(ctx: &Ctx) -> DomNode {
     let mode = Value::new(Mode::Library);
-    let bar = mode_bar(ctx, &mode);
+    let can_grab = crate::pages::artist::grab_capability(ctx);
     let show_ai = crate::pages::podcasts::ai::show_ai_state(ctx);
     let selected = Value::new(Group::All);
     // The query the results are for: the top bar's text, once typing paused.
@@ -484,156 +501,161 @@ pub fn render(ctx: &Ctx) -> DomNode {
                 dom! { <span /> }
             }));
 
-    let query_mode = Computed::from(bind!(settled, mode, |c| (
-        settled.get(c),
-        mode.get(c).query_body()
-    )));
-    let body = query_mode.render_value(bind!(ctx, selected, show_ai, |(q, mode): (
-        String,
-        Mode
-    )| {
-        let Some(q) = normalize(&q) else {
-            return page(
-                ctx.prefs.text(Msg::NavSearch),
-                empty_state(
-                    "search",
-                    ctx.prefs.text(Msg::TypeToSearch),
-                    ctx.prefs.text(Msg::TypeToSearchHelp),
-                ),
-            );
-        };
-        // The query is the user's own text: shown as typed, never translated.
-        let heading = fixed_text(q.clone());
-        if mode == Mode::Discover {
-            let artists = {
-                let q = q.clone();
-                let found = load(bind!(ctx, async move {
-                    crate::api::discover::search_artists(&ctx.client, &q).await
-                }));
-                resource_view(
-                    &ctx.prefs,
-                    found,
-                    bind!(ctx, |hits: Rc<Vec<crate::api::discover::ArtistHit>>| {
-                        discover_artists(&ctx, &hits, Msg::DiscoverArtists)
-                    }),
-                )
+    let query_mode = Computed::from(bind!(settled, mode, |c| (settled.get(c), mode.get(c))));
+    let change_mode = mode.clone();
+    let body = query_mode.render_value(bind!(
+        ctx,
+        selected,
+        show_ai,
+        can_grab,
+        change_mode,
+        |(q, mode): (String, Mode)| {
+            let Some(q) = normalize(&q) else {
+                return page(
+                    ctx.prefs.text(Msg::NavSearch),
+                    empty_state(
+                        "search",
+                        ctx.prefs.text(Msg::TypeToSearch),
+                        ctx.prefs.text(Msg::TypeToSearchHelp),
+                    ),
+                );
             };
-            let albums = {
-                let q = q.clone();
-                let found = load(bind!(ctx, async move {
-                    crate::api::discover::search_albums(&ctx.client, &q).await
+            // The query is the user's own text: shown as typed, never translated.
+            let heading = fixed_text(q.clone());
+            if mode == Mode::Discover {
+                let artists = {
+                    let q = q.clone();
+                    let found = load(bind!(ctx, async move {
+                        crate::api::discover::search_artists(&ctx.client, &q).await
+                    }));
+                    resource_view(
+                        &ctx.prefs,
+                        found,
+                        bind!(ctx, |hits: Rc<Vec<crate::api::discover::ArtistHit>>| {
+                            discover_artists(&ctx, &hits, Msg::DiscoverArtists)
+                        }),
+                    )
+                };
+                let albums = {
+                    let q = q.clone();
+                    let found = load(bind!(ctx, async move {
+                        crate::api::discover::search_albums(&ctx.client, &q).await
+                    }));
+                    resource_view(
+                        &ctx.prefs,
+                        found,
+                        bind!(ctx, |hits: Rc<Vec<crate::api::discover::AlbumHit>>| {
+                            discover_albums(&ctx, &hits)
+                        }),
+                    )
+                };
+                let songs = {
+                    let q = q.clone();
+                    let found = load(bind!(ctx, async move {
+                        crate::api::discover::search_songs(&ctx.client, &q).await
+                    }));
+                    resource_view(
+                        &ctx.prefs,
+                        found,
+                        bind!(ctx, |hits: Rc<Vec<crate::api::discover::SongHit>>| {
+                            discover_songs(&ctx, &hits)
+                        }),
+                    )
+                };
+                let resource = load(bind!(ctx, async move {
+                    crate::api::podcasts::search_shows(&ctx.client, &q).await
                 }));
-                resource_view(
+                let pill = crate::pages::podcasts::ai::pill(&ctx.prefs, &show_ai);
+                let results = resource_view(
                     &ctx.prefs,
-                    found,
-                    bind!(ctx, |hits: Rc<Vec<crate::api::discover::AlbumHit>>| {
-                        discover_albums(&ctx, &hits)
+                    resource,
+                    bind!(ctx, show_ai, |found: Rc<
+                        aether_api_types::podcasts::ShowSearch,
+                    >| {
+                        crate::pages::podcasts::ai::when_known(
+                            &show_ai,
+                            bind!(ctx, found, |on| discovery_results(&ctx, &found, on)),
+                        )
                     }),
-                )
-            };
-            let songs = {
-                let q = q.clone();
-                let found = load(bind!(ctx, async move {
-                    crate::api::discover::search_songs(&ctx.client, &q).await
-                }));
-                resource_view(
-                    &ctx.prefs,
-                    found,
-                    bind!(ctx, |hits: Rc<Vec<crate::api::discover::SongHit>>| {
-                        discover_songs(&ctx, &hits)
-                    }),
-                )
-            };
+                );
+                return page(
+                    heading,
+                    dom! {
+                        <div class="space-y-4">
+                            {mode_button(&ctx, &change_mode, Mode::Library)}
+                            <p class="t-meta">{ctx.prefs.text(Msg::SearchDiscoverHint)}</p>
+                            {artists}{albums}{songs}
+                            {pill}{results}
+                        </div>
+                    },
+                );
+            }
+            let asked = q.clone();
             let resource = load(bind!(ctx, async move {
-                crate::api::podcasts::search_shows(&ctx.client, &q).await
+                ctx.client
+                    .get::<SearchResponse>(&format!(
+                        "/api/search?q={}&limit={LIMIT}",
+                        encode_query(&q)
+                    ))
+                    .await
             }));
-            let pill = crate::pages::podcasts::ai::pill(&ctx.prefs, &show_ai);
-            let results = resource_view(
+            let library = resource_view(
                 &ctx.prefs,
                 resource,
-                bind!(ctx, show_ai, |found: Rc<
-                    aether_api_types::podcasts::ShowSearch,
-                >| {
-                    crate::pages::podcasts::ai::when_known(
-                        &show_ai,
-                        bind!(ctx, found, |on| discovery_results(&ctx, &found, on)),
-                    )
-                }),
+                bind!(
+                    ctx,
+                    selected,
+                    asked,
+                    can_grab,
+                    change_mode,
+                    |found: Rc<SearchResponse>| {
+                        let offer =
+                            soulseek_offer(&ctx, &can_grab, &asked, music_count(&found) > 0);
+                        let outside = outside_library(&ctx, &asked);
+                        let more = mode_button(&ctx, &change_mode, Mode::Discover);
+                        if Group::All.count(&found) == 0 {
+                            // The offer says that nothing is held; without it the page does.
+                            let nothing = can_grab.render_value(bind!(ctx, |can| if can {
+                                dom! { <span class="hidden" /> }
+                            } else {
+                                groups_empty(&ctx)
+                            }));
+                            return dom! { <div>{offer}{nothing}{outside}{more}</div> };
+                        }
+                        let bar = filters(&ctx, &found, selected.clone());
+                        let content = selected
+                            .render_value(bind!(ctx, found, |group| groups(&ctx, &found, group)));
+                        dom! { <div>{offer}{bar}{content}{outside}{more}</div> }
+                    }
+                ),
             );
-            return page(
-                heading,
-                dom! {
-                    <div class="space-y-4">
-                        <p class="t-meta">{ctx.prefs.text(Msg::SearchDiscoverHint)}</p>
-                        {artists}{albums}{songs}
-                        {pill}{results}
-                    </div>
-                },
-            );
+            page(heading, library)
         }
-        let asked = q.clone();
-        let resource = load(bind!(ctx, async move {
-            ctx.client
-                .get::<SearchResponse>(&format!("/api/search?q={}&limit={LIMIT}", encode_query(&q)))
-                .await
-        }));
-        let library = resource_view(
-            &ctx.prefs,
-            resource,
-            bind!(ctx, selected, asked, |found: Rc<SearchResponse>| {
-                let bar = filters(&ctx, &found, selected.clone());
-                let outside = outside_library(&ctx, &asked);
-                let content =
-                    selected.render_value(bind!(ctx, found, |group| groups(&ctx, &found, group)));
-                // Nothing held: the artists outside the library come before the empty state.
-                if Group::All.count(&found) == 0 {
-                    dom! { <div>{bar}{outside}{content}</div> }
-                } else {
-                    dom! { <div>{bar}{content}{outside}</div> }
-                }
-            }),
-        );
-        page(heading, library)
-    }));
+    ));
 
-    // Keep peer searches mounted across global-query changes. Only an explicit mode switch
-    // retires the existing page and its bounded polling/search cleanup. On wide screens the
-    // peer panel sits beside the library results (library first); on phones it follows them.
-    let soulseek = mode.render_value(bind!(ctx, |mode| {
-        if mode == Mode::Soulseek {
-            let panel = crate::pages::soulseek::render(&ctx);
-            dom! {
-                <aside data-testid="search-peer-panel" class="min-w-0 xl:w-[30rem] xl:shrink-0">
-                    {panel}
-                </aside>
-            }
-        } else {
-            dom! { <span class="hidden" /> }
-        }
-    }));
+    dom! { <div>{watcher}{body}</div> }
+}
 
+/// The button to the other list: everything outside the library, or back.
+fn mode_button(ctx: &Ctx, mode: &Value<Mode>, to: Mode) -> DomNode {
+    let go = bind!(mode, |_| mode.set(to));
+    let (id, label, name) = match to {
+        Mode::Library => ("search-to-library", Msg::SearchBackToLibrary, "arrow-left"),
+        Mode::Discover => ("search-to-discover", Msg::SearchMoreOutside, "compass"),
+    };
     dom! {
-        <div>
-            {watcher}{bar}
-            <div class="flex flex-col gap-6 xl:flex-row xl:items-start">
-                <div data-testid="search-library-column" class="min-w-0 flex-1">{body}</div>
-                {soulseek}
-            </div>
-        </div>
+        <button type="button" data-testid={id} on_click={go}
+            class="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/10 px-4 text-sm text-[var(--text-secondary)] hover:text-white hover:bg-white/10">
+            {icon(name, "w-4 h-4")}{ctx.prefs.text(label)}
+        </button>
     }
 }
 
 fn page(heading: Computed<String>, content: DomNode) -> DomNode {
     dom! {
         <div data-testid="search-page" class="min-h-screen relative overflow-hidden">
-            <div class="relative z-(--z-raised) page-shell py-8">
-                <div class="mb-8">
-                    <div class="flex items-center justify-between mb-6">
-                        <div>
-                            <h1 class="text-2xl font-semibold mb-2 tracking-tight">{heading}</h1>
-                        </div>
-                    </div>
-                </div>
+            <div class="relative z-(--z-raised) page-shell py-5 md:py-8">
+                <h1 class="mb-6 text-2xl font-semibold tracking-tight break-words">{heading}</h1>
                 {content}
             </div>
         </div>
@@ -659,8 +681,8 @@ fn filters(ctx: &Ctx, found: &SearchResponse, selected: Value<Group>) -> DomNode
     dom! {
         <div class="mb-6 space-y-2 min-w-0">
             <div role="group" aria-label={ctx.prefs.text(Msg::SearchFilters)} class="flex gap-2 overflow-x-auto pb-2">{..buttons}</div>
-            <p class="text-xs text-[var(--text-muted)]">{limit}</p>
-            <p class="text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::SearchFollowedHint)}</p>
+            <p class="max-md:hidden text-xs text-[var(--text-muted)]">{limit}</p>
+            <p class="max-md:hidden text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::SearchFollowedHint)}</p>
         </div>
     }
 }
@@ -708,13 +730,17 @@ fn top_result(ctx: &Ctx, artist: &Artist) -> DomNode {
     }
 }
 
+fn groups_empty(ctx: &Ctx) -> DomNode {
+    empty_state(
+        "search",
+        ctx.prefs.text(Msg::NoMatches),
+        ctx.prefs.text(Msg::NoMatchesHelp),
+    )
+}
+
 fn groups(ctx: &Ctx, found: &SearchResponse, selected: Group) -> DomNode {
     if selected.count(found) == 0 {
-        return empty_state(
-            "search",
-            ctx.prefs.text(Msg::NoMatches),
-            ctx.prefs.text(Msg::NoMatchesHelp),
-        );
+        return groups_empty(ctx);
     }
     // Match the reference: feature the server's first library artist, not an invented ranking.
     let top = if selected.shows(Group::Artists) {
@@ -870,8 +896,8 @@ fn groups(ctx: &Ctx, found: &SearchResponse, selected: Group) -> DomNode {
     dom! {
         <div class="section-stack">
             {top}
-            {artists}
             {tracks}
+            {artists}
             {albums}
             {podcasts}
             {episodes}
@@ -905,9 +931,13 @@ mod tests {
     }
 
     #[test]
-    fn opening_peer_search_keeps_the_library_query_body() {
-        assert!(Mode::Soulseek.query_body() == Mode::Library.query_body());
-        assert!(Mode::Discover.query_body() != Mode::Library.query_body());
+    fn a_podcast_hit_is_not_held_music() {
+        let found: SearchResponse = serde_json::from_value(serde_json::json!({
+            "artists": [], "albums": [], "tracks": [], "episodes": [],
+            "podcasts": [{"id":"01a2167e-a56d-759c-a175-99a2ba5e608a", "title":"Show", "author":null, "imageUrl":null}]
+        })).unwrap();
+        assert_eq!(music_count(&found), 0);
+        assert_eq!(Group::All.count(&found), 1);
     }
 
     #[test]

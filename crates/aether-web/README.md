@@ -68,7 +68,7 @@ next rebrand stage (`docs/superpowers/plans/2026-11-23-aether-rebrand.md`).
   for an admin on the main profile. It edits the enable switch, origin URL and a write-only API key (blank
   keeps it, an explicit Remove toggle clears it), re-reads the stored state after every save for the
   saved-key indicator and tests the edited address with only a freshly typed key. slskd mode only.
-- `/soulseek` (M7 Task 5b, D-304): admin main profile only (sidebar `07`, phone drawer, a link on `/search`);
+- `/soulseek` (M7 Task 5b, D-304): admin main profile only (sidebar `07`, the phone's "More" sheet; `/search` has its own panel, D-420);
   controls need the server's narrow `canAcquireSoulseek` (the general `canAcquire` stays false). One bounded
   search at a time (discarded on a new search or when leaving the page), one-file download into explicit,
   editable `<artist>/<album>/` folders checked as typed, the server's stored recent requests with cancel and

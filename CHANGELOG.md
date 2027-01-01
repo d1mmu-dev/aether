@@ -8,6 +8,12 @@ Every difference from upstream kima-hub is recorded in [docs/DIVERGENCES.md](doc
 - Equalizer in the web player: ten bands, presets and a pre-amp in Settings > Playback and from a button in the
   player, applied at once and saved for each profile; your own slider settings stay under "Custom"
   (`/api/settings/equalizer`, D-418).
+- Phones: one tap on a song plays it, also in the search results. All pages are in the bottom navigation, the ones
+  without a tab under "More"; the side menu is gone (D-419).
+- Phones: the page no longer stays zoomed in after a double tap or after typing in a field (D-419).
+- The search field has a button that clears it; Escape does the same (D-419).
+- Search offers Soulseek with one button, at once when the library has no such music, instead of mode buttons
+  (D-420).
 - vertigo 0.15.4 (from 0.14.5) with wasmtime 52. It brings upstream security fixes for text in `<style>` and
   `<script>` in server-rendered pages. The patched copy of vertigo-cli is gone: loading the SSR module compiled
   ahead is upstream now (D-407). Building from source needs Rust 1.98.

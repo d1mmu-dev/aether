@@ -25,6 +25,9 @@
  * visible on touch screens. */
 @custom-variant can-hover (@media (hover: hover));
 
+/* A touch screen: no hover to reveal anything. */
+@custom-variant touch (@media (hover: none));
+
 /* Screens where every row of height counts, such as a phone browser with its toolbars showing. */
 @custom-variant short (@media (max-height: 720px));
 
@@ -171,6 +174,20 @@
 
 * {
     box-sizing: border-box;
+}
+
+/* No zoom on a double tap (pinching still zooms). iOS kept the page zoomed in after one. */
+html {
+    touch-action: manipulation;
+}
+
+/* iOS zooms in on a focused field whose text is smaller than 16px, and stays there. */
+@media (hover: none) {
+    input,
+    select,
+    textarea {
+        font-size: 16px;
+    }
 }
 
 /* ── Type roles ───────────────────────────────────────────────────────────
@@ -540,18 +557,18 @@ button:disabled {
 }
 
 /* Heights of the phone layout's top bar and bottom bar, and the space the floating mini player covers above the bar.
-   The top bar grows by the status bar's safe area: an installed iPhone app (`black-translucent`, `viewport-fit=cover`)
+   The bars grow by the safe areas (status bar, home indicator): an installed iPhone app (`black-translucent`, `viewport-fit=cover`)
    draws under the status bar, which hid the search field. */
 :root {
     --topbar-h: calc(58px + env(safe-area-inset-top, 0px));
-    --nav-h: 56px;
+    --nav-h: calc(56px + env(safe-area-inset-bottom, 0px));
     --mini-clearance: 88px;
 }
 
 @media (orientation: landscape) and (max-height: 480px) {
     :root {
         --topbar-h: calc(50px + env(safe-area-inset-top, 0px));
-        --nav-h: 44px;
+        --nav-h: calc(44px + env(safe-area-inset-bottom, 0px));
         --mini-clearance: 66px;
     }
 }

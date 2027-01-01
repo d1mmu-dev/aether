@@ -250,9 +250,9 @@ catalogue! {
     SearchPlaceholder => ("What do you want to play?", "Czego chcesz posłuchać?"),
     SearchPlaceholderShort => ("Search...", "Szukaj…"),
     SyncLibrary => ("Sync library", "Synchronizuj bibliotekę"),
-    OpenMenu => ("Open menu", "Otwórz menu"),
+    NavHome => ("Home", "Start"),
+    NavMore => ("More", "Więcej"),
     CloseMenu => ("Close menu", "Zamknij menu"),
-    MobileMenu => ("Mobile menu", "Menu mobilne"),
     CreatePlaylist => ("Create playlist", "Utwórz playlistę"),
     ToggleQueuePanel => ("Toggle queue panel", "Pokaż lub ukryj kolejkę"),
     OpenPanel => ("Open panel", "Otwórz panel"),
@@ -1046,10 +1046,17 @@ catalogue! {
     PlaylistMoveDown => ("Move track down", "Przenieś utwór niżej"),
     SearchTopArtist => ("Top artist · Your library", "Wyróżniony artysta · Twoja biblioteka"),
     SearchOpenArtist => ("View artist", "Otwórz wykonawcę"),
-    SearchLibraryMode => ("Your library", "Twoja biblioteka"),
-    SearchCombinedMode => ("Library + Soulseek", "Biblioteka + Soulseek"),
     SearchDiscoverMode => ("Discover", "Odkrywaj"),
-    SearchModes => ("Search source", "Źródło wyszukiwania"),
+    SearchSoulseek => ("Search Soulseek", "Szukaj w Soulseeku"),
+    SearchSoulseekHelp => (
+        "Look for it among other people's files and download it to your library.",
+        "Poszukaj wśród plików innych osób i pobierz do swojej biblioteki.",
+    ),
+    SearchMissing => ("Not what you were looking for?", "Nie ma tego, czego szukasz?"),
+    SearchCloseSoulseek => ("Close Soulseek results", "Zamknij wyniki z Soulseeka"),
+    SearchSoulseekDownloads => ("Downloads and history", "Pobierane i historia"),
+    SearchMoreOutside => ("More artists, albums and podcasts", "Więcej wykonawców, albumów i podcastów"),
+    SearchBackToLibrary => ("Back to your library", "Wróć do swojej biblioteki"),
     SearchDiscoverHint => ("Artists from MusicBrainz and podcasts from Apple's catalogue (up to 8 shows; open a preview before following).", "Wykonawcy z MusicBrainz i podcasty z katalogu Apple (do 8 audycji; przed obserwowaniem otwórz podgląd)."),
     SearchAll => ("All", "Wszystko"),
     SearchFilters => ("Filter search results", "Filtruj wyniki wyszukiwania"),
@@ -1400,10 +1407,9 @@ catalogue! {
         "Skróty działają wszędzie poza polami tekstowymi.",
     ),
     CollapsePanel => ("Collapse panel", "Zwiń panel"),
-    QuickLinks => ("Quick Links", "Na skróty"),
-    DrawerActions => ("Actions", "Działania"),
+    MoreListen => ("Listen", "Słuchaj"),
+    MoreManage => ("Manage", "Zarządzaj"),
     SyncLibraryAction => ("Sync Library", "Synchronizuj bibliotekę"),
-    Logout => ("Logout", "Wyloguj"),
     // podcasts (show titles, descriptions, authors, categories and feed text stay as received)
     PodcastsHeading => ("Podcasts", "Podcasty"),
     PodcastsSubtitle => (
@@ -1908,7 +1914,15 @@ impl UiError {
 
 // ---- messages with arguments (whole sentences per language) -----------------------------------------------
 
-/// The version chip's and the phone menu's label (upstream `What's new in v1.12.3`).
+/// The search's heading when the library has no music for `q`.
+pub fn not_in_library(locale: Locale, q: &str) -> String {
+    match locale {
+        Locale::En => format!("“{q}” is not in your library"),
+        Locale::Pl => format!("Nie masz „{q}” w bibliotece"),
+    }
+}
+
+/// The version chip's and the phone sheet's label (upstream `What's new in v1.12.3`).
 pub fn whats_new_in(locale: Locale, version: &str) -> String {
     match locale {
         Locale::En => format!("What's new in v{version}"),
