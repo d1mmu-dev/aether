@@ -204,20 +204,27 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
     });
     let ask = bind!(confirming, |_| confirming.set(true));
     let cancel = bind!(confirming, |_| confirming.set(false));
-    let dialog = confirming.render_value(bind!(delete, cancel, playlist_name, prefs, |sure: bool| {
+    let dialog = confirming.render_value(bind!(confirming, delete, cancel, playlist_name, prefs, |sure: bool| {
         if !sure {
             return dom! { <span class="hidden" /> };
         }
         let named = playlist_name.clone();
         let text = prefs.format(move |l| delete_playlist_confirm(l, &named));
+        let escape = bind!(confirming, |e: vertigo::KeyDownEvent| {
+            let closes = e.key == "Escape";
+            if closes {
+                confirming.set(false);
+            }
+            closes
+        });
         dom! {
-            <div class="fixed inset-0 z-(--z-modal) flex items-center justify-center p-4">
+            <div class="fixed inset-0 z-(--z-modal) flex items-center justify-center p-4" on_key_down={escape}>
                 <div class="absolute inset-0 bg-black/70" on_click={cancel.clone()}></div>
-                <div role="dialog" aria-label={prefs.text(Msg::DeletePlaylistQuestion)} class="relative w-full max-w-md rounded-lg border border-white/10 bg-[var(--bg-secondary)] p-6 animate-pop">
+                <div role="alertdialog" aria-modal="true" aria-label={prefs.text(Msg::DeletePlaylistQuestion)} class="relative w-full max-w-md rounded-lg border border-white/10 bg-[var(--bg-secondary)] p-6 animate-pop">
                     <h2 class="text-lg font-bold text-white mb-2">{prefs.text(Msg::DeletePlaylistQuestion)}</h2>
                     <p class="text-sm text-[var(--text-secondary)] mb-6">{text}</p>
                     <div class="flex justify-end gap-3">
-                        <button type="button" class="px-4 py-2 rounded-lg text-sm font-medium text-[var(--text-secondary)] hover:text-white hover:bg-white/5 border border-white/10 transition-colors" on_click={cancel.clone()}>{prefs.text(Msg::Cancel)}</button>
+                        <button type="button" data-autofocus="" class="px-4 py-2 rounded-lg text-sm font-medium text-[var(--text-secondary)] hover:text-white hover:bg-white/5 border border-white/10 transition-colors" on_click={cancel.clone()}>{prefs.text(Msg::Cancel)}</button>
                         <button type="button" name="confirm-delete" class="px-4 py-2 rounded-lg text-sm font-semibold bg-danger text-white hover:bg-danger-light transition-colors" on_click={delete.clone()}>{prefs.text(Msg::Delete)}</button>
                     </div>
                 </div>

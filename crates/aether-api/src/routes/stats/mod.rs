@@ -331,9 +331,9 @@ async fn stats(
                     heard: o.heard.artists,
                 },
                 analysis: dto::AnalysisTally {
-                    done: 0,
+                    done: o.analysed,
                     failed: 0,
-                    pending: total,
+                    pending: (total - o.analysed).max(0),
                     total,
                 },
                 never_played: (total - o.heard.tracks).max(0),

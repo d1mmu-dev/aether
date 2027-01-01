@@ -196,7 +196,7 @@ pub fn frame(ctx: &Ctx, page: DomNode) -> DomNode {
             <div class="flex-1 flex gap-2 p-2 pt-0 overflow-hidden tablet:contents">
                 {sidebar(ctx, route.clone())}
                 <main id="main-content" tabindex="-1"
-                    class="flex-1 bg-gradient-to-b from-(--bg-hover) via-black to-black rounded-lg overflow-y-auto relative focus:outline-none tablet:mx-2 tablet:mt-[var(--topbar-h)] tablet:mb-[var(--nav-h)]">
+                    class="flex-1 bg-gradient-to-b from-(--bg-hover) via-black to-black rounded-lg overflow-y-auto relative focus:outline-none tablet:ml-[max(0.5rem,env(safe-area-inset-left))] tablet:mr-[max(0.5rem,env(safe-area-inset-right))] tablet:mt-[var(--topbar-h)] tablet:mb-[var(--nav-h)]">
                     <div class="fixed inset-0 pointer-events-none z-0 overflow-hidden" style="will-change: auto; transform: translateZ(0px);">
                         <div class="absolute inset-0 bg-gradient-to-t from-purple-950/15 via-purple-950/5 to-transparent"></div>
                         <div class="absolute inset-0 bg-gradient-to-t from-black/40 via-black/10 to-transparent"></div>
@@ -490,7 +490,7 @@ fn top_bar_mobile(ctx: &Ctx) -> DomNode {
     ));
     let on_submit = bind!(ctx, || on_search_submit(&ctx));
     dom! {
-        <header class="fixed top-0 left-0 right-0 bg-black flex items-center px-3 pt-[env(safe-area-inset-top)] z-(--z-header) h-[var(--topbar-h)] min-[1025px]:hidden">
+        <header class="fixed top-0 left-0 right-0 bg-black flex items-center pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-[env(safe-area-inset-top)] z-(--z-header) h-[var(--topbar-h)] min-[1025px]:hidden">
             <form class="flex-1 min-w-0" on_submit={on_submit}>
                 <div class="relative">
                     {icon("search", "absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-secondary)]")}
@@ -957,7 +957,7 @@ fn bottom_nav(ctx: &Ctx, route: Computed<Route>) -> DomNode {
     );
     dom! {
         <nav class="fixed bottom-0 left-0 right-0 z-(--z-nav) bg-black border-t border-white/10 min-[1025px]:hidden" role="navigation" aria-label={prefs.text(Msg::MainNavigation)}>
-            <div class="flex items-center justify-around" style="height: var(--nav-h); padding-bottom: env(safe-area-inset-bottom, 0px);">
+            <div class="flex items-center justify-around" style="height: var(--nav-h); padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);">
                 {home}
                 {collection}
                 <div class="contents" on_click={focus_search}>{search}</div>

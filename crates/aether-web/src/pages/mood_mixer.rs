@@ -275,9 +275,17 @@ fn panel(
         }
     }));
     let close_backdrop = close.clone();
+    let escape = bind!(open, fence, |e: vertigo::KeyDownEvent| {
+        let closes = e.key == "Escape";
+        if closes {
+            fence.begin();
+            open.set(false);
+        }
+        closes
+    });
     dom! {
         <div class="fixed inset-0 z-(--z-modal) flex items-center justify-center p-4" data-testid="home-mood-mixer"
-            role="dialog" aria-modal="true" aria-label={ctx.prefs.text(Msg::MoodMixer)}>
+            role="dialog" aria-modal="true" aria-label={ctx.prefs.text(Msg::MoodMixer)} on_key_down={escape}>
             <div class="absolute inset-0 bg-black/80" on_click={close_backdrop}></div>
             <div class="relative bg-gradient-to-b from-[var(--bg-secondary)] to-[var(--bg-primary)] rounded-2xl max-w-lg w-full max-h-[85vh] overflow-hidden border border-white/10 animate-pop">
                 <div class="p-6 border-b border-white/10 flex items-center justify-between">

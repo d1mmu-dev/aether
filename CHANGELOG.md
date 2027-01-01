@@ -14,6 +14,10 @@ Every difference from upstream kima-hub is recorded in [docs/DIVERGENCES.md](doc
 - The search field has a button that clears it; Escape does the same (D-419).
 - Search offers Soulseek with one button, at once when the library has no such music, instead of mode buttons
   (D-420).
+- Interface fixes from a review of every page: readable radio tiles, avatars and warnings in the light theme; dialogs
+  take the keyboard focus, so Escape closes them; long album titles in a mix no longer run over the duration; the
+  browser tab names the page; an unknown address shows "Page not found"; a phone held sideways keeps clear of the
+  notch; the open tab of Statistics stays in view and its "Tracks analysed" counts.
 - vertigo 0.15.4 (from 0.14.5) with wasmtime 52. It brings upstream security fixes for text in `<style>` and
   `<script>` in server-rendered pages. The patched copy of vertigo-cli is gone: loading the SSR module compiled
   ahead is upstream now (D-407). Building from source needs Rust 1.98.

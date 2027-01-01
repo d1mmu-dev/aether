@@ -3,7 +3,8 @@
 
 use vertigo::{Computed, DomNode, Value, bind, dom, get_driver};
 
-use crate::i18n::Msg;
+use crate::brand::DOCUMENT_TITLE;
+use crate::i18n::{Locale, Msg};
 use crate::icons::icon;
 use crate::route::Route;
 use crate::ui::Ctx;
@@ -115,6 +116,19 @@ pub fn trail(route: &Route, tail: &(Route, Vec<Crumb>)) -> Vec<Crumb> {
     steps
 }
 
+/// The browser tab's title: the page's most specific name, then the product.
+pub fn title(route: &Route, tail: &(Route, Vec<Crumb>), locale: Locale) -> String {
+    let name = match (route, trail(route, tail).pop()) {
+        (Route::NotFound, _) => Msg::PageNotFound.text(locale).to_owned(),
+        (_, None) => return DOCUMENT_TITLE.to_owned(),
+        (_, Some(step)) => match step.label {
+            Label::Msg(m) => m.text(locale).to_owned(),
+            Label::Text(t) => t,
+        },
+    };
+    format!("{name} · {DOCUMENT_TITLE}")
+}
+
 pub fn view(ctx: &Ctx, route: Computed<Route>) -> DomNode {
     let tail = ctx.crumbs.clone();
     let steps = Computed::from(move |c| trail(&route.get(c), &tail.get(c)));
@@ -182,6 +196,23 @@ mod tests {
         assert_eq!(steps[3].label, Label::Text("Mrozu".into()));
         // A name set by the page before is not this page's.
         assert_eq!(trail(&album, &(Route::Search, names)).len(), 3);
+    }
+
+    #[test]
+    fn the_tab_title_names_the_page() {
+        let none = (Route::NotFound, vec![]);
+        let album = Route::Album { id: ID.into() };
+        let named = (album.clone(), vec![Crumb::name("Mrozu", None)]);
+        for (route, tail, expected) in [
+            (Route::Home, &none, "aether"),
+            (Route::Login, &none, "aether"),
+            (Route::Radio, &none, "Radio · aether"),
+            (album.clone(), &none, "Kolekcja · aether"),
+            (album, &named, "Mrozu · aether"),
+            (Route::NotFound, &none, "Nie znaleziono strony · aether"),
+        ] {
+            assert_eq!(title(&route, tail, Locale::Pl), expected);
+        }
     }
 
     #[test]

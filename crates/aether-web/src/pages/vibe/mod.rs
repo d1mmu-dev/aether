@@ -242,7 +242,7 @@ pub fn render(ctx: &Ctx) -> DomNode {
         }))
     }));
     dom! {
-        <div data-testid="vibe-page" class="vibe-sky relative w-full overflow-hidden animate-rise h-[calc(100vh-168px)] tablet:h-full">
+        <div data-testid="vibe-page" class="vibe-sky relative w-full overflow-hidden animate-rise h-[calc(100vh-168px-1.875rem)] tablet:h-full">
             {body}
         </div>
     }

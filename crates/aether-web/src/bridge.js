@@ -76,6 +76,39 @@ if (!window.aether) {
         return s;
     })();
 
+    // Modal dialogs (`aria-modal`), in one place: an opened one takes the focus (`data-autofocus`,
+    // else its first control), Tab stays inside, and closing gives the focus back to what opened it.
+    // The focus is also what lets a dialog's own Escape handler hear the key.
+    const modals = [];
+    const controls = (d) => Array.from(d.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]')).filter(visible);
+    new MutationObserver(() => {
+        const open = Array.from(document.querySelectorAll('[aria-modal=true]'));
+        for (let i = modals.length - 1; i >= 0; i--) {
+            const { dialog, opener } = modals[i];
+            if (open.includes(dialog)) continue;
+            modals.splice(i, 1);
+            const a = document.activeElement;
+            if ((!a || a === document.body) && opener && opener.isConnected) opener.focus({ preventScroll: true });
+        }
+        for (const dialog of open) {
+            if (modals.some((m) => m.dialog === dialog)) continue;
+            modals.push({ dialog, opener: document.activeElement });
+            // A click on its text must not drop the focus out of it.
+            if (!dialog.hasAttribute('tabindex')) dialog.tabIndex = -1;
+            if (!dialog.contains(document.activeElement)) {
+                (dialog.querySelector('[data-autofocus]') || controls(dialog)[0] || dialog).focus({ preventScroll: true });
+            }
+        }
+    }).observe(document, { childList: true, subtree: true });
+    window.addEventListener('keydown', (e) => {
+        const top = modals[modals.length - 1];
+        if (e.key !== 'Tab' || e.defaultPrevented || !top) return;
+        const a = controls(top.dialog), i = a.indexOf(document.activeElement);
+        if (!a.length || (i > 0 && i < a.length - 1) || (i === 0 && !e.shiftKey && a.length > 1) || (i > 0 && e.shiftKey)) return;
+        e.preventDefault();
+        a[e.shiftKey ? a.length - 1 : 0].focus();
+    });
+
     window.aether = {
         // Focus: the first existing element among `ids`.
         focusFirst(ids, preventScroll) {
@@ -98,6 +131,13 @@ if (!window.aether) {
             if (!a.length) return;
             const i = a.indexOf(document.activeElement);
             a[backwards ? ((i <= 0 ? a.length : i) - 1) : ((i + 1) % a.length)].focus();
+        },
+        // Scrolls the row around the element `id` sideways until it is in the middle.
+        centerInRow(id) {
+            const e = document.getElementById(id), row = e?.parentElement;
+            if (!row) return;
+            const a = e.getBoundingClientRect(), b = row.getBoundingClientRect();
+            row.scrollBy({ left: a.left + a.width / 2 - (b.left + b.width / 2), behavior: 'smooth' });
         },
         // The focused element's tag, `isContentEditable` and role (the body when nothing has focus).
         activeElement() {

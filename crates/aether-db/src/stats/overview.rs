@@ -36,6 +36,8 @@ pub struct EraRow {
 
 pub struct Overview {
     pub total: TallyRow,
+    /// Tracks with an analysis of their current file.
+    pub analysed: i64,
     pub heard: TallyRow,
     pub decades: Vec<DecadeRow>,
     pub concentration: Concentration,
@@ -62,6 +64,11 @@ pub async fn overview(pool: &PgPool, profile: ProfileId, period: Period) -> sqlx
     let total = sqlx::query_as::<_, TallyRow>(totals_sql)
         .fetch_one(&mut *tx)
         .await?;
+    let analysed = sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM tracks t JOIN track_analysis ta ON ta.track_id=t.id AND ta.file_generation=t.ml_generation",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
     let heard = sqlx::query_as::<_, TallyRow>(heard_sql)
         .bind(profile)
         .fetch_one(&mut *tx)
@@ -82,6 +89,7 @@ pub async fn overview(pool: &PgPool, profile: ProfileId, period: Period) -> sqlx
     tx.commit().await?;
     Ok(Overview {
         total,
+        analysed,
         heard,
         decades,
         concentration,

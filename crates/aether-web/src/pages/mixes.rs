@@ -432,7 +432,7 @@ fn track_row(
                     <p class="text-xs text-[var(--text-secondary)] truncate">{artist}</p>
                 </div>
             </div>
-            <div class="hidden md:block min-w-0 text-sm text-[var(--text-secondary)]"><span class="truncate">{album}</span></div>
+            <div class="hidden md:block min-w-0 text-sm text-[var(--text-secondary)]"><span class="block truncate">{album}</span></div>
             <div class="flex items-center justify-end gap-2">
                 <button type="button" aria-label={add_label} on_click={add}
                     class="min-h-[44px] min-w-[44px] rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-white/10 text-[var(--text-secondary)] hover:text-white transition-all flex items-center justify-center">

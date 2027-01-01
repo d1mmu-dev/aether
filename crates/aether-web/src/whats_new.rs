@@ -1090,7 +1090,7 @@ pub fn chip(prefs: &Prefs, wn: &WhatsNew, on_click: Rc<dyn Fn()>) -> DomNode {
     let click = move |_| on_click();
     dom! {
         <button type="button" on_click={click} aria-label={label} title={title} data-testid="version-chip"
-            class="relative ml-2 px-1.5 py-0.5 text-micro font-medium text-brand/80 bg-brand/[0.06] rounded border border-brand/25 transition-colors hover:text-brand hover:bg-brand/10 hover:border-brand/50 focus-visible:outline-2 focus-visible:outline-brand">
+            class="relative ml-2 px-1.5 py-0.5 text-micro font-medium text-brand bg-brand/[0.06] rounded border border-brand/25 transition-colors hover:text-brand hover:bg-brand/10 hover:border-brand/50 focus-visible:outline-2 focus-visible:outline-brand">
             {format!("v{VERSION}")}
             {open_badge(prefs, wn, "ml-1 text-brand")}
             {update_dot(wn, "absolute -top-1 -right-1 w-2 h-2 rounded-full bg-warning ring-2 ring-[var(--bg-primary)]")}
