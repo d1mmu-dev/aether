@@ -7,10 +7,12 @@
  * The Vibe map is a fixed night scene in every theme (design decision, localization/themes plan): its sky,
  * glass panels, white point outlines and inline chip colours are dark-only, so the scene root re-declares the
  * Midnight Slate tokens (same rule below) and its subtree reads light-on-dark even under Daylight. The rest of
- * the shell, including the mini player, keeps the selected theme. */
+ * the shell, including the mini player, keeps the selected theme. `night` gives a single element the same
+ * tokens: one whose own ground is dark in every theme (radio tiles, avatars). */
 
 :root[data-theme="midnight-slate"],
-.vibe-sky {
+.vibe-sky,
+.night {
     color-scheme: dark;
     --color-black: #0d1420;
     --color-white: #dfe7ef;
@@ -21,6 +23,8 @@
     --color-on-brand: #0d1420;
     --color-ambient: #4a6a90;
     --color-danger-light: #f87171;
+    --color-warning: #eab308;
+    --color-success: #22c55e;
     --bg-primary: #0d1420;
     --bg-secondary: #151f2e;
     --bg-tertiary: #1a2638;
@@ -90,6 +94,8 @@
     --color-on-brand: #ffffff;
     --color-ambient: #b8cde2;
     --color-danger-light: #b91c1c;
+    --color-warning: #7a4f00;
+    --color-success: #166534;
     --bg-primary: #f5f7fa;
     --bg-secondary: #e9edf2;
     --bg-tertiary: #dde3ea;
@@ -103,6 +109,7 @@
 }
 
 /* Text without its own colour class inherits the body colour already resolved in the page theme. */
-.vibe-sky {
+.vibe-sky,
+.night {
     color: var(--text-primary);
 }

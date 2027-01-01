@@ -250,6 +250,12 @@ pub fn render() -> DomNode {
 
     let lang = ctx.prefs.locale.to_computed().map(|l| l.id().to_owned());
     let data_theme = ctx.prefs.theme.to_computed().map(|t| t.id().to_owned());
+    let title = {
+        let (crumbs, locale) = (ctx.crumbs.clone(), ctx.prefs.locale.clone());
+        Computed::from(move |c| {
+            crate::breadcrumbs::title(&routes.get(c).1, &crumbs.get(c), locale.get(c))
+        })
+    };
     // The browser chrome follows the selected theme's page ground.
     let theme_color = ctx
         .prefs
@@ -262,7 +268,7 @@ pub fn render() -> DomNode {
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
                 <meta name="theme-color" content={theme_color} />
-                <title>{DOCUMENT_TITLE}</title>
+                <title>{title}</title>
                 <link rel="icon" type="image/svg+xml" href={favicon_href()} />
                 // Upstream `metadata`: the installable app (manifest, iOS home-screen icon and standalone mode).
                 <link rel="manifest" href="/manifest.webmanifest" />

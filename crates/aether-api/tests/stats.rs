@@ -595,6 +595,15 @@ async fn stats_shelf_and_listening_are_isolated_per_user(pool: PgPool) {
         .await
         .unwrap();
     }
+    // One analysis of the current file and one of a file replaced since.
+    for (track, generation) in [(first.track, 0), (second.track, 7)] {
+        sqlx::query("INSERT INTO track_analysis (track_id, file_generation) VALUES ($1, $2)")
+            .bind(track)
+            .bind(generation)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
     let server = TestServer::new(aether_api::router(state)).unwrap();
     for (token, title) in [(&ana_token, "One"), (&ben_token, "Two")] {
         let r = server
@@ -607,6 +616,10 @@ async fn stats_shelf_and_listening_are_isolated_per_user(pool: PgPool) {
         assert_eq!(v["listening"]["topTracks"][0]["title"], title);
         assert_eq!(v["shelf"]["tracks"], json!({"total":2,"heard":1}));
         assert_eq!(v["shelf"]["neverPlayed"], 1);
+        assert_eq!(
+            v["shelf"]["analysis"],
+            json!({"done":1,"failed":0,"pending":1,"total":2})
+        );
         assert_eq!(
             v["shelf"]["decades"],
             json!([{"decade":1990,"albums":1,"heard":1}])

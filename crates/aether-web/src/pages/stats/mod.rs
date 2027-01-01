@@ -338,6 +338,11 @@ fn chapters(
         }
     };
     let panel = open.render_value(bind!(ctx, page, stats, |chapter: Chapter| {
+        // On a phone the row is wider than the screen: show the open tab.
+        crate::ui::bridge_after_paint(
+            "centerInRow",
+            vec![crate::ui::js(format!("tab-{}", chapter.id()))],
+        );
         let content = match chapter {
             Chapter::Overview => figures::overview(&ctx, &stats),
             Chapter::Played => top_lists(&ctx, &stats.listening, &stats.period),

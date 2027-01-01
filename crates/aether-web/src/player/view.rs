@@ -663,7 +663,7 @@ impl Player {
             let artist = artist_album_text(&item);
             let stream_quality = me.quality_view(locale.clone(), "mini-player-quality");
             dom! {
-                <div class="fixed left-2 right-2 z-(--z-player) min-[1025px]:hidden" style="bottom: calc(var(--nav-h) + 8px);">
+                <div class="fixed left-[max(0.5rem,env(safe-area-inset-left))] right-[max(0.5rem,env(safe-area-inset-right))] z-(--z-player) min-[1025px]:hidden" style="bottom: calc(var(--nav-h) + 8px);">
                     <div class="pointer-events-none absolute bottom-full inset-x-4 h-6 rounded-t-full bg-gradient-to-b from-transparent to-(--bg-primary)/85"></div>
                     <div class="rounded-2xl p-[2px]" style="background: linear-gradient(90deg, rgb(139, 175, 209) 0%, rgb(109, 143, 179) 50%, rgb(139, 175, 209) 100%);">
                         <div class="rounded-xl overflow-hidden">

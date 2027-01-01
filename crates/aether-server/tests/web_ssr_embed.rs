@@ -224,6 +224,22 @@ async fn only_the_aether_web_routes_are_proxied(pool: PgPool) {
         "an unrelated path reached the SSR server"
     );
 
+    // A browser on an unknown address gets aether-web's own "not found"; the APIs keep theirs.
+    let open = |path: &'static str| {
+        http.get(format!("{base}{path}"))
+            .header("accept", "text/html,application/xhtml+xml")
+            .send()
+    };
+    let res = open("/no/such/page").await.unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(res.text().await.unwrap(), "ssr:/no/such/page");
+    assert_eq!(hits.load(Ordering::SeqCst), reached + 1);
+    for path in ["/api/nope", "/rest/nope"] {
+        let text = open(path).await.unwrap().text().await.unwrap();
+        assert!(!text.starts_with("ssr:"), "{path} {text}");
+    }
+    let reached = hits.load(Ordering::SeqCst);
+
     // Only reads are forwarded: a POST to a page route is aether-server's to answer.
     let res = http.post(format!("{base}/login")).send().await.unwrap();
     assert_ne!(res.text().await.unwrap(), "ssr:/login");

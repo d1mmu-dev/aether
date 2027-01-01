@@ -2,6 +2,7 @@
 //!
 //! Only the pages `aether-web` implements ([`WEB_ROUTES`]) and the build's hashed `.wasm`
 //! and `.js` files (`wasm_run.*.js` and the chunks it imports) are forwarded, and only for `GET`/`HEAD`.
+//! A browser opening an address nobody serves gets `aether-web`'s "page not found", with status 404.
 //! Every other request reaches `aether-server`'s own routing unchanged (so `/api`, `/rest`,
 //! `/podcasts`, the legacy export, 404s ... never touch the SSR server).
 
@@ -112,10 +113,39 @@ pub fn layer(router: Router, proxy: Arc<WebProxy>) -> Router {
 
 async fn handle(State(proxy): State<Arc<WebProxy>>, req: Request, next: Next) -> Response {
     let readonly = matches!(*req.method(), Method::GET | Method::HEAD);
-    if !readonly || !proxy.allows(req.uri().path()) {
-        return next.run(req).await;
+    if readonly && proxy.allows(req.uri().path()) {
+        return forward(&proxy, req).await;
     }
-    forward(&proxy, req).await
+    let page = (readonly && opens_a_page(&req)).then(|| {
+        let mut page = Request::new(Body::empty());
+        *page.method_mut() = req.method().clone();
+        *page.uri_mut() = req.uri().clone();
+        *page.headers_mut() = req.headers().clone();
+        page
+    });
+    let response = next.run(req).await;
+    match page {
+        Some(page) if response.status() == StatusCode::NOT_FOUND => {
+            let mut response = forward(&proxy, page).await;
+            *response.status_mut() = StatusCode::NOT_FOUND;
+            response
+        }
+        _ => response,
+    }
+}
+
+/// A person typing or following an address (`Accept: text/html`), not a client of the APIs.
+fn opens_a_page(req: &Request) -> bool {
+    let path = req.uri().path();
+    let html = req
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/html"));
+    html && !["/api", "/rest"].iter().any(|api| {
+        path.strip_prefix(api)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
 }
 
 async fn forward(proxy: &WebProxy, req: Request) -> Response {

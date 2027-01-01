@@ -225,7 +225,7 @@ fn dialog(ctx: &Ctx, item: &Rc<Item>, open: Picked) -> DomNode {
                     {error_view}
                 </div>
                 <div class="flex flex-wrap items-center justify-end gap-2 border-t border-white/10 p-4">
-                    <button type="button" on_click={close} disabled={flag(busy.to_computed())}
+                    <button type="button" data-autofocus="" on_click={close} disabled={flag(busy.to_computed())}
                         class="rounded-lg px-4 min-h-11 text-sm font-medium text-[var(--text-secondary)] hover:bg-white/5 hover:text-white disabled:opacity-50">{t(Msg::Cancel)}</button>
                     <button type="button" data-testid="library-delete-confirm" disabled={flag(busy.to_computed())} on_click={confirm}
                         class="rounded-lg bg-danger px-5 min-h-11 text-sm font-semibold text-white hover:bg-danger/80 disabled:opacity-50">{confirm_label}</button>

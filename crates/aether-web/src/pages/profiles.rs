@@ -30,7 +30,7 @@ pub fn avatar(profile: &Profile) -> DomNode {
         .fold(0u32, |sum, b| sum + u32::from(*b))
         % 360;
     let style = format!("background: hsl({hue} 45% 28%);");
-    dom! { <span aria-hidden="true" class="inline-flex items-center justify-center rounded-lg w-12 h-12 text-2xl shrink-0" style={style}>{text}</span> }
+    dom! { <span aria-hidden="true" class="night inline-flex items-center justify-center rounded-lg w-12 h-12 text-2xl shrink-0" style={style}>{text}</span> }
 }
 
 /// Both entry points use the same switch transaction; the successful document replacement

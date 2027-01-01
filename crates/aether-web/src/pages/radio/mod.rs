@@ -295,7 +295,7 @@ pub(crate) fn station_card(
 ) -> DomNode {
     let hue = station.style.hue;
     let class = format!(
-        "relative group overflow-hidden text-left bg-[var(--bg-primary)] border border-white/10 rounded-lg transition-[border-color] duration-150 disabled:opacity-50 disabled:cursor-not-allowed animate-rise [animation-delay:calc(var(--i)*var(--stagger))] {} w-full h-30",
+        "night relative group overflow-hidden text-left bg-[var(--bg-primary)] border border-white/10 rounded-lg transition-[border-color] duration-150 disabled:opacity-50 disabled:cursor-not-allowed animate-rise [animation-delay:calc(var(--i)*var(--stagger))] {} w-full h-30",
         station.style.hover_border
     );
     let style = format!("--i: {index};");

@@ -339,7 +339,7 @@ pub fn panel(ctx: &Ctx) -> DomNode {
     let close = bind!(shared, |_| shared.open.set(false));
     let class = shared.open.map(|open| {
         if open {
-            "fixed z-(--z-panel) inset-x-0 top-[var(--topbar-h)] bottom-0 min-[1025px]:inset-x-auto min-[1025px]:bottom-auto min-[1025px]:top-16 min-[1025px]:right-3 min-[1025px]:w-[380px] min-[1025px]:max-h-[70vh] flex flex-col bg-[var(--bg-secondary)] border border-white/10 min-[1025px]:rounded-lg shadow-2xl"
+            "fixed z-(--z-panel) inset-x-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] top-[var(--topbar-h)] bottom-0 min-[1025px]:inset-x-auto min-[1025px]:bottom-auto min-[1025px]:top-16 min-[1025px]:right-3 min-[1025px]:w-[380px] min-[1025px]:max-h-[70vh] flex flex-col bg-[var(--bg-secondary)] border border-white/10 min-[1025px]:rounded-lg shadow-2xl"
         } else {
             "hidden"
         }
