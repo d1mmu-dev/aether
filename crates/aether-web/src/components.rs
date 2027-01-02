@@ -177,22 +177,22 @@ pub fn library_page(
             <header class="relative">
                 <div aria-hidden="true" class="pointer-events-none absolute inset-x-0 -top-16 h-[300px]"
                     style="background: radial-gradient(280px 280px at 82% 14%, rgba(74, 106, 144, 0.3), transparent 70%);"></div>
-                <div class="relative page-shell pt-8 pb-6">
-                    <h1 class="text-4xl md:text-5xl font-bold tracking-tight text-white leading-none">{prefs.text(Msg::NavCollection)}</h1>
-                    <p class="mt-3 text-sm tabular-nums text-[var(--text-secondary)] truncate transition-opacity duration-500">{count}</p>
+                <div class="relative page-shell pt-4 pb-3 md:pt-8 md:pb-6">
+                    <h1 class="text-3xl md:text-5xl font-bold tracking-tight text-white leading-none">{prefs.text(Msg::NavCollection)}</h1>
+                    <p class="mt-2 md:mt-3 text-sm tabular-nums text-[var(--text-secondary)] truncate transition-opacity duration-500">{count}</p>
                     {crate::library_moods::band(ctx)}
                 </div>
             </header>
             <div class="relative page-shell pb-24">
-                <div class="mb-6">
+                <div class="mb-2 md:mb-6">
                     <div class="inline-flex items-center gap-1">
                         {tab_link(tab, Tab::Artists, prefs.text(Msg::TabArtists), Route::Artists)}
                         {tab_link(tab, Tab::Albums, prefs.text(Msg::TabAlbums), Route::Albums { artist: None })}
                         {tab_link(tab, Tab::Tracks, prefs.text(Msg::TabTracks), Route::Tracks { album: None })}
                     </div>
                 </div>
-                <div class="mb-8">
-                    <div class="flex items-center gap-3 pb-4 border-b border-white/5">
+                <div class="mb-3 md:mb-8">
+                    <div class="flex items-center gap-3 pb-3 md:pb-4 border-b border-white/5">
                         {refine_panel(ctx, tab)}
                         <button type="button" aria-label={prefs.text(Msg::ShuffleLibrary)} title={prefs.text(Msg::ShuffleLibraryHint)} on_click={shuffle}
                             class="ml-auto p-2.5 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg bg-[var(--color-brand)] hover:bg-[var(--color-brand-hover)] text-black transition-all hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-brand)]">

@@ -99,7 +99,7 @@ fn library_track(id: &str) -> bool {
 }
 
 /// The heart for `track` (`None`: no heart). Filled when it is a favourite. `size` is "md"
-/// (player bar), "sm", or "row" (a track row: small, and an empty heart shows on hover only).
+/// (player bar), "lg" (full player), or "row" (a track row: small, and an empty heart shows on hover only).
 pub fn heart(ctx: &Ctx, track: Computed<Option<String>>, size: &'static str) -> DomNode {
     let track = track.map(|t| t.filter(|id| library_track(id)));
     let on = ctx.favorites.contains(track.clone());
@@ -121,7 +121,7 @@ pub fn heart(ctx: &Ctx, track: Computed<Option<String>>, size: &'static str) -> 
             return dom! { <span /> };
         };
         let press = on.map(|o| o.to_string());
-        let small = size != "md";
+        let small = size == "row";
         let glyph = on.render_value(move |o| match (o, small) {
             (true, true) => icon("heart", "w-4 h-4 fill-current"),
             (true, false) => icon("heart", "w-5 h-5 fill-current"),
@@ -131,9 +131,12 @@ pub fn heart(ctx: &Ctx, track: Computed<Option<String>>, size: &'static str) -> 
         let row = size == "row";
         let class = on.map(move |o| {
             match (o, row) {
-                (true, _) => "shrink-0 p-1.5 rounded-full text-brand hover:scale-110 transition-transform duration-150",
+                (true, true) => "shrink-0 w-10 h-10 flex items-center justify-center rounded-full text-brand",
+                (true, false) if size == "lg" => "shrink-0 w-11 h-11 flex items-center justify-center rounded-full text-brand",
+                (false, false) if size == "lg" => "shrink-0 w-11 h-11 flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-white",
+                (true, false) => "shrink-0 p-1.5 rounded-full text-brand hover:scale-110 transition-transform duration-150",
                 (false, false) => "shrink-0 p-1.5 rounded-full text-[var(--text-muted)] hover:text-white hover:scale-110 transition-transform duration-150",
-                (false, true) => "shrink-0 p-1.5 rounded-full text-[var(--text-muted)] hover:text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch-reveal transition-all duration-150",
+                (false, true) => "shrink-0 w-10 h-10 flex items-center justify-center rounded-full text-[var(--text-muted)] hover:text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 touch-reveal transition-all duration-150",
             }
             .to_owned()
         });

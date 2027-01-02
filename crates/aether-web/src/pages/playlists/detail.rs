@@ -19,12 +19,14 @@ use crate::i18n::{Msg, UiError, delete_playlist_confirm, song_count, total_durat
 use crate::icons::icon;
 use crate::player::queue_item;
 use crate::route::Route;
-use crate::tracklist::{RowExtra, playlist_rows};
+use crate::tracklist::{Look, RowExtra, track_rows};
 use crate::ui::{Ctx, cover_url, flag, resource_view};
 
 pub fn render(ctx: &Ctx, id: String) -> DomNode {
     let reload = Value::new(0_u32);
-    reload.render_value(bind!(ctx, id, reload, |_: u32| {
+    // Outside the reloaded part: a move reloads the page and the next one follows.
+    let arranging = Value::new(false);
+    reload.render_value(bind!(ctx, id, reload, arranging, |_: u32| {
         let resource = load(bind!(ctx, id, async move {
             ctx.client
                 .get::<PlaylistDetail>(&format!("/api/playlists/{id}"))
@@ -33,16 +35,22 @@ pub fn render(ctx: &Ctx, id: String) -> DomNode {
         resource_view(
             &ctx.prefs,
             resource,
-            bind!(ctx, id, reload, |detail: Rc<PlaylistDetail>| body(
-                &ctx, &id, &reload, &detail
-            )),
+            bind!(ctx, id, reload, arranging, |detail: Rc<PlaylistDetail>| {
+                body(&ctx, &id, &reload, &arranging, &detail)
+            }),
         )
     }))
 }
 
 const ICON_BUTTON: &str = "h-8 w-8 rounded-lg flex items-center justify-center transition-all";
 
-fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> DomNode {
+fn body(
+    ctx: &Ctx,
+    id: &str,
+    reload: &Value<u32>,
+    arranging: &Value<bool>,
+    detail: &PlaylistDetail,
+) -> DomNode {
     let id = id.to_owned();
     let message: Value<Option<UiError>> = Value::new(None);
     let prefs = ctx.prefs.clone();
@@ -232,17 +240,43 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
         }
     }));
 
-    let remove: RowExtra = {
-        let busy = busy.clone();
-        let (ctx, id, message, reload) = (ctx.clone(), id.clone(), message.clone(), reload.clone());
-        let (label, hint) = (
-            ctx.prefs.text(Msg::RemoveFromPlaylist),
-            ctx.prefs.text(Msg::RemoveFromPlaylist),
-        );
-        Rc::new(move |index: usize, track: &Track| {
-            if !is_owner {
-                return dom! { <span class="hidden" /> };
+    let remove: Rc<dyn Fn(usize)> = {
+        let ids: Vec<String> = tracks.iter().map(|t| t.id.to_string()).collect();
+        Rc::new(bind!(ctx, id, message, reload, busy, |index: usize| {
+            let Some(track_id) = ids.get(index).cloned() else {
+                return;
+            };
+            if vertigo::transaction(|c| busy.get(c)) {
+                return;
             }
+            busy.set(true);
+            get_driver().spawn(bind!(ctx, id, message, reload, busy, async move {
+                match ctx
+                    .client
+                    .delete::<RemoveItemResponse>(&format!("/api/playlists/{id}/items/{track_id}"))
+                    .await
+                {
+                    Ok(_) => {
+                        ctx.playlists_rev.change(|n| *n += 1);
+                        reload.change(|n| *n += 1);
+                    }
+                    Err(err) => message.set(Some(UiError::Server(err.message))),
+                }
+                busy.set(false);
+            }));
+        }))
+    };
+    // While arranging, each row has its arrows and a remove button.
+    let arrange: RowExtra = {
+        let (ctx, id, message, reload, busy, remove) = (
+            ctx.clone(),
+            id.clone(),
+            message.clone(),
+            reload.clone(),
+            busy.clone(),
+            remove.clone(),
+        );
+        Rc::new(move |index: usize, _| {
             let item_id = item_ids[index].clone();
             let moves: Vec<DomNode> = [true, false].into_iter().map(|up| {
                 let body = super::move_anchor(&item_ids, index, up, reversed);
@@ -267,47 +301,18 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
                 });
                 dom! {
                     <button type="button" name={action} title={label.clone()} aria-label={label} disabled={flag(disabled)} on_click={move_click}
-                        class="w-11 h-11 md:w-9 md:h-9 flex items-center justify-center rounded-lg hover:bg-white/10 text-[var(--text-muted)] disabled:opacity-30 disabled:cursor-not-allowed">
-                        {icon(glyph, "w-4 h-4")}
+                        class="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-white/10 text-[var(--text-secondary)] disabled:opacity-30 disabled:cursor-not-allowed">
+                        {icon(glyph, "w-5 h-5")}
                     </button>
                 }
             }).collect();
-            let track_id = track.id.to_string();
-            let click = bind!(ctx, id, message, reload, busy, |_| {
-                if vertigo::transaction(|c| busy.get(c)) {
-                    return;
-                }
-                busy.set(true);
-                get_driver().spawn(bind!(
-                    ctx,
-                    id,
-                    message,
-                    reload,
-                    track_id,
-                    busy,
-                    async move {
-                        match ctx
-                            .client
-                            .delete::<RemoveItemResponse>(&format!(
-                                "/api/playlists/{id}/items/{track_id}"
-                            ))
-                            .await
-                        {
-                            Ok(_) => {
-                                ctx.playlists_rev.change(|n| *n += 1);
-                                reload.change(|n| *n += 1);
-                            }
-                            Err(err) => message.set(Some(UiError::Server(err.message))),
-                        }
-                        busy.set(false);
-                    }
-                ));
-            });
+            let label = ctx.prefs.text(Msg::RemoveFromPlaylist);
+            let click = bind!(remove, |_| remove(index));
             dom! {
                 <span data-playlist-item={item_id} class="contents">
                 {..moves}
-                <button disabled={flag(busy.to_computed())} name="remove-track" aria-label={label.clone()} title={hint.clone()} on_click={click}
-                    class="w-11 h-11 md:w-9 md:h-9 flex items-center justify-center rounded-lg hover:bg-white/10 text-[var(--text-muted)] hover:text-danger-light transition-all">
+                <button type="button" disabled={flag(busy.to_computed())} name="remove-track" aria-label={label.clone()} title={label} on_click={click}
+                    class="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-white/10 text-[var(--text-secondary)] hover:text-danger-light transition-all">
                     {icon("x", "w-4 h-4")}
                 </button>
                 </span>
@@ -472,6 +477,33 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
         Ok(playlist) => crate::kids_allow::chips(ctx, "playlist", playlist),
         Err(_) => dom! { <span class="hidden" /> },
     };
+    let look = Look {
+        source: Some(source.clone()),
+        remove: is_owner.then(|| remove.clone()),
+        arrange: is_owner.then(|| (arranging.clone(), arrange)),
+        ..Look::default()
+    };
+    let arrange_button = if is_owner && tracks.len() > 1 {
+        let toggle = bind!(arranging, |_| arranging.change(|on| *on = !*on));
+        let pressed = arranging.map(|on| on.to_string());
+        let label = arranging.map(|on| {
+            if on {
+                Msg::ArrangeDone
+            } else {
+                Msg::ArrangeTracks
+            }
+        });
+        let locale = prefs.locale.clone();
+        let label = vertigo::Computed::from(move |c| label.get(c).text(locale.get(c)).to_owned());
+        dom! {
+            <button type="button" name="arrange-tracks" aria-pressed={pressed} on_click={toggle}
+                class="h-11 px-3 shrink-0 whitespace-nowrap rounded-lg flex items-center gap-2 text-sm text-[var(--text-secondary)] hover:text-white hover:bg-white/10 aria-pressed:bg-brand/20 aria-pressed:text-white">
+                {icon("grip-vertical", "w-4 h-4")}{label}
+            </button>
+        }
+    } else {
+        dom! { <span class="hidden" /> }
+    };
     let list = if tracks.is_empty() {
         dom! {
             <div class="relative overflow-hidden rounded-lg border-2 border-white/10 bg-gradient-to-br from-(--bg-secondary) to-(--bg-primary) p-12">
@@ -492,8 +524,11 @@ fn body(ctx: &Ctx, id: &str, reload: &Value<u32>, detail: &PlaylistDetail) -> Do
     } else {
         dom! {
             <div class="w-full">
-                {section_header(Kind::Playlist, prefs.text(Msg::TabTracks), tracks.len() as i64)}
-                {playlist_rows(ctx, tracks.clone(), remove, source.clone())}
+                <div class="flex items-start gap-3">
+                    <div class="flex-1 min-w-0">{section_header(Kind::Playlist, prefs.text(Msg::TabTracks), tracks.len() as i64)}</div>
+                    {arrange_button}
+                </div>
+                {track_rows(ctx, tracks.iter().map(Into::into).collect(), look)}
             </div>
         }
     };

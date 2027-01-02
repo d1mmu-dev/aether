@@ -9,7 +9,7 @@ use vertigo::{DomNode, Resource, Value, bind, computed_tuple, dom};
 use crate::api::client::load;
 use crate::components::{Tab, library_page};
 use crate::i18n::{Msg, track_count};
-use crate::tracklist::library_rows;
+use crate::tracklist::{Look, track_rows};
 use crate::ui::{Ctx, Refine, empty_state, error_row, loading_row, pager};
 
 pub fn render(ctx: &Ctx, album: Option<String>) -> DomNode {
@@ -62,7 +62,7 @@ fn page(ctx: &Ctx, album: Option<String>, refine: Refine) -> DomNode {
                     } else {
                         dom! {
                             <div>
-                                {library_rows(&ctx, page.tracks.clone())}
+                                {track_rows(&ctx, page.tracks.iter().map(Into::into).collect(), Look { deletable: true, ..Look::default() })}
                                 {pager(&ctx.prefs, offset.clone(), page.offset, page.tracks.len(), page.total, refine.per_page)}
                             </div>
                         }

@@ -22,7 +22,7 @@ use crate::pages::library_detail::{DetailState, album_title, album_year, disc_he
 use crate::player::queue_item;
 use crate::player::shuffled;
 use crate::route::Route;
-use crate::tracklist::{OnPick, PickerButton, library_rows_with, playlist_picker};
+use crate::tracklist::{Look, OnPick, PickerButton, playlist_picker, track_rows};
 use crate::ui::{Ctx, cover_url, empty_state};
 
 /// Small secondary buttons and links of the page messages.
@@ -500,13 +500,15 @@ fn album_body(
         }));
         // Stable: a disc header stays before the missing tracks at its index.
         headers.sort_by_key(|(at, _)| *at);
-        library_rows_with(
+        track_rows(
             ctx,
-            detail.tracks.clone(),
-            headers,
-            false,
-            Some(crate::player::QueueSource::Album(album.id.to_string())),
-            false,
+            detail.tracks.iter().map(Into::into).collect(),
+            Look {
+                source: Some(crate::player::QueueSource::Album(album.id.to_string())),
+                on_album: true,
+                headers,
+                ..Look::default()
+            },
         )
     };
     let actions = if detail.tracks.is_empty() {
@@ -585,8 +587,8 @@ pub(crate) fn missing_row(
         .unwrap_or_default();
     dom! {
         <div data-testid="album-missing-track" title={ctx.prefs.text(Msg::AlbumTrackMissing)}
-            class="grid grid-cols-[auto_1fr_auto_auto] items-center gap-3 px-4 py-3 rounded-lg border-2 border-dashed border-white/5 select-none">
-            <div class="w-8 text-center text-sm tabular-nums font-bold text-[var(--text-muted)] opacity-40">{number}</div>
+            class="grid grid-cols-[auto_1fr_auto_auto] items-center gap-3 px-2 md:px-3 py-1.5 rounded-lg border border-dashed border-white/10 select-none">
+            <div class="w-9 text-center text-sm tabular-nums text-[var(--text-muted)] opacity-40">{number}</div>
             <div class="min-w-0 opacity-40">
                 <p class="text-sm font-bold truncate tracking-tight text-[var(--text-secondary)]">{title}</p>
                 <p class="text-xs text-[var(--text-muted)]">{ctx.prefs.text(Msg::AlbumTrackMissing)}</p>

@@ -94,7 +94,7 @@ use crate::components::{Card, Kind, media_card, media_grid};
 use crate::i18n::{Msg, album_count};
 use crate::icons::icon;
 use crate::route::Route;
-use crate::tracklist::compact_rows;
+use crate::tracklist::{Look, track_rows};
 use crate::ui::{BTN_PRIMARY, Ctx, cover_url, empty_state, fixed_text, resource_view};
 
 /// How long the box must be idle before a request goes out.
@@ -796,7 +796,11 @@ fn groups(ctx: &Ctx, found: &SearchResponse, selected: Group) -> DomNode {
             "search-section-tracks",
             "w-1 rounded-full shrink-0 h-8 bg-type-track",
             ctx.prefs.text(Msg::TabTracks),
-            compact_rows(ctx, found.tracks.clone()),
+            track_rows(
+                ctx,
+                found.tracks.iter().map(Into::into).collect(),
+                Look::default(),
+            ),
         )
     };
     let albums = if !selected.shows(Group::Albums) || found.albums.is_empty() {

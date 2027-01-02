@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use aether_api_types::mixes::{Mix, MixDetail, MixTrack};
+use aether_api_types::mixes::{Mix, MixDetail};
 use vertigo::{Computed, DomNode, Value, bind, dom, get_driver};
 
 use crate::api::client::ApiError;
@@ -12,7 +12,8 @@ use crate::api::radio::browser_time_zone;
 use crate::i18n::{self, Locale, Msg};
 use crate::icons::icon;
 use crate::route::Route;
-use crate::ui::{Ctx, cover_url, flag, format_time};
+use crate::tracklist::{Look, Row, track_rows};
+use crate::ui::{Ctx, cover_url, flag};
 
 /// Upstream waits a second after saving before it opens the playlist.
 const OPEN_PLAYLIST_AFTER_MS: u32 = 1000;
@@ -261,7 +262,7 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
             </div>
         }
     } else {
-        track_rows(ctx, detail)
+        mix_rows(ctx, detail)
     };
 
     let background = hero_background(mix.color.as_deref());
@@ -316,132 +317,22 @@ fn mix_body(ctx: &Ctx, id: &str, detail: &Rc<MixDetail>) -> DomNode {
     }
 }
 
-/// `(this row is the current track, it is playing)`.
-fn row_state(ctx: &Ctx, id: String) -> Computed<(bool, bool)> {
-    ctx.player
-        .now_playing()
-        .map(move |(current, playing)| (current.as_deref() == Some(id.as_str()), playing))
-}
-
-/// Upstream's `TrackRow` list: `# | cover, title, artist | album | duration`, add to the queue on hover.
-fn track_rows(ctx: &Ctx, detail: &Rc<MixDetail>) -> DomNode {
-    let token = ctx.session.media_token();
-    let rows: Vec<DomNode> = detail
+/// The mix's songs, playing as one queue.
+fn mix_rows(ctx: &Ctx, detail: &Rc<MixDetail>) -> DomNode {
+    let songs = detail
         .tracks
         .iter()
-        .enumerate()
-        .map(|(index, track)| track_row(ctx, detail, index, track, token.as_deref()))
+        .map(|t| Row {
+            item: mix_item(t),
+            number: None,
+            quality: None,
+        })
         .collect();
-    dom! {
-        <div class="w-full">
-            <div class="hidden md:grid grid-cols-[40px_minmax(200px,4fr)_minmax(100px,1fr)_80px] gap-4 px-4 py-2 text-xs text-[var(--text-secondary)] border-b border-white/10 mb-2">
-                <span class="text-center">"#"</span>
-                <span>{ctx.prefs.text(Msg::ColumnTitle)}</span>
-                <span>{ctx.prefs.text(Msg::ColumnAlbum)}</span>
-                <span class="text-right">{ctx.prefs.text(Msg::ColumnDuration)}</span>
-            </div>
-            <div>{..rows}</div>
-        </div>
-    }
-}
-
-fn track_row(
-    ctx: &Ctx,
-    detail: &Rc<MixDetail>,
-    index: usize,
-    track: &MixTrack,
-    token: Option<&str>,
-) -> DomNode {
-    let item = mix_item(track);
-    let state = row_state(ctx, track.id.clone());
-    let row_class = state.map(|(current, _)| {
-        format!(
-            "group grid grid-cols-[40px_1fr_auto] md:grid-cols-[40px_minmax(200px,4fr)_minmax(100px,1fr)_80px] gap-4 items-center px-4 py-2 rounded-md transition-colors {}",
-            if current { "bg-white/10" } else { "hover:bg-white/5" }
-        )
-    });
-    let title_class = state.map(|(current, _)| {
-        format!(
-            "text-sm font-medium truncate {}",
-            if current { "text-brand" } else { "text-white" }
-        )
-    });
-    let number = (index + 1).to_string();
-    let number_view = state.render_value(move |(current, playing)| {
-        if current && playing {
-            icon("audio-lines", "w-4 h-4 text-brand")
-        } else {
-            dom! { <span class="text-sm text-[var(--text-secondary)] group-hover:hidden">{number.clone()}</span> }
-        }
-    });
-    let play = {
-        let (ctx, detail) = (ctx.clone(), detail.clone());
-        move |_: vertigo::ClickEvent| {
-            let queue = detail.tracks.iter().map(mix_item).collect();
-            ctx.player.replace_source_at(
-                crate::player::QueueSource::Mix(detail.mix.id.clone()),
-                queue,
-                index,
-            );
-        }
+    let look = Look {
+        source: Some(crate::player::QueueSource::Mix(detail.mix.id.clone())),
+        ..Look::default()
     };
-    let add = {
-        let (ctx, item) = (ctx.clone(), item.clone());
-        move |_: vertigo::ClickEvent| {
-            let title = item.title.clone();
-            ctx.player.enqueue(item.clone());
-            ctx.notify(i18n::added_to_queue(ctx.prefs.current(), &title));
-        }
-    };
-    let cover = match track
-        .album
-        .cover_url
-        .as_deref()
-        .and_then(|art| cover_url(art, 100, token))
-    {
-        Some(src) => {
-            dom! { <img alt="" loading="lazy" decoding="async" class="absolute inset-0 w-full h-full object-cover" srcset={crate::ui::cover_srcset(&src)} src={src} /> }
-        }
-        None => icon("music", "w-5 h-5 text-[var(--text-muted)]"),
-    };
-    let play_label = {
-        let title = item.title.clone();
-        ctx.prefs.format(move |l| i18n::play_named(l, &title))
-    };
-    let add_label = {
-        let title = item.title.clone();
-        ctx.prefs
-            .format(move |l| i18n::add_named_to_queue(l, &title))
-    };
-    let title = item.title.clone();
-    let artist = track.album.artist.name.clone();
-    let album = track.album.title.clone();
-    let duration = format_time(f64::from(track.duration));
-    dom! {
-        <div class={row_class} data-track-index={index.to_string()}>
-            <div class="flex items-center justify-center">
-                <button type="button" class="min-h-[44px] min-w-[44px] flex items-center justify-center" aria-label={play_label} on_click={play}>
-                    {number_view}
-                    <span class="hidden group-hover:inline">{icon("play", "w-4 h-4 text-white")}</span>
-                </button>
-            </div>
-            <div class="flex items-center gap-3 min-w-0">
-                <div class="relative w-10 h-10 bg-(--bg-hover) rounded flex items-center justify-center overflow-hidden shrink-0">{cover}</div>
-                <div class="min-w-0">
-                    <p class={title_class}>{title}</p>
-                    <p class="text-xs text-[var(--text-secondary)] truncate">{artist}</p>
-                </div>
-            </div>
-            <div class="hidden md:block min-w-0 text-sm text-[var(--text-secondary)]"><span class="block truncate">{album}</span></div>
-            <div class="flex items-center justify-end gap-2">
-                <button type="button" aria-label={add_label} on_click={add}
-                    class="min-h-[44px] min-w-[44px] rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-white/10 text-[var(--text-secondary)] hover:text-white transition-all flex items-center justify-center">
-                    {icon("list-plus", "w-4 h-4")}
-                </button>
-                <span class="text-sm tabular-nums text-[var(--text-secondary)] w-12 text-right">{duration}</span>
-            </div>
-        </div>
-    }
+    track_rows(ctx, songs, look)
 }
 
 #[cfg(test)]

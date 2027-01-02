@@ -326,12 +326,12 @@ check('blank name is refused before any request', (await text()).includes('Enter
 await typeInto('name', 'E2E Playlist'); await submitCreate(); await sleep(2000);
 check('creating a playlist opens its detail page', /^\/playlists\/[0-9a-f-]{36}$/.test(await ev('location.pathname')) && (await text()).includes('E2E Playlist') && (await text()).includes('No tracks yet'));
 await clickText('a', 'Collection'); await sleep(1000); await clickText('a', 'Tracks'); await sleep(1500);
-check('track row has an add-to-playlist button', await rowClick('Song 1-1', 'button[name=add-to-playlist]'));
+check('track row has a menu with add to playlist', (await rowClick('Song 1-1', 'button[name=row-menu]')) && (await sleep(300), await button('add-to-playlist')));
 await sleep(1000);
-check('picker lists the playlist and adds the track', (await rowClick('Song 1-1', 'button[name=pick-playlist]')) && (await sleep(1200), (await text()).includes('Added to E2E Playlist')));
-await rowClick('Song 1-1', 'button[name=add-to-playlist]'); await sleep(800); await rowClick('Song 1-1', 'button[name=pick-playlist]'); await sleep(1200);
+check('picker lists the playlist and adds the track', (await button('pick-playlist')) && (await sleep(1200), (await text()).includes('Added to E2E Playlist')));
+await rowClick('Song 1-1', 'button[name=row-menu]'); await sleep(300); await button('add-to-playlist'); await sleep(800); await button('pick-playlist'); await sleep(1200);
 check('adding the same track again says it is already there', (await text()).includes('Already in E2E Playlist'));
-await rowClick('Song 1-3', 'button[name=add-to-playlist]'); await sleep(800); await rowClick('Song 1-3', 'button[name=pick-playlist]'); await sleep(1200);
+await rowClick('Song 1-3', 'button[name=row-menu]'); await sleep(300); await button('add-to-playlist'); await sleep(800); await button('pick-playlist'); await sleep(1200);
 await clickText('a', 'Playlists'); await sleep(1500);
 check('list shows the playlist with 2 tracks', (await text()).includes('E2E Playlist') && (await text()).includes('2 songs'));
 await clickText('a', 'E2E Playlist'); await sleep(1500);
@@ -344,7 +344,7 @@ check('the playlist plays through the player (first track)', pa && !pa.paused &&
 await ev(`document.querySelector('main h1').click()`); await sleep(300);
 await setInput('rename', 'E2E Renamed'); await ev(`document.querySelector('input[name=rename]').dispatchEvent(new KeyboardEvent('keydown',{code:'Enter',key:'Enter',bubbles:true}))`); await sleep(1500);
 check('rename shows the new name', (await ev(`document.querySelector('main h1').innerText`)) === 'E2E Renamed');
-check('remove a track', await button('remove-track')); await sleep(1500);
+check('remove a track', (await button('row-menu')) && (await sleep(300), await button('remove-track'))); await sleep(1500);
 check('removing refetches the list (1 track left)', (await text()).includes('1 song') && !(await ev("document.querySelector('main').innerText")).includes('Song 1-1'), JSON.stringify((await text()).split('\n').slice(0, 12)));
 await button('delete-playlist'); await sleep(300);
 check('delete asks for confirmation first', (await text()).includes('Delete Playlist?') && (await ev('location.pathname')).startsWith('/playlists/'));

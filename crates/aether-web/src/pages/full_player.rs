@@ -91,6 +91,11 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
         let play = bind!(ctx, |_| ctx.player.toggle());
         let seek = bind!(ctx, |v: String| { if let Ok(at) = v.parse() { ctx.player.seek(at); } });
         let volume = bind!(ctx, |v: String| { if let Ok(value) = v.parse() { ctx.player.set_volume(value); } });
+        let volume_row = if matches!(crate::ui::bridge("setsVolume", Vec::new()), JsJson::True) {
+            dom! { <label class="flex items-center gap-3 text-sm">{ctx.prefs.text(Msg::Volume)}<input type="range" class="flex-1" min="0" max="100" value={ctx.player.volume().map(|v| v.to_string())} aria-label={ctx.prefs.text(Msg::Volume)} on_input={volume}/></label> }
+        } else {
+            dom! { <span class="hidden" /> }
+        };
         let progress = ctx.player.progress();
         let clock = progress.map(|(at, max)| format!("{} / {}", format_time(at), format_time(max)));
         let heading = ctx.player.current().render_value(bind!(ctx, |item: Option<aether_api_types::playback_state::QueueItem>| {
@@ -99,12 +104,24 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
                 Some(src) => dom! { <img srcset={crate::ui::cover_srcset(&src)} src={src} alt="" class="w-full h-full object-cover" /> },
                 None => icon("music", "w-16 h-16 text-[var(--text-muted)]"),
             };
+            let heart = crate::favorites::heart(&ctx, Value::new(Some(item.id.clone())).to_computed(), "lg");
+            let add = if episode_ids(&item.id).is_none() {
+                crate::tracklist::track_picker(&ctx, item.id.clone(), "w-11 h-11 flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:text-white")
+            } else {
+                dom! { <span class="hidden" /> }
+            };
             let artist = item.artist.map(|a| a.name).unwrap_or_default();
             dom! {
                 <div class="min-w-0 space-y-3">
                     <div class="aspect-square w-full max-w-sm mx-auto rounded-2xl bg-[var(--bg-secondary)] overflow-hidden flex items-center justify-center shadow-xl">{art}</div>
-                    <h2 data-testid="full-player-title" class="text-xl font-semibold break-words">{item.title}</h2>
-                    <p class="text-sm text-[var(--text-secondary)] break-words">{artist}</p>
+                    <div class="flex items-center gap-1">
+                        <div class="min-w-0 flex-1">
+                            <h2 data-testid="full-player-title" class="text-xl font-semibold break-words">{item.title}</h2>
+                            <p class="text-sm text-[var(--text-secondary)] break-words">{artist}</p>
+                        </div>
+                        {heart}
+                        {add}
+                    </div>
                     {crate::play_count::play_count_line(&ctx, "full-player-play-count", "mt-1")}
                 </div>
             }
@@ -138,7 +155,7 @@ pub fn overlay(ctx: &Ctx, open: Value<bool>, clearing: Value<bool>) -> DomNode {
                             <button type="button" class="w-12 h-12 flex items-center justify-center" aria-label={ctx.prefs.text(Msg::NextTrack)} on_click={next}>{icon("skip-forward", "w-6 h-6")}</button>
                         </div>
                         {ctx.player.expanded_controls(ctx.prefs.locale.to_computed())}
-                        <label class="flex items-center gap-3 text-sm">{ctx.prefs.text(Msg::Volume)}<input type="range" class="flex-1" min="0" max="100" value={ctx.player.volume().map(|v| v.to_string())} aria-label={ctx.prefs.text(Msg::Volume)} on_input={volume}/></label>
+                        {volume_row}
                     </section>
                     <section class="min-w-0 flex flex-col rounded-xl border border-white/10 overflow-hidden" style="min-height: 24rem; max-height: 75vh;">
                         <div class="flex gap-2 p-3 border-b border-white/10">
