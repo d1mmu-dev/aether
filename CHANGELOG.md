@@ -18,6 +18,9 @@ Every difference from upstream kima-hub is recorded in [docs/DIVERGENCES.md](doc
   take the keyboard focus, so Escape closes them; long album titles in a mix no longer run over the duration; the
   browser tab names the page; an unknown address shows "Page not found"; a phone held sideways keeps clear of the
   notch; the open tab of Statistics stays in view and its "Tracks analysed" counts.
+- Songs look and work the same in every list: cover, title, artist, length and the heart, with everything else in one
+  menu. Playlists are arranged in a "Change order" mode. The full player can like a song and add it to a playlist
+  (D-421).
 - vertigo 0.15.4 (from 0.14.5) with wasmtime 52. It brings upstream security fixes for text in `<style>` and
   `<script>` in server-rendered pages. The patched copy of vertigo-cli is gone: loading the SSR module compiled
   ahead is upstream now (D-407). Building from source needs Rust 1.98.

@@ -387,6 +387,11 @@ catalogue! {
     SleepTimerOptions => ("Sleep timer options", "Opcje wyłącznika czasowego"),
     CancelTimer => ("Cancel Timer", "Anuluj wyłącznik"),
     AddToQueue => ("Add to queue", "Dodaj do kolejki"),
+    RowMenu => ("More options", "Więcej opcji"),
+    GoToArtist => ("Go to artist", "Przejdź do wykonawcy"),
+    GoToAlbum => ("Go to album", "Przejdź do albumu"),
+    ArrangeTracks => ("Change order", "Zmień kolejność"),
+    ArrangeDone => ("Done", "Gotowe"),
     NothingToShuffle => ("The library has no tracks to shuffle", "W bibliotece nie ma utworów do odtwarzania losowego"),
     // settings
     SettingsEyebrow => ("System configuration", "Konfiguracja systemu"),
@@ -1106,10 +1111,6 @@ catalogue! {
         "Spróbuj wyszukać coś innego lub sprawdź pisownię",
     ),
     // track rows
-    ColumnTitle => ("Title", "Tytuł"),
-    ColumnAlbum => ("Album", "Album"),
-    ColumnDuration => ("Duration", "Czas"),
-    ColumnActions => ("Actions", "Akcje"),
     AddToPlaylist => ("Add to playlist", "Dodaj do playlisty"),
     AddAlbumToPlaylist => ("Add album to playlist", "Dodaj album do playlisty"),
     NoPlaylistsPicker => (
@@ -2769,14 +2770,6 @@ pub fn grab_progress(locale: Locale, files: u32, done: u32, failed: u32, pending
     }
 }
 
-/// A row's "add to queue" label; `title` is the track's own title.
-pub fn add_named_to_queue(locale: Locale, title: &str) -> String {
-    match locale {
-        Locale::En => format!("Add {title} to queue"),
-        Locale::Pl => format!("Dodaj „{title}” do kolejki"),
-    }
-}
-
 /// The vibe search's summary: how many map tracks match the typed `query` (shown as typed).
 pub fn vibe_name_matches(locale: Locale, count: usize, query: &str) -> String {
     let n = count as u64;
@@ -4319,7 +4312,6 @@ mod tests {
                 Msg::EqPop,
                 Msg::EqJazz,
                 Msg::EqLoudness,
-                Msg::ColumnAlbum,
                 Msg::AlbumEyebrow,
                 Msg::PodcastAlbum, // the lock screen's album line for an episode
                 Msg::PodcastEyebrow,
@@ -4594,7 +4586,6 @@ mod tests {
                 mix_save_failed(l, arg),
                 play_mix(l, arg, false),
                 play_mix(l, arg, true),
-                add_named_to_queue(l, arg),
                 vibe_name_matches(l, 0, arg),
                 sound_search_failed(l, arg),
             ] {

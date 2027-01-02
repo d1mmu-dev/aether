@@ -80,6 +80,9 @@ if (!window.aether) {
     // else its first control), Tab stays inside, and closing gives the focus back to what opened it.
     // The focus is also what lets a dialog's own Escape handler hear the key.
     const modals = [];
+    // What was pressed last: Safari does not focus a clicked button.
+    let pressed = null;
+    window.addEventListener('click', (e) => { pressed = e.target.closest?.('button,a') ?? null; }, true);
     const controls = (d) => Array.from(d.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]')).filter(visible);
     new MutationObserver(() => {
         const open = Array.from(document.querySelectorAll('[aria-modal=true]'));
@@ -92,7 +95,8 @@ if (!window.aether) {
         }
         for (const dialog of open) {
             if (modals.some((m) => m.dialog === dialog)) continue;
-            modals.push({ dialog, opener: document.activeElement });
+            const a = document.activeElement;
+            modals.push({ dialog, opener: a && a !== document.body ? a : pressed });
             // A click on its text must not drop the focus out of it.
             if (!dialog.hasAttribute('tabindex')) dialog.tabIndex = -1;
             if (!dialog.contains(document.activeElement)) {
@@ -131,6 +135,28 @@ if (!window.aether) {
             if (!a.length) return;
             const i = a.indexOf(document.activeElement);
             a[backwards ? ((i <= 0 ? a.length : i) - 1) : ((i + 1) % a.length)].focus();
+        },
+        // Puts an opened row menu beside its button, inside the window; below 1025px it is a sheet.
+        placeMenu() {
+            const menu = document.querySelector('[data-testid=row-menu]'), anchor = pressed;
+            if (!menu || !anchor) return;
+            const place = () => {
+                if (innerWidth <= 1024) { menu.style.top = menu.style.left = ''; return; }
+                const r = anchor.getBoundingClientRect(), h = menu.offsetHeight, w = menu.offsetWidth;
+                const below = r.bottom + 4;
+                menu.style.top = (below + h <= innerHeight - 8 ? below : Math.max(8, r.top - h - 4)) + 'px';
+                menu.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+                menu.style.opacity = '1';
+            };
+            place();
+            // The list of playlists is taller than the menu it replaces.
+            new ResizeObserver(place).observe(menu);
+        },
+        // Whether the page may set the volume: iOS leaves it to the phone's own buttons.
+        setsVolume() {
+            const a = new Audio();
+            a.volume = 0.5;
+            return a.volume === 0.5;
         },
         // Scrolls the row around the element `id` sideways until it is in the middle.
         centerInRow(id) {
